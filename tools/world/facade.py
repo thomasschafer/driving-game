@@ -6,6 +6,7 @@ import mapbox_earcut as earcut
 import numpy as np
 from shapely.geometry import Polygon, box as shapely_box
 
+import details
 from interiors import room
 from kit import Frame
 import signs as sign_atlas
@@ -76,9 +77,10 @@ def _arched_window(f, u0, u1, v0, v1, trim, rng, double_door=False):
     arc = [(cx + r * np.cos(t), spring + r * np.sin(t)) for t in angles]
     for p, q in zip(arc[:-1], arc[1:]):
         f.quad("plain", [(p[0], p[1], -depth), (p[0], p[1], 0), (q[0], q[1], 0), (q[0], q[1], -depth)], tuple(c * .88 for c in trim))
-    # Glass polygon covering rectangular shaft + semicircular arch.
-    poly_pts = [(u0, v0), (u1, v0), *arc]
-    f.polygon("glass", poly_pts, back - .012, (rng.uniform(.92, 1.08),) * 3, room_id)
+    # Glass polygon covering rectangular shaft (normalized 0..1 UVs) + semicircular arch head.
+    f.rect("glass", u0, u1, v0, spring, back - .012, (rng.uniform(.92, 1.08),) * 3,
+           [(0, 0), (1, 0), (1, 1), (0, 1)], details.glass_alpha(rng, "residential"))
+    f.polygon("glass", [(u0, spring), (u1, spring), *arc], back - .012, (rng.uniform(.92, 1.08),) * 3, 0.0)
     # Outer vertical jambs and sill rail.
     for a, b, c, d in ((u0, u0 + frame, v0, spring), (u1 - frame, u1, v0, spring), (u0, u1, v0, v0 + frame * 1.2)):
         f.box("plain", a, b, c, d, back, back + .045, trim, "flrt")
@@ -142,7 +144,7 @@ def _bay_window(f, u0, u1, v0, v1, kind, trim, roof_mat, rng):
             f.box("plain", bu - .06, bu + .06, v0 - .34, v0 - .04, 0, proj * .82, trim, "flrb")
     # Three canted glass + frame facets.
     facets = [((u0, 0), (a, proj)), ((a, proj), (b, proj)), ((b, proj), (u1, 0))]
-    room_id = rng.random()
+    room_id = details.glass_alpha(rng, "residential")
     for (p0, w0), (p1, w1) in facets:
         seg_w = np.hypot(p1 - p0, w1 - w0)
         if seg_w < .12:
@@ -191,29 +193,39 @@ def window(f, u0, u1, v0, v1, kind, trim, rng, roof_mat="slate"):
     # Deeper stone/painted projecting sill with slight eared overhang.
     f.box("plain", u0 - .065, u1 + .065, v0 - .085, v0, -depth, .07, trim, "flrtb")
     frame, bar = .052, .019
-    back, room_id = -depth, rng.random()
-    f.rect("glass", u0, u1, v0, v1, back - .012, (rng.uniform(.9, 1.1),) * 3, [(0, 0), (1, 0), (1, 1), (0, 1)], room_id)
+    back, room_id = -depth, details.glass_alpha(rng, "residential")
+    open_sash = (kind in ("sash", "sash2") and v0 > 2.5 and h > 1.0 and rng.random() < 0.15)
+    open_h = rng.uniform(0.24, 0.36) if open_sash else 0.0
+    if open_sash:
+        # Dark recessed interior aperture beneath the raised lower sash.
+        f.rect("inside", u0 + frame, u1 - frame, v0 + frame, v0 + frame + open_h, back - .04, (.012, .013, .016))
+        f.rect("glass", u0, u1, v0 + frame + open_h, v1, back - .012, (rng.uniform(.9, 1.1),) * 3, [(0, 0), (1, 0), (1, 1), (0, 1)], room_id)
+        f.box("plain", u0 + frame, u1 - frame, v0 + frame + open_h - .01, v0 + frame + open_h + .04, back - .01, back + .045, trim, "ftb")
+    else:
+        f.rect("glass", u0, u1, v0, v1, back - .012, (rng.uniform(.9, 1.1),) * 3, [(0, 0), (1, 0), (1, 1), (0, 1)], room_id)
     for a, b, c, d in ((u0, u0 + frame, v0, v1), (u1 - frame, u1, v0, v1), (u0, u1, v0, v0 + frame * 1.25), (u0, u1, v1 - frame, v1)):
         f.box("plain", a, b, c, d, back, back + .045, trim, "flrtb")
     if kind in ("sash", "sash2"):
-        mid = v0 + h * .5
+        mid = v0 + h * .5 + (open_h * 0.55 if open_sash else 0.0)
         f.box("plain", u0 + frame, u1 - frame, mid - .024, mid + .024, back, back + .055, trim, "ftb")
         if kind == "sash2":
             across = 2 if w > .75 else 1
             rows = []
         else:
             across, up = (3 if w > .92 else 2), (2 if h > 1.15 else 1)
-            rows = [v0 + (mid - v0) * i / up for i in range(1, up)] + [mid + (v1 - mid) * i / up for i in range(1, up)]
+            bot_v = v0 + frame + open_h
+            rows = [bot_v + (mid - bot_v) * i / up for i in range(1, up)] + [mid + (v1 - mid) * i / up for i in range(1, up)]
     elif kind == "leaded":
         across, up = max(3, round(w / .34)), max(2, round(h / .36))
         rows, bar = [v0 + h * i / up for i in range(1, up)], .015
     else:
         across, up = max(2, round(w / .52)), 2 if h < 1.1 else 3
         rows = [v0 + h * i / up for i in range(1, up)]
+    bar_v0 = v0 + frame + open_h
     for i in range(1, across):
         u = u0 + w * i / across
         wide = .028 if kind == "casement" else bar / 2
-        f.box("plain", u - wide, u + wide, v0 + frame, v1 - frame, back, back + .024, trim, "flr" if kind == "casement" else "f")
+        f.box("plain", u - wide, u + wide, bar_v0, v1 - frame, back, back + .024, trim, "flr" if kind == "casement" else "f")
     for v in rows:
         f.box("plain", u0 + frame, u1 - frame, v - bar / 2, v + bar / 2, back, back + .022, trim, "f")
 
@@ -645,14 +657,6 @@ def _projecting_clock(f, u, v, cfg):
             pts = [(cw - nx, v - ny), (cw + dx - nx * .6, v + dy - ny * .6),
                    (cw + dx + nx * .6, v + dy + ny * .6), (cw + nx, v + ny)]
             _hanging_face_poly(f, "paint", uf + face_sign * .005, face_sign, pts, BLACK)
-
-
-def _rainwater(f, u, v0, v1, hopper=True):
-    """Cast-iron downpipe with optional flared lead rainwater hopper box."""
-    f.box("metal", u - .036, u + .036, v0, v1, .02, .09, BLACK, "flr")
-    if hopper:
-        f.box("lead", u - .13, u + .13, v1 - .26, v1 + .02, 0, .18, (.34, .36, .38), "flrtb")
-        f.box("lead", u - .15, u + .15, v1 - .02, v1 + .04, 0, .20, (.38, .40, .42), "flrtb")
 
 
 def _diaper_bricks(f, width, v0, v1, openings):
@@ -1289,15 +1293,47 @@ def front(batch, a, b, ground, eaves, ridge, deep, style, sign, seed, ends=(True
         for i in range(style.dormers):
             dormer(f, width * (i + .5) / style.dormers, eaves, ridge, deep, style, rng)
 
-    # Rainwater downpipe and lead hopper(s).
-    if style.hopper or style.top == "eaves":
-        pipe_u = .12 if (style.hopper or rng.random() < .5) else width - .12
-        _rainwater(f, pipe_u, shop_height + .10 if shop_height else .15, eaves - .08, hopper=style.hopper)
+    # Rainwater downpipe and lead hopper(s) at party walls.
+    if style.hopper or style.top == "eaves" or rng.random() < 0.45:
+        pipe_u = .11 if (style.hopper or rng.random() < .5) else width - .11
+        details.party_drainpipe(f, pipe_u, shop_height + .08 if shop_height else .0, eaves - .08, hopper=style.hopper)
         if style.hopper and width > 6.5:
-            _rainwater(f, width - .12, shop_height + .10 if shop_height else .15, eaves - .08, hopper=True)
+            details.party_drainpipe(f, width - .11, shop_height + .08 if shop_height else .0, eaves - .08, hopper=True)
+
+    # Subtle street wear and life: burglar alarm boxes, wall lanterns, commercial TO LET boards and roof details.
+    if width >= 3.2 and eaves > 4.2 and not is_bank:
+        if rng.random() < 0.55:
+            au = .32 if rng.random() < .5 else width - .32
+            av = (shop_height + .52) if shop_height else min(eaves - .55, 3.85)
+            if not any(h[0] - .22 < au < h[1] + .22 and h[2] - .22 < av < h[3] + .22 for h in openings):
+                details.burglar_alarm(f, au, av, rng)
+        if (has_full_shop or has_part_shop) and rng.random() < 0.28 and not style.awning:
+            lu = .24 if rng.random() < .5 else width - .24
+            details.wall_light(f, lu, max(2.25, shop_height - .85), style="lantern")
+        if (not style.clock and not style.lettering and not style.hanging_sign
+                and width >= 4.8 and storeys >= 1 and rng.random() < 0.07):
+            bu = width * rng.choice((0.20, 0.80))
+            bv = first + min(1.5, storey * 0.55)
+            if not any(h[0] - .42 < bu < h[1] + .42 and h[2] - .32 < bv < h[3] + .32 for h in openings):
+                details.estate_agent_board(f, bu, bv, rng, kind="wall")
+
+    # Flush Velux rooflight & roof soil vent on selected eaves roofs without dormers.
+    if style.top == "eaves" and style.dormers == 0 and ridge - eaves > 1.7 and deep > 2.2 and width > 4.2:
+        out_dir = f.w[:2]
+        along_dir = f.u[:2]
+        if rng.random() < 0.20:
+            ep = a + along_dir * (width * rng.uniform(0.32, 0.68))
+            details.velux_rooflight(batch, ep, along_dir, out_dir, ground + eaves, ridge - eaves, deep, rng)
+        if rng.random() < 0.24:
+            vp = a + along_dir * (width * rng.uniform(0.18, 0.82)) - out_dir * (deep * 0.65)
+            details.roof_vent(batch, vp, ground + eaves + (ridge - eaves) * 0.65, rng)
 
     for i in range(style.chimneys):
-        chimney(f, (.85 if i == 0 else width - .85), max(ridge, eaves + .6), deep, rng, style.wall if style.wall.startswith("brick") else "brick_old")
+        cu = (.85 if i == 0 else width - .85)
+        chimney(f, cu, max(ridge, eaves + .6), deep, rng, style.wall if style.wall.startswith("brick") else "brick_old")
+        if i == 0 and rng.random() < 0.30:
+            pos_xy = f.at(cu, 0.0, -deep)[:2]
+            details.tv_aerial(batch, pos_xy, f.u[:2], ground + max(ridge, eaves + .6) + 1.4, rng)
 
     # Wall lettering (single centred band or split gilt lettering flanking a centre window).
     if style.lettering and sign:

@@ -6,6 +6,7 @@ import numpy as np
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import split
 
+import details
 from facade import BLACK, CREAM, WHITE, _draw_sign_quad
 from kit import Frame
 import signs as sign_atlas
@@ -37,13 +38,8 @@ RENDER_LIGHT = (
     (.88, .88, .85),
 )
 
-# Glass alpha values that yield office roller blinds (no curtains) or clean dark glass in src/world/materials.ts.
-# Curtains require fract(a*3.7) >= 0.35; blinds require fract(a*5.9) >= 0.70.
-OFFICE_GLASS_ALPHAS = (0.0, 0.0, 0.04, 0.08, 0.30, 0.31, 0.56, 0.58, 0.85, 0.86)
-
-
 def _office_glass_alpha(rng):
-    return rng.choice(OFFICE_GLASS_ALPHAS)
+    return details.glass_alpha(rng, "office")
 
 
 def _add_flat_cap(batch, mat, pts, z, tint):
@@ -144,6 +140,9 @@ def flat_parapet_roof(batch, poly, pts, z_roof, parapet_h, parapet_mat, parapet_
         f.box("metal", -0.02, w + 0.02, parapet_h, parapet_h + 0.09, -0.30, 0.06, coping_col, "flrtb")
     if plant:
         _rooftop_plant(batch, poly, z_roof, axis, rng, large=large, rooflights=rooflights)
+    elif rng.random() < 0.45:
+        c = np.array(poly.centroid.coords[0])
+        details.roof_vent(batch, c, z_roof, rng)
 
 
 def shallow_metal_roof(batch, poly, pts, z_eaves, rise_max, axis, across, parapet_h, parapet_mat, parapet_tint,
@@ -597,6 +596,8 @@ def build_modern_flats(batch, bid, poly, pts, info, tags, ground, eaves, ridge, 
                     f.rect("shopglass", u0, u1, 0.08, 2.36, 0.045)
                     f.box("metal", cu - 0.03, cu + 0.03, 0.08, 2.36, 0.045, 0.075, DARK_METAL, "flr")
                     f.box("metal", u0 - 0.28, u1 + 0.28, 2.42, 2.58, 0.0, 1.05, DARK_METAL, "flrtb")
+                    details.wall_light(f, u0 - 0.20, 2.05, style="modern")
+                    details.wall_light(f, u1 + 0.20, 2.05, style="modern")
                     continue
 
                 want_balcony = (lvl >= 1 and (idx in front_set or w >= 10.0) and close and (ci % 2 == 0 or cols == 1) and w / cols >= 2.8)
@@ -607,7 +608,7 @@ def build_modern_flats(batch, bid, poly, pts, info, tags, ground, eaves, ridge, 
                     win_v0, win_v1 = v_floor + 0.14, v_floor + min(2.22, storey - 0.36)
                     f.box("metal", u0 + 0.06, u1 - 0.06, win_v0, win_v1, 0.0, 0.05, lvl_trim, "flrtb")
                     f.rect("glass", u0 + 0.12, u1 - 0.12, win_v0 + 0.05, win_v1 - 0.05, 0.052,
-                           (rng.uniform(0.92, 1.06),) * 3, [(0, 0), (1, 0), (1, 1), (0, 1)], rng.uniform(0.02, 0.98))
+                           (rng.uniform(0.92, 1.06),) * 3, [(0, 0), (1, 0), (1, 1), (0, 1)], details.glass_alpha(rng, "residential"))
                     f.box("metal", cu - 0.025, cu + 0.025, win_v0 + 0.04, win_v1 - 0.04, 0.045, 0.065, lvl_trim, "flr")
                     proj = 0.92
                     f.box("concrete", u0 - 0.08, u1 + 0.08, v_floor - 0.06, v_floor + 0.12, 0.0, proj, CONCRETE_LIGHT, "flrtb")
@@ -626,7 +627,7 @@ def build_modern_flats(batch, bid, poly, pts, info, tags, ground, eaves, ridge, 
                     f.box("plain", wu0 - 0.05, wu1 + 0.05, wv0 - 0.07, wv0 + 0.01, 0.0, 0.08, CONCRETE_LIGHT, "ftb")
                     f.box("metal", wu0, wu1, wv0, wv1, 0.0, 0.05, lvl_trim, "flrt")
                     f.rect("glass", wu0 + 0.05, wu1 - 0.05, wv0 + 0.05, wv1 - 0.05, 0.052,
-                           (rng.uniform(0.92, 1.06),) * 3, [(0, 0), (1, 0), (1, 1), (0, 1)], rng.uniform(0.02, 0.98))
+                           (rng.uniform(0.92, 1.06),) * 3, [(0, 0), (1, 0), (1, 1), (0, 1)], details.glass_alpha(rng, "residential"))
                     f.box("metal", cu - 0.02, cu + 0.02, wv0 + 0.05, wv1 - 0.05, 0.045, 0.062, lvl_trim, "flr")
 
 
@@ -679,6 +680,13 @@ def build_modern_townhouse(batch, bid, poly, pts, info, cluster, ground, eaves, 
             f.rect("paint", du0, du1, 0.05, 2.14, 0.035, hrng.choice((DARK_METAL, (.04, .09, .14), (.12, .06, .04))))
             f.rect("glass", du0 + 0.25, du1 - 0.25, 0.85, 1.90, 0.045, (.92, .95, .98), [(0, 0), (1, 0), (1, 1), (0, 1)], 0.0)
             f.box("metal", du0 - 0.22, du1 + 0.22, 2.22, 2.34, 0.0, 0.65, DARK_METAL, "flrtb")
+            details.letterbox(f, (du0 + du1) * 0.5, 0.88, brass=False)
+            details.house_number(f, du0 - 0.14, 1.60, str((bid % 20) + 1), dark=True)
+            details.wall_light(f, du0 - 0.14, 1.92, style="modern")
+            if info["party_left"]:
+                details.party_drainpipe(f, 0.08, 0.0, wall_h - 0.10, hopper=False)
+            if hrng.random() < 0.40:
+                details.burglar_alarm(f, w - 0.36, wall_h - 0.55, hrng)
 
         # 1st & 2nd floor tall dark-grey contemporary windows + Juliet balcony on 1st floor.
         for lvl in (1, 2):
