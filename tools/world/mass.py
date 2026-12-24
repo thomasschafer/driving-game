@@ -6,14 +6,22 @@ import numpy as np
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon
 from shapely.ops import split
 
+from frontage import load as load_world
+import houses
 from kit import Frame
+from routes import everything, lines as route_lines
 
-# Simplified centre line of the main route (Bridge Road, Bridge Street, High Street) for fast distance tiering.
-_ROUTE = LineString([
-    (267.1, 170.6), (264.3, 151.5), (256.0, 137.5), (161.3, 27.9), (160.9, 19.1),
-    (78.9, 7.8), (2.2, -8.8), (-190.3, -31.7), (-212.4, -42.9), (-254.6, -80.2), (-274.4, -84.6),
-])
-_RX0, _RY0, _RX1, _RY1 = _ROUTE.bounds
+_ROUTES = None
+_RBOUNDS = None
+
+
+def _all_routes():
+    """Full driven loop from routes.lines(world), loaded once for distance tiering."""
+    global _ROUTES, _RBOUNDS
+    if _ROUTES is None:
+        _ROUTES = everything(route_lines(load_world()))
+        _RBOUNDS = _ROUTES.bounds
+    return _ROUTES, _RBOUNDS
 
 BLACK = (.018, .018, .02)
 SOFFIT = (.36, .35, .33)
@@ -38,11 +46,12 @@ RENDER_TINTS = (
 
 
 def _route_gap(poly):
-    """Fast distance from a building polygon to the main route."""
+    """Fast distance from a building polygon to the driven loop."""
+    routes, (rx0, ry0, rx1, ry1) = _all_routes()
     x0, y0, x1, y1 = poly.bounds
-    if x1 < _RX0 - 235 or x0 > _RX1 + 235 or y1 < _RY0 - 235 or y0 > _RY1 + 235:
+    if x1 < rx0 - 235 or x0 > rx1 + 235 or y1 < ry0 - 235 or y0 > ry1 + 235:
         return 999.0
-    return float(poly.distance(_ROUTE))
+    return float(poly.distance(routes))
 
 
 def _vary_wall_tint(wall, tint, rng):
@@ -232,6 +241,8 @@ def _dormer(batch, eave_pt, along_dir, out_dir, eaves, rise, half, roof_mat, roo
 
 def mass(batch, poly, ground, eaves, ridge, angle, wall, roof, tint, skip=lambda p, q: False, windows=False, seed=0):
     """A plain building: walls, with a ridged/hipped/lean-to roof whose slopes follow any footprint."""
+    if windows and seed and houses.build(batch, poly, ground, eaves, ridge, angle, seed):
+        return
     rng = random.Random(seed)
     poly = poly if poly.exterior.is_ccw else Polygon(poly.exterior.coords[::-1])
     gap = 0.0 if windows else _route_gap(poly)
@@ -366,8 +377,9 @@ def mass(batch, poly, ground, eaves, ridge, angle, wall, roof, tint, skip=lambda
     if windows and eaves - ground >= 2.5:
         valid = [(i, w) for i, (p, q, w) in enumerate(edges) if w >= 3.2 and not skip(p, q)]
         if valid:
-            # Prefer a long wall facing closest to the main route.
-            door_edge = max(valid, key=lambda iw: iw[1] - .15 * Point((edges[iw[0]][0] + edges[iw[0]][1]) / 2).distance(_ROUTE))[0]
+            # Prefer a long wall facing closest to the driven loop.
+            routes, _ = _all_routes()
+            door_edge = max(valid, key=lambda iw: iw[1] - .15 * Point((edges[iw[0]][0] + edges[iw[0]][1]) / 2).distance(routes))[0]
 
     # Optionally place 1-2 dormers on a steep near building's main eaves wall.
     want_dormer = (near and not is_leanto and hip_data is None and rise > 2.35 and half > 2.6 and length > 6.5 and rng.random() < .35)
