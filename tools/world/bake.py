@@ -16,7 +16,7 @@ BAKE_SCALE = 5.0
 SUN_BEARING, SUN_BOOST = np.radians(142), 1.45   # As in src/render/sky.ts.
 RAYS, BOUNCES = 144, 2
 ALBEDO = {"brick_old": (.30, .17, .12), "brick_red": (.36, .17, .11), "brick_dark": (.20, .11, .09), "stone": (.33, .27, .19), "render": (.72, .71, .69), "tiles": (.24, .11, .07),
-          "slate": (.12, .13, .14), "setts": (.10, .095, .09), "pavers": (.26, .13, .10), "paving": (.36, .33, .29), "asphalt": (.10, .10, .10), "asphalt_old": (.12, .12, .12),
+          "slate": (.12, .13, .14), "setts": (.10, .095, .09), "pavers": (.17, .10, .08), "paving": (.36, .33, .29), "asphalt": (.10, .10, .10), "asphalt_old": (.12, .12, .12),
           "grass": (.09, .13, .04), "concrete": (.40, .39, .36), "clay": (.30, .13, .08), "lead": (.2, .21, .22), "glass": (.03, .03, .03), "under": (.1, .1, .1), "field": (.07, .11, .04)}
 CLEAR = {"shopglass", "sign", "lamp", "marking", "lantern"}
 _state = {}

@@ -17,7 +17,7 @@ SURFACES = {  # our name: (Poly Haven asset, pixels)
     "stone": ("rustic_stone_wall", 1024), "render": ("white_stucco", 1024),
     "tiles": ("clay_roof_tiles_03", 2048), "slate": ("roof_slates_03", 1024), "paving": ("concrete_pavement", 2048),
     "asphalt": ("asphalt_04", 2048), "asphalt_old": ("asphalt_02", 2048), "grass": ("leafy_grass", 2048),
-    "setts": ("herringbone_pavement_03", 2048), "pavers": ("red_brick_pavers", 2048),
+    "setts": ("herringbone_pavement_03", 2048),
     "concrete": ("concrete_wall_008", 1024), "bark": ("bark_brown_02", 1024),
 }
 
@@ -30,7 +30,8 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     CACHE.mkdir(parents=True, exist_ok=True)
     listing = json.loads(get("https://api.polyhaven.com/assets?type=textures"))
-    meta = {}
+    # Surfaces that other scripts make are kept.
+    meta = {k: v for k, v in json.loads((OUT / "textures.json").read_text()).items() if v["source"].startswith("tools/")} if (OUT / "textures.json").exists() else {}
     for name, (asset, size) in SURFACES.items():
         meta[name] = dict(source=f"https://polyhaven.com/a/{asset}", size=[round(d / 1000, 3) for d in listing[asset]["dimensions"][:2]])
         files = None
