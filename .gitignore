@@ -8,3 +8,4 @@ __pycache__/
 .venv-bpy/
 data/osm/
 data/lidar/
+out/

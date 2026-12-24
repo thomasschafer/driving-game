@@ -4,13 +4,19 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 out, cols, cell, files = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4:]
-rows = -(-len(files) // cols)
-sheet = Image.new("RGB", (cols * cell, rows * (cell + 14)), "white")
-draw = ImageDraw.Draw(sheet)
-for i, name in enumerate(files):
+tiles = []
+for name in files:
     im = Image.open(name).convert("RGB")
     im.thumbnail((cell - 4, cell))
-    x, y = i % cols * cell, i // cols * (cell + 14)
-    sheet.paste(im, (x, y))
-    draw.text((x + 2, y + cell), f"{i} {Path(name).stem[:cell // 7]}", fill="black")
-sheet.save(out, quality=85)
+    tiles.append((name, im))
+rows = [tiles[i:i + cols] for i in range(0, len(tiles), cols)]
+heights = [max(im.height for _, im in row) + 14 for row in rows]
+sheet = Image.new("RGB", (cols * cell, sum(heights)), "white")
+draw = ImageDraw.Draw(sheet)
+y = 0
+for r, row in enumerate(rows):
+    for c, (name, im) in enumerate(row):
+        sheet.paste(im, (c * cell, y))
+        draw.text((c * cell + 2, y + heights[r] - 13), f"{r * cols + c} {Path(name).stem[:cell // 7]}", fill="black")
+    y += heights[r]
+sheet.save(out, quality=88)
