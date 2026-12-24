@@ -1260,8 +1260,8 @@ def _build_residential(batch, bid, poly, pts, info, cluster, ground, eaves, ridg
                 f.polygon(upper_mat, [(0.0, first_v), (w, first_v), *upper_tops[::-1]], 0.015 if upper_mat == "tiles" else 0.0, upper_tint)
             else:
                 f.polygon(wall_mat, [(0.0, -0.6), (w, -0.6), *tops[::-1]], 0.0, wall_tint)
-            if (is_return or (close and w > 3.6)) and min(zp, zq) > 2.3:
-                cols = 2 if (is_return and w > 6.5) else 1
+            if (is_return or (info["d_route"] < 32.0 and w >= 3.4)) and min(zp, zq) > 2.3:
+                cols = 2 if ((is_return or w > 7.2) and w > 6.5) else 1
                 ww = 1.05 if win_kind == "wide_casement" else 0.88
                 wh = 1.15
                 for lvl in range(levels):
@@ -1272,6 +1272,13 @@ def _build_residential(batch, bid, poly, pts, info, cluster, ground, eaves, ridg
                         cu = w * (ci + 0.5) / cols
                         _window_in_opening(f, cu - ww * 0.5, cu + ww * 0.5, wv0, wv0 + wh,
                                            win_kind, trim, sill_col, "none", wall_mat, hrng, recessed=False)
+                # Small attic window in tall visible gable ends so flank gables don't read as blank triangles.
+                if is_gable and u_peak is not None and rise > 1.85 and w >= 4.2 and info["d_route"] < 30.0:
+                    gw, gh = 0.72, 0.85
+                    gv0 = rel_eaves + 0.28
+                    if gv0 + gh + 0.35 < rel_eaves + rise:
+                        _window_in_opening(f, u_peak - gw * 0.5, u_peak + gw * 0.5, gv0, gv0 + gh,
+                                           win_kind, trim, sill_col, "none", upper_mat, hrng, recessed=False)
             continue
 
         # === FRONT WALL ===

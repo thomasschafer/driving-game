@@ -297,7 +297,7 @@ def build_supermarket(batch, bid, poly, pts, info, tags, ground, eaves, ridge, a
         parapet_mat, parapet_tint = "metal", fascia_col
     else:
         wall_h = float(np.clip(eaves - ground, 4.4, 6.8))
-        fascia_col = (.01, .16, .24) if "Co-op" in name else ((.16, .01, .03) if "Majestic" in name else OFFICE_NAVY)
+        fascia_col = (.008, .085, .15) if "Co-op" in name else ((.16, .01, .03) if "Majestic" in name else OFFICE_NAVY)
         parapet_mat, parapet_tint = "metal", DARK_METAL
 
     z_eaves = ground + wall_h
@@ -328,12 +328,12 @@ def build_supermarket(batch, bid, poly, pts, info, tags, ground, eaves, ridge, a
 
         if is_waitrose:
             # Ground-level undercroft car park on long road-facing walls, brick + cedar cladding + green fascia above!
-            if w >= 12.0 and (idx in front_set or idx in ret_set or w >= 22.0):
+            if w >= 8.0 and (idx in front_set or idx in ret_set or w >= 16.0):
                 deck_h = 2.85
                 _undercroft_carpark(f, 0.0, w, deck_h, rng, pier_step=5.4)
                 # Upper retail deck: warm brick piers + vertical cedar timber cladding + clerestory glazing.
                 f.rect("brick_old", 0.0, w, deck_h + 0.18, wall_h - 1.15, 0.0, (.96, .82, .70))
-                n_bays = max(3, round(w / 5.4))
+                n_bays = max(2, round(w / 5.4))
                 bw = w / n_bays
                 for bi in range(n_bays):
                     ba, bb = bi * bw + 0.45, (bi + 1) * bw - 0.45
@@ -344,13 +344,13 @@ def build_supermarket(batch, bid, poly, pts, info, tags, ground, eaves, ridge, a
                 # Crisp deep Waitrose-green upper fascia band + cantilevered metal eaves canopy.
                 f.box("paint", 0.0, w, wall_h - 1.15, wall_h, 0.0, 0.14, WAITROSE_GREEN, "flrtb")
                 f.box("metal", 0.0, w, wall_h - 0.12, wall_h + 0.05, 0.0, 0.65, DARK_METAL, "flrtb")
-                if sign and (idx == primary_front or w >= 26.0):
-                    _draw_sign_quad(f, sign, w * 0.5, wall_h - 0.58, 0.15, min(w * 0.45, 7.5), 0.72, WHITE)
+                if sign and (idx == primary_front or w >= 18.0):
+                    _draw_sign_quad(f, sign, w * 0.5, wall_h - 0.58, 0.15, min(w * 0.48, 8.0), 0.78, WHITE)
             else:
                 f.rect("brick_old", 0.0, w, -0.6, 2.85, 0.0, (.92, .80, .70))
-                f.rect("metal", 0.0, w, 2.85, wall_h - 1.0, 0.0, SILVER_CLAD)
-                _cladding_ribs(f, 0.0, w, 2.85, wall_h - 1.0, 2.4, MID_METAL)
-                f.box("paint", 0.0, w, wall_h - 1.0, wall_h, 0.0, 0.10, WAITROSE_GREEN, "flrtb")
+                f.rect("wood", 0.0, w, 2.85, wall_h - 1.15, 0.0, TIMBER_CLAD)
+                f.box("paint", 0.0, w, wall_h - 1.15, wall_h, 0.0, 0.12, WAITROSE_GREEN, "flrtb")
+                f.box("metal", 0.0, w, wall_h - 0.12, wall_h + 0.05, 0.0, 0.55, DARK_METAL, "flrtb")
         elif is_homebase or is_trade:
             # Modern UK retail warehouse / trade shed: brick/concrete plinth + profiled metal cladding + fascia + loading/entrance bays.
             plinth = 2.15
@@ -358,13 +358,13 @@ def build_supermarket(batch, bid, poly, pts, info, tags, ground, eaves, ridge, a
             f.box("concrete", 0.0, w, plinth - 0.06, plinth + 0.08, 0.0, 0.06, CONCRETE_LIGHT, "ftb")
             clad_col = SILVER_CLAD if is_homebase else SLATE_CLAD
             rib_col = MID_METAL if is_homebase else DARK_METAL
-            fascia_h = 1.15 if is_homebase else 0.90
+            fascia_h = 1.20 if is_homebase else 0.90
             f.rect("metal", 0.0, w, plinth + 0.08, wall_h - fascia_h, 0.0, clad_col)
             _cladding_ribs(f, 0.0, w, plinth + 0.08, wall_h - fascia_h, 2.8, rib_col)
             f.box("paint", 0.0, w, wall_h - fascia_h, wall_h, 0.0, 0.12, fascia_col, "flrtb")
 
             if dressed and w >= 8.0:
-                if idx == primary_front or (is_homebase and w >= 40.0):
+                if idx == primary_front or (is_homebase and w >= 28.0):
                     # Glazed main retail entrance & showroom bay with projecting steel canopy.
                     ent_w = min(w * 0.48, 16.0)
                     eu0, eu1 = (w - ent_w) * 0.5, (w + ent_w) * 0.5
@@ -375,8 +375,12 @@ def build_supermarket(batch, bid, poly, pts, info, tags, ground, eaves, ridge, a
                         mu = eu0 + ent_w * mi / n_m
                         f.box("metal", mu - 0.05, mu + 0.05, 0.0, 3.65, 0.0, 0.09, DARK_METAL, "flr")
                     f.box("metal", eu0 - 0.8, eu1 + 0.8, 3.60, 3.85, 0.0, 1.85, DARK_METAL, "flrtb")
+                    if eu0 > 3.0:
+                        _curtain_wall_band(f, 1.6, eu0 - 1.2, wall_h - fascia_h - 1.25, wall_h - fascia_h - 0.25, rng, mullion_step=2.6)
+                    if w - eu1 > 3.0:
+                        _curtain_wall_band(f, eu1 + 1.2, w - 1.6, wall_h - fascia_h - 1.25, wall_h - fascia_h - 0.25, rng, mullion_step=2.6)
                     if sign:
-                        _draw_sign_quad(f, sign, w * 0.5, wall_h - fascia_h * 0.5, 0.13, min(w * 0.40, 8.0), 0.72, WHITE)
+                        _draw_sign_quad(f, sign, w * 0.5, wall_h - fascia_h * 0.5, 0.13, min(w * 0.44, 9.0), 0.84, WHITE)
                 elif w >= 12.0:
                     # Flank elevation: rhythmic high clerestory glazing + roller-shutter loading bays!
                     _curtain_wall_band(f, 1.8, w - 1.8, wall_h - fascia_h - 1.35, wall_h - fascia_h - 0.25, rng, mullion_step=2.6)
@@ -388,8 +392,9 @@ def build_supermarket(batch, bid, poly, pts, info, tags, ground, eaves, ridge, a
             # Medium supermarket / showroom (Co-op, Majestic, etc.): brick upper + full glazed retail ground + bold fascia.
             fh0, fh1 = min(wall_h - 0.90, 3.05), min(wall_h - 0.10, 3.85)
             f.rect("brick_old", 0.0, w, -0.6, wall_h, 0.0, (.94, .84, .74))
-            if dressed and w >= 4.0:
+            if w >= 4.0:
                 f.box("paint", 0.0, w, fh0, fh1, 0.0, 0.10, fascia_col, "flrtb")
+            if dressed and w >= 4.0:
                 f.box("paint", 0.0, w, 0.0, 0.42, 0.0, 0.06, DARK_METAL, "ft")
                 n_p = max(2, round(w / 2.2))
                 for i in range(n_p):
