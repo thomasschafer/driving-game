@@ -49,6 +49,7 @@ class Style:
     hopper: bool = False            # Cast-iron downpipe and lead rainwater hopper(s).
     lettering: str | dict | None = None
     chimneys: int = 1
+    sign_edge: int | None = None    # Which side of its outline carries the name, if it has several fronts.
     gable_timber: bool = False      # Vertical timber framing in gable peaks.
     gable_window: str | None = None # Optional gable window style ("wide").
 

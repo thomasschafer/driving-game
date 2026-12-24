@@ -15,6 +15,7 @@ UA = {"User-Agent": "driving-game-dev/0.1"}
 SURFACES = {  # our name: (Poly Haven asset, pixels)
     "brick_old": ("church_bricks_02", 2048), "brick_red": ("red_brick", 1024), "brick_dark": ("brick_wall_001", 2048),
     "stone": ("rustic_stone_wall", 1024), "render": ("white_stucco", 1024),
+    "ashlar": ("white_sandstone_bricks_03", 1024),
     "tiles": ("clay_roof_tiles_03", 2048), "slate": ("roof_slates_03", 1024), "paving": ("concrete_pavement", 2048),
     "asphalt": ("asphalt_04", 2048), "asphalt_old": ("asphalt_02", 2048), "grass": ("leafy_grass", 2048),
     "setts": ("herringbone_pavement_03", 2048),

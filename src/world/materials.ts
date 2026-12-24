@@ -127,10 +127,10 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   solid.roughnessNode = tint.a;
   solid.colorNode = tint.rgb.mul(mx_noise_float(positionWorld.mul(3)).mul(0.08).add(mx_noise_float(positionWorld.mul(14)).mul(tint.a.mul(0.3))).add(0.97));
 
-  const names = ['brick_old', 'brick_red', 'brick_dark', 'stone', 'render', 'tiles', 'slate', 'setts', 'pavers', 'paving', 'asphalt', 'asphalt_old', 'grass', 'concrete'];
+  const names = ['brick_old', 'brick_red', 'brick_dark', 'stone', 'ashlar', 'render', 'tiles', 'slate', 'setts', 'pavers', 'paving', 'asphalt', 'asphalt_old', 'grass', 'concrete'];
   const options: Record<string, Parameters<typeof scanned>[1]> = {
     asphalt: { drift: 0.22, gain: 0.4 }, asphalt_old: { drift: 0.2, gain: 0.9 }, paving: { drift: 0.18, gain: 0.72 }, concrete: { drift: 0.2, gain: 0.8 }, setts: { drift: 0.2, gain: 1.5, bump: 1.2 }, pavers: { drift: 0.16, gain: 1.1 }, grass: { drift: 0.3, gain: 0.9 },
-    ...Object.fromEntries(['brick_old', 'brick_red', 'brick_dark', 'stone'].map((n) => [n, { wall: true }])),
+    ...Object.fromEntries(['brick_old', 'brick_red', 'brick_dark', 'stone', 'ashlar'].map((n) => [n, { wall: true }])),
     render: { drift: 0.08, bump: 0.6, wall: true }, tiles: { drift: 0.25, gain: 0.9 },
   };
   const loaded = await Promise.all(names.map(async (n) => [n, await scanned(n, options[n])] as const));

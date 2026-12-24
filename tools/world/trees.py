@@ -124,6 +124,7 @@ def build(world, line, height, root, blocked):
     leaf_texture(assets / "textures" / "leaves.webp")
     nodes = [dict(name=f"near{i}", parts=tree(i, 1000, .115)) for i in range(3)] + [dict(name=f"far{i}", parts=tree(10 + i, 64, .27, False)) for i in range(2)]
     raw = root / "out" / "trees_raw.glb"
+    raw.parent.mkdir(exist_ok=True)
     glb.write(raw, nodes, {"bark": {}, "leaves": {}})
     subprocess.run(["node", root / "tools" / "optimise.mjs", raw, assets / "trees.glb"], check=True, stdout=subprocess.DEVNULL)
     t = np.array(world["trees"])

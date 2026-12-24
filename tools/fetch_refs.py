@@ -71,6 +71,16 @@ def highstreet():
     return query(generator="geosearch", ggscoord="51.1856|-0.6130", ggsradius=380, ggslimit=150, ggsnamespace=6, **INFO)
 
 
+def church():
+    found = query(generator="search", gsrsearch="Godalming parish church St Peter Paul", gsrnamespace=6, gsrlimit=30, **INFO)
+    return [p for p in found if "Godalming" in p["title"]]
+
+
+def town():
+    """Bridge Street and the streets around the route."""
+    return query(generator="geosearch", ggscoord="51.1868|-0.6092", ggsradius=260, ggslimit=60, ggsnamespace=6, **INFO)
+
+
 if __name__ == "__main__":
     for name in sys.argv[1:] or ("ex90", "highstreet"):
-        save(dict(ex90=ex90, highstreet=highstreet)[name](), name)
+        save(dict(ex90=ex90, highstreet=highstreet, church=church, town=town)[name](), name)
