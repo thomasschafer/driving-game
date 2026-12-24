@@ -1,5 +1,7 @@
 """
 Build the world: public/assets/street-*.glb, ground.bin, ground.json, kerb.png, trees.*, parked.json and textures/signs.webp.
+
+--draft bakes rough, blotchy light in a quarter of the time, for checking shapes.
 """
 import json
 import random

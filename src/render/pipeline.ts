@@ -42,7 +42,7 @@ export function createPipeline(renderer: THREE.WebGPURenderer, scene: THREE.Scen
   const steady = traa(lit, depth, scenePass.getTextureNode('velocity'), camera);
   // The check for newly uncovered pixels assumes only the camera moves, so it would throw away the player's car every frame.
   steady.depthThreshold = 1;
-  const image = effects ? steady.rgb.add(bloom(steady, 0.12, 0.5, 1.6).rgb) : steady.rgb;
+  const image = effects ? steady.rgb.add(bloom(steady.min(24), 0.10, 0.45, 1.6).rgb) : steady.rgb;
 
   const exposure = uniform(1.75);
   const corner = screenUV.sub(0.5).length();

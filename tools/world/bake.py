@@ -5,6 +5,7 @@ sqrt(E / BAKE_SCALE) so that 8 bits are enough.
 """
 import json
 import multiprocessing as mp
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -14,11 +15,11 @@ from scipy.spatial import cKDTree
 ASSETS = Path(__file__).resolve().parents[2] / "public" / "assets"
 BAKE_SCALE = 5.0
 SUN_BEARING, SUN_BOOST = np.radians(142), 1.45   # As in src/render/sky.ts.
-RAYS, BOUNCES = 144, 2
+RAYS, BOUNCES = 16 if "--draft" in sys.argv else 144, 2
 WEATHER_HEIGHT = 12.0
 ALBEDO = {"brick_old": (.30, .17, .12), "brick_red": (.36, .17, .11), "brick_dark": (.20, .11, .09), "stone": (.33, .27, .19), "render": (.72, .71, .69), "tiles": (.24, .11, .07),
           "slate": (.12, .13, .14), "setts": (.10, .095, .09), "pavers": (.17, .10, .08), "paving": (.36, .33, .29), "asphalt": (.10, .10, .10), "asphalt_old": (.12, .12, .12),
-          "grass": (.09, .13, .04), "concrete": (.40, .39, .36), "clay": (.30, .13, .08), "lead": (.2, .21, .22), "glass": (.03, .03, .03), "under": (.1, .1, .1), "field": (.07, .11, .04), "water": (.03, .04, .035), "hedge": (.05, .085, .025)}
+          "grass": (.09, .13, .04), "ashlar": (.52, .47, .38), "concrete": (.40, .39, .36), "clay": (.30, .13, .08), "lead": (.2, .21, .22), "glass": (.03, .03, .03), "under": (.1, .1, .1), "field": (.07, .11, .04), "water": (.03, .04, .035), "hedge": (.05, .085, .025)}
 CLEAR = {"shopglass", "sign", "lamp", "marking", "lantern"}
 _state = {}
 
