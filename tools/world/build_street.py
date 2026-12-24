@@ -84,7 +84,28 @@ def join_solids(parts):
     parts["solid"] = {k: np.concatenate([p[k] for p in joined]) for k in joined[0]}
 
 
-def blocks(part, ways, size=64.0):
+# Surfaces drawn together from one stack of textures, in this order. src/world/materials.ts has the same list.
+MASONRY = ["brick_old", "brick_red", "brick_dark", "stone", "ashlar", "render", "tiles", "slate", "concrete", "hedge"]
+
+
+def join_masonry(parts):
+    """One "masonry" part, with each vertex's layer in its colour's alpha and its texture coordinates in whole tiles."""
+    sizes = json.loads((ASSETS / "textures" / "textures.json").read_text())
+    joined, base = [], 0
+    for layer, name in enumerate(MASONRY):
+        part = parts.pop(name, None)
+        if part is None:
+            continue
+        part["uv"] = part["uv"] / np.array(sizes[name]["size"] if name in sizes else (1, 1), "f4")
+        part["colour"] = part["colour"].copy()
+        part["colour"][:, 3] = layer / 15
+        part["index"] = part["index"] + base
+        base += len(part["position"])
+        joined.append(part)
+    parts["masonry"] = {k: np.concatenate([p[k] for p in joined]) for k in joined[0]}
+
+
+def blocks(part, ways, size=96.0):
     """
     Split a surface into square blocks, so that the game can skip what's out of view, and sort them into sections by the
     nearest driven road. Everything far away is one block of the "backdrop".
@@ -201,7 +222,7 @@ def main():
     posts += suburb.lights(batch, layout, height, KERB)
     suburb.markings(batch, world, layout, height)
     rails += suburb.edges(batch, world, layout, height, random.Random(9))
-    trees.build(world, roads, height.bare, ROOT, unary_union([layout.lanes.buffer(.6), layout.solid, layout.decks]))
+    trees.build(world, roads, height.bare, ROOT, unary_union([layout.lanes.buffer(.6), layout.solid, layout.decks.buffer(5)]))
     buildings(batch, world, height, shops(batch, world, height), roads)
     drivable(world, layout, height, posts, cars, rails)
 
@@ -216,6 +237,7 @@ def main():
             subdivide(part, detail)
     bake(parts, height, blockers(cars))
     join_solids(parts)
+    join_masonry(parts)
     sections = {}
     for name, part in parts.items():
         for i, (section, block) in enumerate(blocks(part, ways)):

@@ -156,10 +156,13 @@ def wheel(r):
 
 
 def distant(parts):
-    dark = [parts[k] for k in ("trim", "tyre", "gap", "head_lamp") if k in parts]
-    base = np.cumsum([0] + [len(p["position"]) for p in dark[:-1]])
-    merged = dict(position=np.concatenate([p["position"] for p in dark]), normal=np.concatenate([p["normal"] for p in dark]), index=np.concatenate([p["index"] + b for p, b in zip(dark, base)]))
-    return {"paint": parts["paint"], "glass": parts["glass"], "tail_lamp": parts["tail_lamp"], "plate_rear": parts["plate_rear"], "tyre": merged}
+    """One piece, coloured by vertex: alpha is 1 for paint, which takes the car's own colour, and 0 for everything else."""
+    looks = {"paint": (1, 1, 1, 1), "glass": (.010, .012, .014, 0), "trim": (.006, .006, .006, 0), "tyre": (.008, .008, .008, 0), "head_lamp": (.3, .32, .34, 0),
+             "tail_lamp": (.10, .002, .003, 0), "plate_rear": (.62, .40, .02, 0), "plate_front": (.6, .6, .58, 0), "alloy": (.25, .25, .26, 0)}
+    kept = [(parts[k], look) for k, look in looks.items() if k in parts]
+    base = np.cumsum([0] + [len(p["position"]) for p, _ in kept[:-1]])
+    return {"distant": dict(position=np.concatenate([p["position"] for p, _ in kept]), normal=np.concatenate([p["normal"] for p, _ in kept]),
+                            colour=np.concatenate([np.tile(np.array(look, "f4"), (len(p["position"]), 1)) for p, look in kept]), index=np.concatenate([p["index"] + b for (p, _), b in zip(kept, base)]))}
 
 
 if __name__ == "__main__":

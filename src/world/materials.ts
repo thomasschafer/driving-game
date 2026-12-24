@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { attribute, cameraViewMatrix, Fn, fract, mix, mx_noise_float, normalView, pmremTexture, positionViewDirection, positionWorld, step, texture, time, uv, vec2, vec3 } from 'three/tsl';
+import { attribute, cameraViewMatrix, Fn, fract, mix, mx_noise_float, normalMap, normalView, pmremTexture, positionViewDirection, positionWorld, step, texture, time, uv, vec2, vec3 } from 'three/tsl';
 import type { Assets } from '../assets';
 import type { Quality } from '../quality';
 
@@ -24,6 +24,10 @@ class ReflectionNode extends THREE.EnvironmentNode {
     return undefined;
   }
 }
+
+/** Layers of the masonry textures, as in tools/world/build_street.py. The first WALLS of them weather like walls. */
+const MASONRY = ['brick_old', 'brick_red', 'brick_dark', 'stone', 'ashlar', 'render', 'tiles', 'slate', 'concrete', 'hedge'];
+const WALLS = 6;
 
 type Surfaces = Record<string, { source: string; size: [number, number] }>;
 
@@ -65,15 +69,14 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   });
 
   /** A photographed surface at its real size, with slow brightness drift so repeats don't show. */
-  const scanned = async (name: string, options: { bump?: number; rough?: number; drift?: number; gain?: number; wall?: boolean } = {}) => {
+  const scanned = async (name: string, options: { bump?: number; rough?: number; drift?: number; gain?: number; tint?: [number, number, number] } = {}) => {
     const surface = surfaces[name];
     if (!surface) throw new Error(`No texture called "${name}"`);
     const [colour, normal, surfaceMap] = await Promise.all([load(`${name}_c`, true), load(`${name}_n`, false), load(`${name}_r`, false)]);
     const m = new THREE.MeshStandardNodeMaterial();
     const at = uv().div(vec2(...surface.size));
     const drift = mx_noise_float(positionWorld.mul(0.35)).mul(0.6).add(mx_noise_float(positionWorld.mul(1.7)).mul(0.4)).mul(options.drift ?? 0.14).add(options.gain ?? 1);
-    const clean = texture(colour, at).rgb.mul(tint.rgb).mul(drift);
-    m.colorNode = options.wall ? weathered(clean) : clean;
+    m.colorNode = texture(colour, at).rgb.mul(vec3(...(options.tint ?? [1, 1, 1]))).mul(tint.rgb).mul(drift);
     m.normalMap = normal;
     normal.repeat.set(1 / surface.size[0], 1 / surface.size[1]);
     m.normalScale.setScalar(options.bump ?? 1);
@@ -127,11 +130,29 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   solid.roughnessNode = tint.a;
   solid.colorNode = tint.rgb.mul(mx_noise_float(positionWorld.mul(3)).mul(0.08).add(mx_noise_float(positionWorld.mul(14)).mul(tint.a.mul(0.3))).add(0.97));
 
-  const names = ['brick_old', 'brick_red', 'brick_dark', 'stone', 'ashlar', 'render', 'tiles', 'slate', 'setts', 'pavers', 'paving', 'asphalt', 'asphalt_old', 'grass', 'concrete'];
+  const stack = async (suffix: string, colour: boolean, size: number) => {
+    const map = await assets.stack(MASONRY.map((name) => (name === 'hedge' && suffix === 'r' ? null : `textures/${name}_${suffix}`)), size);
+    map.colorSpace = colour ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    map.anisotropy = quality.anisotropy;
+    return map;
+  };
+  const size = quality.smallTextures ? 512 : 1024;
+  const [stackColour, stackNormal, stackSurface] = [await stack('c', true, size), await stack('n', false, size), await stack('r', false, size)];
+  const masonry = new THREE.MeshStandardNodeMaterial();
+  const layer = tint.a.mul(15).round().toInt();
+  const isWall = step(tint.a.mul(15), WALLS - 0.5);
+  const drift = mx_noise_float(positionWorld.mul(0.35)).mul(0.6).add(mx_noise_float(positionWorld.mul(1.7)).mul(0.4)).mul(0.17).add(0.97);
+  const bare = texture(stackColour, uv()).depth(layer).rgb.mul(tint.rgb).mul(drift);
+  masonry.colorNode = mix(bare, weathered(bare), isWall);
+  masonry.normalNode = normalMap(texture(stackNormal, uv()).depth(layer));
+  const arm = texture(stackSurface, uv()).depth(layer);
+  masonry.roughnessNode = arm.g.clamp(0.05, 1);
+  masonry.aoNode = arm.r;
+
+  const names = ['setts', 'pavers', 'paving', 'asphalt', 'asphalt_old', 'grass'];
   const options: Record<string, Parameters<typeof scanned>[1]> = {
-    asphalt: { drift: 0.22, gain: 0.4 }, asphalt_old: { drift: 0.2, gain: 0.9 }, paving: { drift: 0.18, gain: 0.72 }, concrete: { drift: 0.2, gain: 0.8 }, setts: { drift: 0.2, gain: 1.5, bump: 1.2 }, pavers: { drift: 0.16, gain: 1.1 }, grass: { drift: 0.3, gain: 0.9 },
-    ...Object.fromEntries(['brick_old', 'brick_red', 'brick_dark', 'stone', 'ashlar'].map((n) => [n, { wall: true }])),
-    render: { drift: 0.08, bump: 0.6, wall: true }, tiles: { drift: 0.25, gain: 0.9 },
+    asphalt: { drift: 0.22, gain: 0.4 }, asphalt_old: { drift: 0.2, gain: 0.9 }, paving: { drift: 0.18, gain: 0.72 }, setts: { drift: 0.2, gain: 1.5, bump: 1.2 },
+    pavers: { drift: 0.16, gain: 1.1 }, grass: { drift: 0.3, gain: 1, tint: [0.40, 0.62, 0.25] },
   };
   const loaded = await Promise.all(names.map(async (n) => [n, await scanned(n, options[n])] as const));
   const marking = plain(0.7);
@@ -139,10 +160,6 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   marking.polygonOffsetFactor = -1;
   // Paint worn away in patches.
   marking.colorNode = tint.rgb.mul(mx_noise_float(positionWorld.mul(6)).mul(0.35).add(0.8));
-  const hedge = plain(0.8);
-  const [hedgeColour, hedgeNormal] = await Promise.all([load('hedge_c', true), load('hedge_n', false)]);
-  hedge.colorNode = texture(hedgeColour, uv()).rgb.mul(tint.rgb).mul(mx_noise_float(positionWorld.mul(0.8)).mul(0.25).add(0.95));
-  hedge.normalMap = hedgeNormal;
   // The Wey is slow and green-brown, with just enough ripple to break up what it reflects.
   const water = new THREE.MeshPhysicalNodeMaterial({ roughness: 0.06, metalness: 0, ior: 1.33 });
   water.colorNode = vec3(0.022, 0.030, 0.018);
@@ -155,7 +172,7 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   const field = plain(0.95);
   field.colorNode = mix(vec3(0.045, 0.075, 0.022), vec3(0.09, 0.12, 0.04), mx_noise_float(positionWorld.mul(0.02)).mul(0.5).add(0.5));
   const lantern = plain(0.15);
-  const all: Record<string, THREE.MeshStandardNodeMaterial> = { ...Object.fromEntries(loaded), inside, sign, solid, marking, under, field, lantern, hedge };
+  const all: Record<string, THREE.MeshStandardNodeMaterial> = { ...Object.fromEntries(loaded), inside, sign, solid, marking, under, field, lantern, masonry };
   for (const m of Object.values(all)) lit(m);
   return { ...all, glass: lit(glass, false), water: lit(water, false), shopglass: lit(shopglass, false), lamp };
 }

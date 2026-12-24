@@ -104,6 +104,7 @@ export class CarModel {
         const material = library[surface];
         if (!material) throw new Error(`No material for "${surface}" in ${file}`);
         const mesh = new THREE.Mesh(dequantised(o.geometry as THREE.BufferGeometry, o.matrixWorld), material);
+        material.shadowSide = THREE.DoubleSide;
         mesh.castShadow = CASTS_SHADOW.has(surface);
         mesh.receiveShadow = true;
         group.add(mesh);

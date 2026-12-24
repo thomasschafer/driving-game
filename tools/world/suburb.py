@@ -140,7 +140,8 @@ def parked(world, layout, height):
                 _, width, tags = find(p)
                 spot = Point(p + n * side * (width / 2 + 1))
                 clear = all(turn(d, np.subtract(others[i].coords[-1], others[i].coords[0]) / max(others[i].length, 1)) < .35 for i in tree.query(spot.buffer(8), predicate="intersects"))
-                if tags["highway"] == "primary" or width < 5 or not clear or layout.decks.distance(Point(p)) < 12 or rng.random() < .2:
+                bend = max(turn(frame_at(line, np.clip(s + a, 1, line.length - 1))[1], d) for a in (-14, -8, 8, 14))
+                if bend > .22 or tags["highway"] == "primary" or width < 5 or not clear or layout.decks.distance(Point(p)) < 12 or rng.random() < .2:
                     continue
                 kind = rng.choices(list(SIZES), (.34, .16, .28, .16, .06))[0]
                 at = p + n * side * (width / 2 - SIZES[kind][1] / 2 - rng.uniform(.08, .22))

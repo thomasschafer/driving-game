@@ -54,6 +54,29 @@ export class Assets {
     return map;
   }
 
+  /** Several textures of the same size as one array texture. A missing one is a neutral mid grey. */
+  async stack(names: readonly (string | null)[], size: number): Promise<THREE.DataArrayTexture> {
+    const data = new Uint8Array(size * size * 4 * names.length).fill(200);
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    if (!context) throw new Error('Could not get a 2D canvas to stack textures');
+    await Promise.all(names.map(async (name, i) => {
+      if (!name) return;
+      const bitmap = (await this.texture(name, false)).image as ImageBitmap;
+      context.drawImage(bitmap, 0, 0, size, size);
+      bitmap.close();
+      data.set(context.getImageData(0, 0, size, size).data, i * size * size * 4);
+    }));
+    const map = new THREE.DataArrayTexture(data, size, size, names.length);
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.magFilter = THREE.LinearFilter;
+    map.minFilter = THREE.LinearMipmapLinearFilter;
+    map.generateMipmaps = true;
+    map.needsUpdate = true;
+    return map;
+  }
+
   /** A black and white image as one byte per pixel, 1 where it's white, starting from the top left. */
   async mask(file: string): Promise<Uint8Array> {
     const bitmap = await createImageBitmap(new Blob([await this.bytes(file)], { type: 'image/png' }));

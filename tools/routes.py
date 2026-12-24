@@ -54,7 +54,7 @@ def lines(world):
     station, junction = (518.0, 1290.0), (255.9, 1211.9)
     wey = roads.path(town.coords[0], (320, 330), (640, 470))
     meadrow = roads.path(wey.coords[-1], station)
-    back = roads.path(junction, (300, 640), wey.interpolate(330).coords[0])
+    back = roads.path(junction, wey.interpolate(330).coords[0])
     return {"town": town, "wey": wey, "farncombe": meadrow, "nightingale": back}
 
 

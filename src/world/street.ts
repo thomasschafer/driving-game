@@ -5,7 +5,7 @@ import { DETAIL_LAYER } from '../render/layers';
 import { streetMaterials } from './materials';
 
 /** Metres beyond which small things aren't worth drawing. */
-const VISIBLE_TO: Record<string, number> = { inside: 75, lamp: 90, sign: 130, marking: 160, solid: 260, shopglass: 220 };
+const VISIBLE_TO: Record<string, number> = { asphalt_old: 420, grass: 520, under: 60, glass: 340, inside: 75, lamp: 90, sign: 130, marking: 160, solid: 260, shopglass: 220 };
 
 export interface Street {
   readonly root: THREE.Group;
@@ -18,6 +18,7 @@ export interface Street {
 /** Load the street model and give each surface its material. */
 export async function loadStreet(assets: Assets, quality: Quality, surroundings: THREE.Texture): Promise<Street> {
   const root = new THREE.Group();
+  root.matrixWorldAutoUpdate = false;
   const fading: { mesh: THREE.Mesh; sphere: THREE.Sphere; limit: number }[] = [];
   const [town, backdrop, library] = await Promise.all([assets.model('street-town.glb'), assets.model('street-backdrop.glb'), streetMaterials(assets, quality, surroundings)]);
   const add = ({ scene }: { scene: THREE.Group }) => {

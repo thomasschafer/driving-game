@@ -142,7 +142,14 @@ def tree(seed, cards, card, limbs=True):
         leaf["normal"].append(np.repeat((soft / np.linalg.norm(soft))[None], 4, 0))
         leaf["uv"].append(np.array([[0, 0], [1, 0], [1, 1], [0, 1.]]))
         leaf["index"].append(np.array([[0, 1, 2], [0, 2, 3]]) + base)
-    return {"bark": {k: np.concatenate(v) for k, v in bark.items()}, "leaves": {k: np.concatenate(v) for k, v in leaf.items()}}
+    parts = [{k: np.concatenate(v) for k, v in p.items()} for p in (bark, leaf)]
+    count = len(parts[0]["position"])
+    parts[1]["index"] = parts[1]["index"] + count
+    whole = {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
+    # Red is 1 for bark and 0 for leaves.
+    whole["colour"] = np.zeros((len(whole["position"]), 4), "f4") + [0, 0, 0, 1]
+    whole["colour"][:count, 0] = 1
+    return {"tree": whole}
 
 
 def build(world, line, height, root, blocked):
@@ -152,17 +159,17 @@ def build(world, line, height, root, blocked):
     assets = root / "public" / "assets"
     leaf_texture(assets / "textures" / "leaves.webp")
     hedge_texture(assets / "textures")
-    nodes = [dict(name=f"near{i}", parts=tree(i, 1000, .115)) for i in range(3)] + [dict(name=f"far{i}", parts=tree(10 + i, 64, .27, False)) for i in range(2)]
+    nodes = [dict(name=f"near{i}", parts=tree(i, 1000, .115)) for i in range(3)] + [dict(name=f"far{i}", parts=tree(10 + i, 64, .27, False)) for i in range(1)]
     raw = root / "out" / "trees_raw.glb"
     raw.parent.mkdir(exist_ok=True)
-    glb.write(raw, nodes, {"bark": {}, "leaves": {}})
+    glb.write(raw, nodes, {"tree": {}})
     subprocess.run(["node", root / "tools" / "optimise.mjs", raw, assets / "trees.glb"], check=True, stdout=subprocess.DEVNULL)
     t = np.array(world["trees"])
     gap = shapely.distance(shapely.points(t[:, :2]), line)
     near = (gap < 140) & ~shapely.contains(blocked, shapely.points(t[:, :2])) & (gap > 3.6)
     far = gap >= 140
     z = height(t[:, :2])
-    pack = lambda keep: [[round(float(v), 1) for v in (*p[:2], h, p[2], max(p[3] * 2, p[2] * .45))] for p, h in zip(t[keep], z[keep])]
+    pack = lambda keep: [[round(float(v), 1) for v in (*p[:2], h, p[2], np.clip(p[3] * 2, p[2] * .45, p[2] * 1.05))] for p, h in zip(t[keep], z[keep])]
     out = dict(near=pack(near), far=pack(far))
     (assets / "trees.json").write_text(json.dumps(out, separators=(",", ":")))
     print("trees", {k: len(v) for k, v in out.items()})

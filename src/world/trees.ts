@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { cameraPosition, instanceIndex, mix, positionLocal, positionWorld, sin, texture, time, uv, vec2, vec3 } from 'three/tsl';
+import { attribute, cameraPosition, float, instanceIndex, mix, positionGeometry, positionLocal, positionWorld, sin, texture, time, uv, vec2, vec3 } from 'three/tsl';
 import { dequantised } from '../render/geometry';
 import type { Assets } from '../assets';
 import type { Quality } from '../quality';
@@ -8,7 +8,7 @@ import type { Quality } from '../quality';
 type Placement = readonly [number, number, number, number, number];
 
 const NEAR_MODELS = ['near0', 'near1', 'near2'];
-const FAR_MODELS = ['far0', 'far1'];
+const FAR_MODELS = ['far0'];
 /** Metres within which trees near the route get their detailed model. */
 const DETAILED_TO = 85;
 
@@ -28,53 +28,47 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
   barkMap.wrapS = barkMap.wrapT = THREE.RepeatWrapping;
   leafMap.anisotropy = 4;
 
-  const bark = new THREE.MeshStandardNodeMaterial({ roughness: 0.95 });
-  bark.colorNode = texture(barkMap, uv().mul(vec2(1, 0.8))).rgb.mul(0.8);
-
-  const leaves = new THREE.MeshStandardNodeMaterial({ roughness: 0.62, side: THREE.DoubleSide, alphaTest: 0.4 });
+  // Bark and leaves in one material, told apart by vertex colour, so that a whole tree is one draw.
+  const material = new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide, alphaTest: 0.4 });
+  const isBark = attribute<'vec4'>('color', 'vec4').r;
   const leaf = texture(leafMap, uv());
+  const trunk = texture(barkMap, uv().mul(vec2(1, 0.8))).rgb.mul(0.8);
   // Each tree its own green, lighter towards the top of the crown, with light glowing through towards the sun.
   const own = instanceIndex.toFloat().mul(0.618).fract();
   const tone = mix(vec3(0.72, 0.86, 0.62), vec3(1.12, 1.02, 0.78), own);
-  const depth = positionLocal.y.smoothstep(0.25, 0.95).mul(0.75).add(0.35);
-  leaves.colorNode = leaf.rgb.mul(tone).mul(depth);
-  leaves.opacityNode = leaf.a;
+  const depth = positionGeometry.y.smoothstep(0.25, 0.95).mul(0.75).add(0.35);
+  const green = leaf.rgb.mul(tone).mul(depth);
+  material.colorNode = mix(green, trunk, isBark);
+  // Leaves shade each other from most of the sky.
+  material.aoNode = mix(positionGeometry.y.smoothstep(0.2, 1).mul(0.4).add(0.3), float(0.6), isBark);
+  material.opacityNode = mix(leaf.a, 1, isBark);
+  material.roughnessNode = mix(float(0.62), float(0.95), isBark);
   const facing = positionWorld.sub(cameraPosition).normalize().dot(vec3(0.41, 0.74, 0.53)).max(0);
-  leaves.emissiveNode = leaf.rgb.mul(tone).mul(depth).mul(facing.pow(2).mul(0.35).add(0.03));
-  const sway = sin(time.mul(1.3).add(positionLocal.x.mul(9)).add(own.mul(30))).mul(0.004).mul(positionLocal.y);
-  leaves.positionNode = positionLocal.add(vec3(sway, 0, sway.mul(0.6)));
+  material.emissiveNode = green.mul(facing.pow(2).mul(0.35).add(0.03)).mul(isBark.oneMinus());
+  const sway = sin(time.mul(1.3).add(positionGeometry.x.mul(9)).add(own.mul(30))).mul(0.004).mul(positionGeometry.y).mul(isBark.oneMinus());
+  material.positionNode = positionLocal.add(vec3(sway, 0, sway.mul(0.6)));
 
-  const models = new Map<string, { geometry: THREE.BufferGeometry; material: THREE.Material }[]>();
   scene.updateMatrixWorld(true);
-  for (const name of [...NEAR_MODELS, ...FAR_MODELS]) {
-    const model = scene.getObjectByName(name);
-    if (!model) throw new Error(`trees.glb has no ${name}`);
-    const parts: { geometry: THREE.BufferGeometry; material: THREE.Material }[] = [];
-    model.traverse((o: THREE.Object3D) => {
-      if (!(o instanceof THREE.Mesh)) return;
-      const isBark = (o.material as THREE.Material).name === 'bark';
-      parts.push({ geometry: dequantised(o.geometry as THREE.BufferGeometry, o.matrixWorld), material: isBark ? bark : leaves });
-    });
-    models.set(name, parts);
-  }
+  const models = new Map([...NEAR_MODELS, ...FAR_MODELS].map((name) => {
+    const mesh = scene.getObjectByName(name);
+    if (!(mesh instanceof THREE.Mesh)) throw new Error(`trees.glb has no ${name}`);
+    return [name, dequantised(mesh.geometry as THREE.BufferGeometry, mesh.matrixWorld)] as const;
+  }));
 
   const root = new THREE.Group();
+  root.matrixWorldAutoUpdate = false;
   /** One tree model standing at some of the places in a block. */
-  const plant = (name: string, trees: readonly Placement[], shadows: boolean): THREE.Group => {
-    const block = new THREE.Group();
-    for (const { geometry, material } of models.get(name)!) {
-      const mesh = new THREE.InstancedMesh(geometry, material, trees.length);
-      trees.forEach((tree, i) => mesh.setMatrixAt(i, stand(tree)));
-      mesh.castShadow = mesh.receiveShadow = shadows;
-      mesh.computeBoundingSphere();
-      block.add(mesh);
-    }
-    root.add(block);
-    return block;
+  const plant = (name: string, trees: readonly Placement[], shadows: boolean): THREE.InstancedMesh => {
+    const mesh = new THREE.InstancedMesh(models.get(name)!, material, trees.length);
+    trees.forEach((tree, i) => mesh.setMatrixAt(i, stand(tree)));
+    mesh.castShadow = mesh.receiveShadow = shadows;
+    mesh.computeBoundingSphere();
+    root.add(mesh);
+    return mesh;
   };
 
-  const switching: { centre: THREE.Vector3; radius: number; near: THREE.Group[]; far: THREE.Group[] }[] = [];
-  for (const trees of blocks(places.near, 36)) {
+  const switching: { centre: THREE.Vector3; radius: number; near: THREE.Object3D[]; far: THREE.Object3D[] }[] = [];
+  for (const trees of blocks(places.near, 56)) {
     const split = (names: readonly string[]) => names.flatMap((name, v) => {
       const mine = trees.filter((_, i) => i % names.length === v);
       return mine.length ? [plant(name, mine, true)] : [];

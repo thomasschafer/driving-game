@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { mx_noise_float, pmremTexture, positionGeometry, step, vec3 } from 'three/tsl';
+import { attribute, mix, mx_noise_float, pmremTexture, positionGeometry, step, vec3 } from 'three/tsl';
 import { dequantised } from '../render/geometry';
 import type { Assets } from '../assets';
 import type { Quality } from '../quality';
@@ -43,6 +43,8 @@ function materials(surroundings: THREE.Texture): Record<string, THREE.Material> 
 
 /** Metres within which parked cars get their detailed model. */
 const DETAILED_TO = 38;
+/** And beyond which they aren't drawn at all. */
+const GONE_AT = 260;
 
 export interface Parked {
   readonly root: THREE.Group;
@@ -64,8 +66,8 @@ export async function loadParked(assets: Assets, quality: Quality, surroundings:
     });
     return parts;
   };
-  const models = new Map([...new Set(cars.map((c) => c.type))].map((type) => [type, { near: model(type), far: model(`${type}_far`) }]));
-
+  const types = [...new Set(cars.map((c) => c.type))];
+  const models = new Map(types.map((type) => [type, model(type)]));
   const paint = (colour: ParkedCar['colour']): THREE.Material => {
     const key = colour.join();
     let found = paints.get(key);
@@ -95,16 +97,47 @@ export async function loadParked(assets: Assets, quality: Quality, surroundings:
       root.add(group);
       return group;
     };
-    const { near, far } = models.get(car.type)!;
-    return { near: build(near), far: build(far) };
+    return build(models.get(car.type)!);
+  });
+
+  // From further off each type is one draw, moved out of the way wherever the detailed car is showing.
+  const reflections = pmremTexture(surroundings);
+  const distant = new THREE.MeshStandardNodeMaterial({ metalness: 0.1, roughness: 0.3 });
+  distant.envNode = reflections;
+  const look = attribute<'vec4'>('color', 'vec4');
+  const crowds = types.map((type) => {
+    const node = model(`${type}_far`)[0];
+    if (!node) throw new Error(`parked.glb has no ${type}_far`);
+    const mine = cars.flatMap((car, i) => (car.type === type ? [i] : []));
+    const geometry = node.geometry.clone();
+    const material = distant.clone();
+    material.envNode = reflections;
+    const colours = new THREE.InstancedBufferAttribute(new Float32Array(mine.flatMap((i) => [...cars[i]!.colour])), 3);
+    geometry.setAttribute('own', colours);
+    material.colorNode = mix(look.rgb, attribute<'vec3'>('own', 'vec3'), look.a);
+    const mesh = new THREE.InstancedMesh(geometry, material, mine.length);
+    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    root.add(mesh);
+    return { mesh, mine };
   });
   return {
     root,
     update(camera) {
-      for (const { near, far } of placed) {
-        const close = near.position.distanceTo(camera) < DETAILED_TO * quality.detailRange;
-        near.visible = close;
-        far.visible = !close;
+      const close = placed.map((car) => (car.visible = car.position.distanceTo(camera) < DETAILED_TO * quality.detailRange));
+      for (const { mesh, mine } of crowds) {
+        let count = 0;
+        for (const i of mine) {
+          const group = placed[i]!;
+          if (close[i] || group.position.distanceTo(camera) > GONE_AT) continue;
+          group.updateMatrix();
+          mesh.setMatrixAt(count, group.matrix);
+          const { colour } = cars[i]!;
+          mesh.geometry.getAttribute('own').setXYZ(count++, ...colour);
+        }
+        mesh.count = count;
+        mesh.instanceMatrix.needsUpdate = true;
+        mesh.geometry.getAttribute('own').needsUpdate = true;
       }
     },
   };

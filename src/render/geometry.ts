@@ -5,7 +5,7 @@ export function dequantised(source: THREE.BufferGeometry, transform: THREE.Matri
   const geometry = new THREE.BufferGeometry();
   geometry.setIndex(source.index);
   if (!source.getAttribute('position')) throw new Error('Model has no positions');
-  for (const name of ['position', 'normal', 'uv']) {
+  for (const name of ['position', 'normal', 'uv', 'color']) {
     const from = source.getAttribute(name);
     if (!from) continue;
     const values = new Float32Array(from.count * from.itemSize);
