@@ -73,7 +73,8 @@ def furnish(batch, line, lanes, walk, solid, height, kerb, bays):
     free = walk.difference(solid.buffer(.55)).difference(lanes.buffer(.22))
 
     def spot(s, side, off):
-        p, q = line.interpolate(s), line.interpolate(min(s + .5, line.length))
+        s = min(s, line.length - .5)
+        p, q = line.interpolate(s), line.interpolate(s + .5)
         d = np.array([q.x - p.x, q.y - p.y])
         d = d / np.linalg.norm(d)
         n = np.array([-d[1], d[0]]) * side

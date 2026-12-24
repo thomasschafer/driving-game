@@ -2,7 +2,9 @@
 from pathlib import Path
 
 import numpy as np
+import rasterio
 import shapely
+from rasterio.features import rasterize
 from scipy import ndimage
 from shapely import STRtree, prepare
 from shapely.geometry import LineString, Point, Polygon, box
@@ -12,8 +14,10 @@ from kit import Frame, flat_polygon, polygons
 
 ROOT = Path(__file__).resolve().parents[2]
 FAR = 230.0                   # Metres from the driven roads that get proper ground.
-FINE, STEP, COARSE = 42.0, 3.0, 12.0
+FINE, FINEST, STEP, COARSE = 42.0, 1.5, 3.0, 12.0
 KERB = .085
+DROPPED = .02                 # Kerb height at driveways and crossings.
+CROWN = .055                  # How much higher the middle of a road is than its edges.
 SETTS_FROM = 205.0            # Block paving starts where the High Street does.
 WIDTHS = {"primary": 6.8, "tertiary": 6.0, "unclassified": 5.4, "residential": 5.2, "service": 3.4, "living_street": 4.5}
 PAVEMENT = 1.9
@@ -62,13 +66,12 @@ class Bridge:
                 width = float(np.linalg.norm(q - p))
                 if width < .05:
                     continue
-                z = float(self.height(np.array([(p + q) / 2]))[0]) + lift
-                f = Frame(batch, q, p - q, z)
-                f.box("brick_old", 0, width, -.1, 1.02, -.16, .16, (.95, .9, .86), "flr")
-                f.box("concrete", 0, width, 1.02, 1.14, -.21, .21, (.75, .72, .66), "flrtb")
-                back = Frame(batch, p, q - p, z)
-                back.rect("brick_old", 0, width, -4.5, 1.02, .16, (.85, .80, .76))
-                back.rect("concrete", 0, width, 1.02, 1.14, .21, (.75, .72, .66))
+                zp, zq = self.height(np.array([p, q])) + lift
+                for a, b, za, zb, low in ((q, p, zq, zp, -.3), (p, q, zp, zq, -4.5)):
+                    f, rise = Frame(batch, a, b - a, za), zb - za
+                    def band(material, v0, v1, w0, w1, tint):
+                        f.quad(material, [(0, v0, w0), (width, v0 + rise, w0), (width, v1 + rise, w1), (0, v1, w1)], tint, [(0, v0), (width, v0), (width, v1 + abs(w0 - w1)), (0, v1 + abs(w0 - w1))])
+                    band("brick_old", low, 1.02, .16, .16, (.95, .9, .86)), band("concrete", 1.02, 1.14, .21, .21, (.75, .72, .66)), band("concrete", 1.14, 1.16, .21, 0, (.75, .72, .66)), band("concrete", 1.02, 1.02, .16, .21, (.75, .72, .66))
         return [LineString(self.beside(side * (self.half - .30))) for side in (1, -1)]
 
 
@@ -76,7 +79,26 @@ class Terrain:
     def __init__(self):
         data = np.load(ROOT / "data" / "terrain.npz")
         self.z, self.x0, self.y1 = ndimage.gaussian_filter(data["z"] / 100.0, 1.8), float(data["x0"]), float(data["y1"])
-        self.bridges = []
+        self.bridges, self.roads, self.waters = [], None, []
+
+    def crown_roads(self, world, everything):
+        """Raise the middle of every road a little, so that rain would run to the kerbs."""
+        near = [r for r in world["roads"] if r["tags"]["highway"] in WIDTHS and LineString(r["pts"]).distance(everything) < FAR]
+        self.halves = np.array([road_width(r) / 2 for r in near])
+        self.roads = STRtree([LineString(r["pts"]) for r in near])
+
+    def carve(self, shapes):
+        """Cut river beds below the water, which the LIDAR sees as flat ground. Each shape's surface height goes in `waters`."""
+        rows, cols = self.z.shape
+        grid = rasterio.Affine(1, 0, self.x0, 0, -1, self.y1)
+        for shape in shapes:
+            inside = rasterize([shape], out_shape=(rows, cols), transform=grid).astype(bool)
+            if not inside.any():
+                raise ValueError("a stretch of water is too small to carve")
+            level = float(np.percentile(self.z[inside], 30)) + .05
+            deep = ndimage.distance_transform_edt(np.pad(inside, 1))[1:-1, 1:-1]
+            self.z = np.where(inside, np.minimum(self.z, level - .12 - np.minimum(deep * .4, 1.1)), self.z)
+            self.waters.append((shape, level))
 
     def bare(self, p):
         """The ground itself, underneath any bridges."""
@@ -90,6 +112,13 @@ class Terrain:
             on = shapely.dwithin(bridge.shape, shapely.points(p), .02)
             if on.any():
                 z[on] = bridge.height(p[on])
+        if self.roads is not None:
+            points = shapely.points(p)
+            who, road = self.roads.query(points, predicate="dwithin", distance=self.halves.max())
+            across = shapely.distance(points[who], self.roads.geometries[road]) / self.halves[road]
+            rise = np.zeros(len(p))
+            np.maximum.at(rise, who, CROWN * np.clip(1 - across ** 2, 0, 1))
+            z += rise
         return z
 
 
@@ -108,6 +137,15 @@ def add_bridges(world, everything, terrain):
         for path in getattr(merged, "geoms", [merged]):
             terrain.bridges.append(Bridge(path, width, terrain))
     return terrain.bridges
+
+
+def waters(world, everything):
+    """Rivers and ponds, and the streams that pass under the driven roads."""
+    region = everything.buffer(FAR)
+    shapes = [Polygon(a["pts"]).buffer(0) for a in world["areas"] if a["tags"].get("natural") == "water"]
+    streams = [LineString(l["pts"]) for l in world["lines"] if l["tags"].get("waterway") == "stream" and "tunnel" not in l["tags"]]
+    shapes += [s.intersection(everything.buffer(130)).buffer(1.5) for s in streams if s.distance(everything) < 5]
+    return [p for s in shapes for p in polygons(s.intersection(region)) if p.area > 20]
 
 
 class Layout:
@@ -131,23 +169,62 @@ class Layout:
         lanes = unary_union(roads + [main]).buffer(1.2).buffer(-1.2).difference(solid.buffer(.9)).buffer(-.9).buffer(1.8).buffer(-.9).simplify(.03)
         self.lanes = lanes = lanes.intersection(region)
         self.walk = walk = unary_union([lanes.buffer(PAVEMENT), self.town.buffer(14)]).difference(lanes).difference(solid.buffer(-.4)).intersection(region)
-        self.water = unary_union([Polygon(a["pts"]).buffer(0) for a in world["areas"] if a["tags"].get("natural") == "water"]).intersection(region)
-        paved = self.town.buffer(48)
+        self.water = unary_union([shape for shape, _ in terrain.waters])
+        self.rails = [LineString(l["pts"]).intersection(self.everything.buffer(170)) for l in world["lines"] if l["tags"].get("railway") == "rail" and LineString(l["pts"]).distance(self.everything) < 5]
+        self.ballast = unary_union([r.buffer(2.7, cap_style="flat") for r in self.rails]).difference(unary_union([lanes, walk]))
+        self.greens = unary_union([Polygon(a["pts"]).buffer(0) for a in world["areas"] if a["tags"].get("landuse") in GREEN_USES
+                                   or a["tags"].get("leisure") in ("park", "garden", "pitch", "nature_reserve") or a["tags"].get("natural") in ("scrub", "wood", "grassland")])
+        rest = region.difference(unary_union([lanes, walk, decks, self.ballast])).difference(solid.buffer(-.4))
+        self.yard = rest.intersection(self.town.buffer(48)).difference(self.greens)
+        self.gardens = rest.difference(self.yard)
+        self.ramps, self.drives = [], []
+        # Roundabouts, and the islands that divide the traffic.
+        self.islands = unary_union([Polygon(r) for g in polygons(lanes) for r in g.interiors if Polygon(r).area < 420])
+
+    def add_ramp(self, at, half):
+        """Drop the kerb nearest to a point, for `half` metres either way along it."""
+        path = min(getattr(self.lanes.boundary, "geoms", [self.lanes.boundary]), key=lambda g: g.distance(Point(at)))
+        s = path.project(Point(at))
+        p, q = (np.array(path.interpolate((s + e) % path.length).coords[0]) for e in (-.4, .4))
+        d = (q - p) / np.linalg.norm(q - p)
+        n = np.array([-d[1], d[0]])
+        middle = np.array(path.interpolate(s).coords[0])
+        if self.lanes.contains(Point(middle + n * .3)):
+            n = -n
+        if all(np.hypot(*(middle - r[0])) > half + r[3] + 1.6 for r in self.ramps):
+            self.ramps.append((middle, d, n, half))
+
+    def pavement(self, p):
+        """How high the pavement stands above the road, allowing for dropped kerbs."""
+        p = np.atleast_2d(p)
+        if not self.ramps:
+            return np.full(len(p), KERB)
+        middle, d, n, half = (np.array([r[k] for r in self.ramps]) for k in range(4))
+        reach = p[:, None] - middle
+        along, out = np.abs((reach * d).sum(2)), (reach * n).sum(2)
+        drop = (np.clip((half + .75 - along) / .75, 0, 1) * np.clip(1.1 - out, 0, 1) * (out > -.8)).max(1)
+        return KERB - drop * (KERB - DROPPED)
+
+    def slopes(self):
+        """The pieces of pavement that slope down to dropped kerbs."""
+        return [Polygon([middle + d * a + n * -.3, middle + d * b + n * -.3, middle + d * b + n * 1.1, middle + d * a + n * 1.1])
+                for middle, d, n, half in self.ramps for a, b in ((-half - .75, -half), (-half, half), (half, half + .75))]
+
+    def surfaces(self):
+        """(shape, material, height above the ground, texture angle, whether it can be on a bridge, tint)."""
+        lanes, walk = self.lanes, self.walk
         setts = lanes.intersection(substring(self.town, SETTS_FROM, self.town.length).buffer(9, cap_style="flat"))
         channel = setts.boundary.intersection(lanes.boundary.buffer(.02)).buffer(.30).intersection(setts)
         brick = walk.intersection(substring(self.town, SETTS_FROM - 30, self.town.length).buffer(16, cap_style="flat"))
         slabs = walk.difference(brick).intersection(self.town.buffer(60))
-        greens = unary_union([Polygon(a["pts"]).buffer(0) for a in world["areas"] if a["tags"].get("landuse") in GREEN_USES
-                              or a["tags"].get("leisure") in ("park", "garden", "pitch", "nature_reserve") or a["tags"].get("natural") in ("scrub", "wood", "grassland")])
-        rest = region.difference(unary_union([lanes, walk, self.water, decks])).difference(solid.buffer(-.4))
-        yard = rest.intersection(paved).difference(greens)
-        self.gardens = rest.difference(yard)
-        # (shape, material, height above the ground, texture angle, whether it can be on a bridge)
-        self.surfaces = [
-            (setts.difference(channel), "setts", 0, .14, True), (channel, "channel", 0, .14, True), (lanes.difference(setts), "asphalt", 0, 0, True),
-            (brick, "pavers", KERB, .14, True), (slabs, "paving", KERB, .14, True), (walk.difference(brick).difference(slabs), "footway", KERB, 0, True),
-            (yard, "asphalt_old", .02, 0, False), (self.gardens, "grass", .03, 0, False),
-        ]
+        slopes = self.slopes()
+        level = walk.difference(brick).difference(slabs)
+        out = [(setts.difference(channel), "setts", 0, .14, True), (channel, "channel", 0, .14, True), (lanes.difference(setts), "asphalt", 0, 0, True),
+               (brick, "pavers", KERB, .14, True), (slabs, "paving", KERB, .14, True), (level.difference(unary_union(slopes).buffer(.001)), "footway", KERB, 0, True),
+               (self.yard, "asphalt_old", .02, 0, False), (self.ballast, "ballast", .06, 0, False),
+               (self.gardens.difference(unary_union([d[0] for d in self.drives])), "grass", .03, 0, False)]
+        out += [(piece.intersection(shapely.clip_by_rect(level, *piece.bounds)), "footway", self.pavement, 0, True) for piece in slopes]
+        return out + [(shape.intersection(shapely.clip_by_rect(self.gardens, *shape.bounds)), material, .045, angle, False) for shape, material, angle in self.drives if not shape.is_empty]
 
 
 def squares(bounds, step):
@@ -157,17 +234,20 @@ def squares(bounds, step):
             yield box(x, y, x + step, y + step)
 
 
-LOOKS = {"channel": ("concrete", (.66, .64, .60)), "footway": ("asphalt_old", (.80, .79, .78))}
+LOOKS = {"channel": ("concrete", (.66, .64, .60)), "footway": ("asphalt_old", (.80, .79, .78)), "ballast": ("asphalt_old", (1.05, .88, .72)), "gravel": ("asphalt_old", (1.75, 1.42, 1.02)),
+         "tarmac": ("asphalt_old", (.55, .55, .56)), "slabs": ("asphalt_old", (1.35, 1.28, 1.15)), "blocks": ("pavers", (.95, .92, .90)), "blocks grey": ("pavers", (.62, .78, .92))}
 
 
 def lay(batch, layout, terrain):
     """Turn the layout into geometry."""
-    close = unary_union([c for c in squares(layout.region.bounds, COARSE) if c.distance(layout.everything) < FINE])
+    cutting = unary_union(layout.rails).buffer(14)
+    close = unary_union([c for c in squares(layout.region.bounds, COARSE) if c.distance(layout.everything) < FINE or c.intersects(cutting) or c.distance(layout.water) < 5])
     prepare(close)
-    for shape, name, up, angle, bridged in layout.surfaces:
+    for shape, name, up, angle, bridged in layout.surfaces():
         material, tint = LOOKS.get(name, (name, (1, 1, 1)))
         level = terrain if bridged else terrain.bare
-        for zone, step in ((shape.intersection(close), STEP), (shape.difference(close), COARSE)):
+        raised = up if callable(up) else lambda p, up=up: up
+        for zone, step in ((shape.intersection(close), FINEST if name == "asphalt" else STEP), (shape.difference(close), COARSE)):
             shapes = polygons(zone)
             tree = STRtree(shapes)
             for s in shapes:
@@ -176,15 +256,14 @@ def lay(batch, layout, terrain):
                 for i in tree.query(cell, predicate="intersects"):
                     piece = cell if shapes[i].contains(cell) else shapes[i].intersection(cell)
                     if piece.area > 1e-3:
-                        flat_polygon(batch, material, piece, lambda p: level(p) + up, tint, angle=angle)
-    for shape in polygons(layout.water):
-        inside = np.array([c.centroid.coords[0] for c in squares(shape.bounds, 4) if shape.contains(c.centroid)] or [shape.representative_point().coords[0]])
-        surface = float(np.percentile(terrain.bare(inside), 25)) + .06
-        flat_polygon(batch, "water", shape.buffer(1.2).segmentize(8), lambda p: np.full(len(p), surface))
+                        flat_polygon(batch, material, piece, lambda p: level(p) + raised(p), tint, angle=angle)
+    for shape, surface in terrain.waters:
+        flat_polygon(batch, "water", shape.buffer(.6).difference(layout.solid).segmentize(8), lambda p: np.full(len(p), surface))
     # Bare ground just underneath, which hides hairline gaps between surfaces and carries on to the edge of the data.
-    for step, inner, outer, material, drop in ((6.0, -1, FAR + 6, "under", .30), (24.0, FAR - 24, 1e9, "field", .0)):
+    for step, inner, outer, material, drop in ((6.0, -1, FINE + 20, "under", .30), (COARSE, FINE + 20, 110, "under", .30), (24.0, FAR - 24, 1e9, "field", .0)):
+        hollow = unary_union([cutting, layout.water]) if material == "under" else Polygon()
         for cell in squares((terrain.x0, terrain.y1 - terrain.z.shape[0], terrain.x0 + terrain.z.shape[1] - 1, terrain.y1), step):
-            if inner <= cell.centroid.distance(layout.everything) <= outer and not (material == "under" and cell.intersects(layout.decks)):
+            if inner <= cell.centroid.distance(layout.everything) <= outer and not (material == "under" and (cell.intersects(layout.decks) or cell.intersects(hollow))):
                 flat_polygon(batch, material, cell, lambda p: terrain.bare(p) - drop)
     kerbs(batch, layout, terrain)
     rails = []
@@ -201,17 +280,22 @@ def kerbs(batch, layout, height):
     for path in getattr(edge, "geoms", [edge]):
         if path.geom_type != "LineString" or path.length < .3:
             continue
-        pts = np.array(path.segmentize(1.0).coords)
+        close = path.distance(layout.everything) < 14
+        path = path.simplify(.012 if close else .05)
+        drops = [path.project(Point(middle + d * a)) for middle, d, _, half in layout.ramps if path.distance(Point(middle)) < .5 for a in (-half - .75, -half, half, half + .75)]
+        path = LineString([path.interpolate(s) for s in sorted({*np.linspace(0, path.length, max(2, int(path.length / (1 if close else 4)) + 1)), *(path.project(Point(c)) for c in path.coords), *drops})])
+        pts = np.array(path.coords)
         z = height(pts)
-        for p, q, zp, zq in zip(pts[:-1], pts[1:], z[:-1], z[1:]):
+        stand = layout.pavement(pts) + .012
+        for p, q, zp, zq, up, uq in zip(pts[:-1], pts[1:], z[:-1], z[1:], stand[:-1], stand[1:]):
             d = q - p
             size = max(float(np.linalg.norm(d)), 1e-6)
             n = np.array([-d[1], d[0]]) / size
             if lanes.contains(Point((p + q) / 2 + n * .1)):
-                p, q, zp, zq, n = q, p, zq, zp, -n
+                p, q, zp, zq, up, uq, n = q, p, zq, zp, uq, up, -n
             at = lambda c, level, off: [*(c + n * off), level]
-            top = [at(p, zp + KERB + .012, 0), at(q, zq + KERB + .012, 0), at(q, zq + KERB + .012, .14), at(p, zp + KERB + .012, .14)]
-            face = [at(q, zq - .02, 0), at(p, zp - .02, 0), at(p, zp + KERB + .012, 0), at(q, zq + KERB + .012, 0)]
+            top = [at(p, zp + up, 0), at(q, zq + uq, 0), at(q, zq + uq, .14), at(p, zp + up, .14)]
+            face = [at(q, zq - .02, 0), at(p, zp - .02, 0), at(p, zp + up, 0), at(q, zq + uq, 0)]
             tone = .8 + .25 * ((int(p[0] * 7) * 31 + int(p[1] * 7)) % 10) / 10
             for quad, normal in ((top, (0, 0, 1)), (face, (*-n, 0))):
                 quad = np.array(quad)

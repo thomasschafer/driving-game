@@ -1,5 +1,5 @@
 """
-Build the world: public/assets/street-*.glb, ground.bin, ground.json, kerb.png, trees.*, parked.json and textures/signs.webp.
+Build the world: public/assets/street-*.glb, ground.bin, ground.json, kerb.png, trees.*, parked.json and textures/{signs,cutout,decals,leaves}.webp.
 
 --draft bakes rough, blotchy light in a quarter of the time, for checking shapes.
 """
@@ -21,13 +21,17 @@ from shapely.ops import unary_union
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools" / "world")]
 import glb
+import plots
+import roads
+import signage
+import sprites
 import suburb
 import trees
 from bake import bake, subdivide
 from facade import front
 from frontage import frontages, load
 from furniture import furnish
-from ground import FAR, KERB, Layout, Terrain, add_bridges, lay
+from ground import FAR, KERB, Layout, Terrain, add_bridges, lay, waters
 from kit import Batch
 from landmarks import LANDMARKS
 from mass import mass
@@ -41,7 +45,7 @@ ORIGIN = (497050.0, 143850.0)
 HEIGHT_CELL, KERB_CELL = 2.0, .5
 WALLS_WITHIN = 60.0
 # Too small or too plain to need extra vertices for the baked light.
-PLAIN = ("plain", "inside", "lamp", "sign", "glass", "shopglass", "metal", "paint", "marking", "lantern", "under", "field", "water", "hedge")
+PLAIN = ("plain", "inside", "lamp", "sign", "glass", "shopglass", "metal", "paint", "marking", "lantern", "under", "field", "water", "hedge", "cutout", "decal")
 
 
 class Roofs:
@@ -215,26 +219,37 @@ def drivable(world, layout, height, posts, cars, rails):
 def main():
     world, height, batch = load(), Terrain(), Batch()
     ways = lines(world)
-    roads = everything(ways)
-    add_bridges(world, roads, height)
+    driven = everything(ways)
+    height.carve(waters(world, driven))
+    add_bridges(world, driven, height)
     layout = Layout(world, ways, height)
     print("bridges", [round(b.path.length) for b in height.bridges])
+    sprites.cutouts(ASSETS / "textures" / "cutout.webp", signage.plates(world, driven))
+    sprites.decals(ASSETS / "textures" / "decals.webp")
+    rng = random.Random(9)
+    homes = plots.plan(world, layout, rng)
+    height.crown_roads(world, driven)
     rails = lay(batch, layout, height)
     cars, bays = park(batch, layout.town, height)
-    cars += suburb.parked(world, layout, height)
+    clearway = roads.keep_clear(world, layout)
+    cars += [car for car in suburb.parked(world, layout, height) if not clearway.contains(shapely.Point(car["x"], car["y"]))]
     (ASSETS / "parked.json").write_text(json.dumps(cars, separators=(",", ":")))
     posts = furnish(batch, layout.town, layout.lanes, layout.walk, layout.solid, height, KERB, unary_union(bays))
     posts += suburb.lights(batch, layout, height, KERB)
-    suburb.markings(batch, world, layout, height)
-    rails += suburb.edges(batch, world, layout, height, random.Random(9))
-    trees.build(world, roads, height.bare, ROOT, unary_union([layout.lanes.buffer(.6), layout.solid, layout.decks.buffer(5)]))
-    buildings(batch, world, height, shops(batch, world, height), roads)
+    gives = roads.junctions(world, layout)
+    roads.markings(batch, world, layout, height, gives)
+    roads.surface(batch, world, layout, height, gives)
+    posts += signage.erect(batch, world, layout, height, KERB, gives, posts, cars)
+    rails += plots.dress(batch, world, layout, height, *homes, rng)
+    plots.riverside(batch, layout, height, rng)
+    trees.build(world, driven, height.bare, ROOT, unary_union([layout.lanes.buffer(.6), layout.solid, layout.decks.buffer(5), layout.ballast.buffer(1), layout.water.buffer(-1), *(d[0] for d in layout.drives)]), layout.water)
+    buildings(batch, world, height, shops(batch, world, height), driven)
     drivable(world, layout, height, posts, cars, rails)
 
     parts = batch.parts()
 
     def detail(centres):
-        gap = shapely.distance(shapely.points(centres[:, :2]), roads)
+        gap = shapely.distance(shapely.points(centres[:, :2]), driven)
         return np.select([gap < 13, gap < 40], [1.8, 5.0], 25.0)
 
     for name, part in parts.items():

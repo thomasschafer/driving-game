@@ -1,5 +1,5 @@
 // Screenshots of the running game from fixed viewpoints: node tools/shot.mjs OUTDIR [view,view...] [WIDTHxHEIGHT]
-// Needs `npm run dev`. Also prints console errors and the average frame time.
+// Needs `npm run dev`, or another server with PORT set. Also prints console errors and the average frame time.
 import { chromium } from 'playwright';
 
 // Metres along the main road from Bridge Road; negative faces back the way.
