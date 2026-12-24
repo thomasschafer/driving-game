@@ -8,6 +8,7 @@ import { EX90 } from './car/spec';
 import { Vehicle } from './car/vehicle';
 import { Input } from './input';
 import { AdaptiveResolution, chooseQuality, isTouch } from './quality';
+import { Minimap } from './minimap';
 import { createPipeline } from './render/pipeline';
 import { Reflections } from './render/reflections';
 import { loadSky } from './render/sky';
@@ -105,6 +106,9 @@ async function start(): Promise<void> {
   const speed = element('speed');
   element('message').hidden = true;
   element('hud').hidden = false;
+  const chart = element('map') as HTMLCanvasElement;
+  chart.hidden = false;
+  const minimap = new Minimap(chart, ground.meta);
   const help = element('help');
   help.hidden = isTouch;
   setTimeout(() => (help.style.opacity = '0'), 8000);
@@ -133,6 +137,7 @@ async function start(): Promise<void> {
     pipeline.render();
     pipeline.meter(dt);
     if (frames % quality.reflectionInterval === 0) sun.withShadowsHeld(() => reflections.step(place(), [model.root]));
+    minimap.update(vehicle, dt);
     speed.textContent = String(Math.round(Math.abs(vehicle.forward) * MPH));
     document.documentElement.dataset.frames = String(++frames);
   };

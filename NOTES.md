@@ -4,7 +4,7 @@ Read this first when picking the project up. It describes how things are now.
 
 ## Goal and scope
 
-A photorealistic browser driving game on an M2 Pro MacBook (16 GB) in Chrome. One car (Volvo EX90), one place (Godalming, then Farncombe), one chase camera, one fixed time of day, dry weather, parked cars but no moving traffic or people. The first stretch is the High Street and Bridge Street.
+A photorealistic browser driving game on an M2 Pro MacBook (16 GB) in Chrome. One car (Volvo EX90), one place (Godalming, then Farncombe), one chase camera, one fixed time of day, dry weather, parked cars but no moving traffic or people. The drive is a 3 km loop on the real roads: the High Street and Bridge Street (`town`), Bridge Road over the Wey (`wey`), Meadrow to Farncombe station (`farncombe`), and Nightingale Road back over the railway (`nightingale`). `tools/routes.py` defines it.
 
 ## Constraints
 
@@ -21,9 +21,11 @@ A photorealistic browser driving game on an M2 Pro MacBook (16 GB) in Chrome. On
 | Reference photos | `python3 tools/fetch_refs.py [ex90] [highstreet]` | `refs/` (ignored; slow, as Wikimedia rate-limits) |
 | Textures | `uv run python tools/fetch_textures.py` | `public/assets/textures` |
 | Phone-sized textures | `uv run python tools/small_textures.py` | `public/assets/textures/small`; run after changing any texture, the signs or the sky |
-| Sky | `.venv-bpy/bin/python tools/build_sky.py` | `sky.webp`, `sky.json`; needs `assets-src/hdri/sky.hdr`, the 4k .hdr of Poly Haven's kloofendal_48d_partly_cloudy_puresky |
+| Sky | `.venv-bpy/bin/python tools/build_sky.py` | `sky.webp`, `sky.json`; needs `assets-src/hdri/sky8k.hdr`, the 8k .hdr of Poly Haven's kloofendal_48d_partly_cloudy_puresky |
 | Car | `uv run python tools/car/build_car.py .010 --glb` | `ex90.glb`, `ex90-lite.glb` (about a minute) |
-| Street, trees, ground, baked light | `uv run python tools/world/build_street.py` | `street.glb`, `trees.*`, `ground.*`, `signs.webp` (about two minutes) |
+| Parked cars | `uv run python tools/car/traffic.py` | `parked.glb` |
+| Pavement bricks | `uv run python tools/make_pavers.py` | `pavers_*.webp` |
+| Streets, trees, ground, baked light | `uv run python tools/world/build_street.py [--draft]` | `street-*.glb`, `trees.*`, `ground.*`, `kerb.png`, `parked.json`, `signs.webp` (three minutes, or 90 s with `--draft`'s rough light). Run `small_textures.py` afterwards |
 
 Built assets are committed, so the game runs from a fresh clone without any of this.
 
@@ -33,8 +35,11 @@ World coordinates are metres east (x) and north (y) of British National Grid 497
 
 ## How it works
 
-- `tools/car/surface.py`: the car body is an implicit surface built from profile curves in `ex90.py`. Lamps, glass and shut lines are 2D outlines cut into the mesh, and normals come from the maths, so reflections stay clean. To change the shape, edit the curves; `tools/car/look.sh OUT.jpg rear,side .014` renders a check sheet.
-- `tools/world/facade.py` builds one street front from a `Style`. `styles.py` picks styles: `KNOWN` holds buildings matched to photos by OpenStreetMap id, and the rest are seeded random. Improving realism building by building means adding to `KNOWN`.
+- `tools/car/surface.py`: the car body is an implicit surface built from profile curves in `ex90.py`. Lamps, glass and shut lines are 2D outlines cut into the mesh, and normals come from the maths, so reflections stay clean.
+- `tools/car/photos.py` solves the camera position of three reference photos, using wheel sizes and left-right symmetry. `overlay.py` draws the model's outline over them, and `trace.py` says which point on the model lies under a pixel. Measure from these rather than by eye: a photo's perspective makes the tail look about 8% too wide. `look.sh OUT.jpg press,rear34 .014` renders check views.
+- `tools/world/facade.py` builds one street front from a `Style`. `styles.py` picks styles: `KNOWN` holds buildings matched to photos by OpenStreetMap id, and the rest are seeded random. Improving realism building by building means adding to `KNOWN`. `interiors.py` has a shop interior per trade, `landmarks.py` the Pepperpot and the parish church, and `mass.py` everything off the High Street.
+- `ground.py` lays out roads, pavements and water, and puts back the bridges that the LIDAR terrain has had removed. `suburb.py` adds hedges, walls, lights and markings outside the town.
+- `build_street.py` sorts everything into sections by the nearest road. The town and a distant backdrop load first; the rest streams in while driving.
 - `tools/frontage.py` lists the buildings along the route with their real widths. Eaves and ridge heights come from LIDAR in `build_street.py`.
 - `tools/world/bake.py` traces sky light and bounced sunlight to every vertex (`COLOR_1`). Direct sun is live, with cascaded shadows. The sun's bearing is set in both `bake.py` and `src/render/sky.ts` and must match.
 - `src/render/reflections.ts` redraws one face of a cube map each frame, for the car's paint and all street glass. Shadows are held during that pass, and the main view must render first, because the cascades follow whichever camera draws first.
@@ -52,22 +57,30 @@ WebGPU needs HTTPS, which Tailscale provides. `npm run serve` builds and serves 
 
 `npm run dev` first, then:
 
-- `tools/views.sh OUT.jpg spawn,kings,costa` screenshots fixed viewpoints into one sheet and prints the frame rate. Views are metres along the route; numbers work too.
+- `tools/publish.sh` type-checks, runs the tests, plays the build by touch, and only then updates the copy that `npm run serve` serves.
+
+- `tools/views.sh OUT.jpg spawn,kings,costa` screenshots fixed viewpoints into one sheet and prints the frame rate. Views are metres along the High Street, or another road as in `farncombe:560`; negative faces back.
+- `node tools/look.mjs OUT.png 300 '-6,3,1.5' '0,0,.8' 36` points a camera anywhere relative to the car.
 - `node tools/drive.mjs 215 'ArrowUp:4,ArrowDown:2' OUT.png` drives with real key presses and reports speed, pose and frame times.
 - `node tools/eval.mjs 60 'game.vehicle.z'` evaluates an expression inside the running game.
 - `node tools/phone.mjs URL OUTDIR` plays by touch on an emulated phone screen, in both orientations. It can't tell you how fast a real phone is.
 - `?s=300` starts 300 m along the route (negative faces back) and `?still` freezes the car.
 
+## Speed
+
+What matters most is the number of draws, then triangles. It draws about 1,300 objects and 3.5 million triangles a frame on a laptop. To keep it there:
+
+- Masonry materials share one texture stack ("masonry"), and flat colours are merged ("solid"), in `build_street.py`. The lists there and in `materials.ts` must match.
+- Everything is split into 96 m blocks. Small things are hidden beyond a distance (`VISIBLE_TO` in `street.ts`) and left out of reflections and shadows (`DETAIL_LAYER`).
+- Trees and parked cars switch to cheap models further off.
+
+`src/world/loop.test.ts` drives every road with the real physics and fails if anything blocks the way.
+
 ## Known gaps, most visible first
 
-- Most fronts are invented. About a dozen are set from photos, and only the Pepperpot has its own model. The Kings Arms needs its pediment, tall central window and coach arch.
-- No parked cars.
-- Shop interiors are boxes on shelves.
-- Trees look solid close up.
-- The pavement brick reads as flat red.
-- Side streets have roads and plain houses only. Collision ends about 100 m from the route.
-- The car has 640,000 triangles and could be simplified a lot.
-- Farncombe isn't detailed yet: the houses and terrain are there as a backdrop.
+- Fronts with no photo are plausible inventions.
+- Side streets have roads and houses only. Collision ends 60 m from the loop.
+- No moving traffic or people.
 
 ## Saving tokens
 

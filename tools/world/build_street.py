@@ -15,7 +15,7 @@ import shapely
 from PIL import Image
 from rasterio.features import rasterize
 from scipy import ndimage
-from shapely.geometry import Polygon
+from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -205,8 +205,11 @@ def drivable(world, layout, height, posts, cars, rails):
     at, ahead = town.interpolate(300), town.interpolate(301)
     spawn = dict(x=round(at.x, 2), y=round(at.y, 2), heading=round(float(np.arctan2(ahead.y - at.y, ahead.x - at.x)), 4))
     routes = {name: [[round(x, 2), round(y, 2)] for x, y in line.coords] for name, line in layout.lines.items()}
+    near = layout.everything.buffer(200)
+    others = [LineString(r["pts"]).simplify(1) for r in world["roads"] if r["tags"]["highway"] in ("primary", "tertiary", "unclassified", "residential")]
+    everywhere = [[[round(x, 1), round(y, 1)] for x, y in road.coords] for road in others if road.intersects(near)]
     (ASSETS / "ground.json").write_text(json.dumps(dict(x0=x0, y0=y0, cell=HEIGHT_CELL, cols=cols, rows=rows, zMin=low, zScale=scale, kerb=dict(height=KERB, cell=KERB_CELL, cols=wide, rows=tall),
-                                                        walls=solid, spawn=spawn, routes=routes), separators=(",", ":")))
+                                                        walls=solid, spawn=spawn, routes=routes, map=everywhere), separators=(",", ":")))
 
 
 def main():

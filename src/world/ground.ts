@@ -15,6 +15,8 @@ export interface GroundMeta {
   readonly walls: readonly (readonly [number, number, number, number])[];
   /** The driven roads' centre lines, as [x, y] points. */
   readonly routes: Readonly<Record<string, readonly (readonly [number, number])[]>>;
+  /** Every road nearby, for the map. */
+  readonly map: readonly (readonly (readonly [number, number])[])[];
   readonly spawn: { readonly x: number; readonly y: number; readonly heading: number };
 }
 
