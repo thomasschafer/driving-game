@@ -37,13 +37,15 @@ class Fleet:
     """Chooses cars, and gives each its own number plate until the share runs out and they come round again."""
 
     def __init__(self, rng, mix, plates):
-        self.rng, self.mix, self.plates, self.given = rng, mix, plates, [0, 0]
+        self.rng, self.mix, self.plates, self.given, self.last = rng, mix, plates, [0, 0], None
 
     def pick(self, options):
         return self.rng.choices(list(options), list(options.values()))[0]
 
     def kind(self):
-        return self.pick(self.mix)
+        """Never the same twice running, as a row of matching cars looks like a mistake."""
+        self.last = self.pick({k: w for k, w in self.mix.items() if k != self.last})
+        return self.last
 
     def car(self, kind, at, heading, height, kerb=0.0, side=0):
         """A car standing at a point. With `kerb`, its wheels on one side (+1 for its left) are up on a kerb that high."""
@@ -56,7 +58,7 @@ class Fleet:
         new = kind != "runabout"
         plate = self.plates[new][self.given[new] % len(self.plates[new])]
         self.given[new] += 1
-        dirt = min(1.0, rng.betavariate(1.6, 3.2) + (.15 if kind in ("panel", "courier", "runabout") else 0))
+        dirt = min(1.0, rng.betavariate(1.5, 3.6) + (.12 if kind in ("panel", "courier", "runabout") else 0))
         return dict(type=kind, wheel=self.pick(WHEELS[kind]), x=round(float(at[0]), 3), y=round(float(at[1]), 3), z=round((front + back) / 2 + kerb / 2, 3), heading=round(float(heading), 4),
                     pitch=round(float(np.arctan2(front - back, 2.8)), 4), roll=round(float(np.arctan2(l - r, 1.5)), 4), colour=colour, metallic=metallic, dirt=round(dirt, 2), plate=plate)
 

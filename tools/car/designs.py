@@ -6,8 +6,10 @@ from bodywork import Car, Crease, Shape, cut, disc, grow, ring, slats
 from ex90 import curve, curved, line, mirrored, poly, soften
 
 
-def shut(points, r=.03):
-    return poly(points, r)
+def shut(points, bend=.06):
+    """The outline of a panel gap, with corners as wide as a press can make them."""
+    distinct = [p for p, after in zip(points, [*points[1:], points[0]]) if np.hypot(p[0] - after[0], p[1] - after[1]) > 1e-6]
+    return poly(curved(distinct, bend))
 
 
 def bonnet_line(car, edge, cowl, width=.0048):
@@ -80,7 +82,7 @@ def supermini(far, cell):
     car.area(car.back(poly([(.60, .425), (.60, .455), (.74, .470), (.74, .440)], .008)), "red", .002, detail=True)
     B.plate(car, s.back_x(0, .508) + .010, .508, True, .02)
     car.area(car.back(poly(mirrored([(.13, .765), (.13, .800), (0, .800)]), .012)), "satin", .010, detail=True)
-    car.gap(car.back(shut(mirrored([(.470, .632), (.500, .700), (.506, .960), (.600, 1.010), (.520, 1.395), (0, 1.41)]), .02), 1.0), .0055)
+    car.gap(car.back(shut(mirrored([(.470, .632), (.500, .700), (.506, .960), (.600, 1.010), (.520, 1.395), (0, 1.41)])), 1.0), .0055)
     B.wiper(car, .02, 1.045, -.36, 1.075, back=True)
     # Sides.
     car.gap(car.side(shut([(1.80, 1.3), (1.94, .945), (2.00, .80), (2.00, .50), (1.93, .315), (.865, .315), (.850, .60), (.800, .94), (.72, 1.3)])))
@@ -146,13 +148,13 @@ def hatchback(far, cell):
     # Back.
     under = poly(mirrored([(.70, .20), (.66, .350), (.50, .395), (0, .400)]), .025)
     car.area(car.back(under, .5), "satin", .008, ("paint", "under"), fine=True)
-    for y in (.50,):
-        car.area(car.back(poly([(y - .07, .290), (y - .07, .335), (y + .07, .335), (y + .07, .290)], .015)), "chrome", .004, ("satin",), detail=True)
-        car.area(car.back(poly([(y - .06, .299), (y - .06, .326), (y + .06, .326), (y + .06, .299)], .010)), "under", .03, ("chrome",), detail=True)
+    y = .50
+    car.area(car.back(poly([(y - .07, .290), (y - .07, .335), (y + .07, .335), (y + .07, .290)], .015)), "chrome", .004, ("satin",), detail=True)
+    car.area(car.back(poly([(y - .06, .299), (y - .06, .326), (y + .06, .326), (y + .06, .299)], .010)), "under", .03, ("chrome",), detail=True)
     car.area(car.back(poly([(.58, .455), (.58, .475), (.78, .490), (.78, .470)], .006)), "red", .002, detail=True)
     car.area(car.back(poly(mirrored([(.300, .655), (.290, .785), (0, .792)]), .02)), "paint", .016, detail=True)
     B.plate(car, s.back_x(0, .715) + .012, .715, True, .03)
-    car.gap(car.back(shut(mirrored([(.530, .634), (.560, .700), (.565, .960), (.640, 1.005), (.560, 1.385), (0, 1.40)]), .02), 1.0), .0055)
+    car.gap(car.back(shut(mirrored([(.530, .634), (.560, .700), (.565, .960), (.640, 1.005), (.560, 1.385), (0, 1.40)])), 1.0), .0055)
     B.wiper(car, .02, 1.035, -.42, 1.060, back=True)
     # Sides.
     car.gap(car.side(shut([(1.80, 1.3), (1.955, .955), (2.04, .82), (2.05, .52), (1.99, .325), (.895, .325), (.880, .60), (.825, .95), (.74, 1.3)])))
@@ -223,7 +225,7 @@ def runabout(far, cell):
     car.area(car.back(poly(mirrored([(.300, .690), (.285, .835), (0, .850)]), .03)), "paint", .018, detail=True)
     B.plate(car, s.back_x(0, .752) + .013, .752, True, .06)
     car.area(car.back(lambda q: q[:, 1] - .275, .5), "trim", .004, ("paint", "under"))
-    car.gap(car.back(shut(mirrored([(.440, .628), (.500, .700), (.520, .900), (.540, 1.080), (.470, 1.405), (0, 1.425)]), .03), 1.0), .0060)
+    car.gap(car.back(shut(mirrored([(.440, .628), (.500, .700), (.520, .900), (.540, 1.080), (.470, 1.405), (0, 1.425)])), 1.0), .0060)
     B.wiper(car, .02, 1.045, -.33, 1.120, back=True)
     # Sides.
     car.gap(car.side(shut([(1.78, 1.3), (1.925, .925), (1.975, .78), (1.965, .50), (1.89, .315), (.845, .315), (.835, .60), (.80, .93), (.72, 1.3)])), .0055)
@@ -297,7 +299,7 @@ def estate(far, cell):
     car.area(car.back(poly(mirrored([(.300, .665), (.290, .800), (0, .806)]), .02)), "paint", .016, detail=True)
     car.area(car.back(line([(-.29, .822), (.29, .822)], .016)), "chrome", -.003, detail=True)
     B.plate(car, s.back_x(0, .728) + .012, .728, True, .03)
-    car.gap(car.back(shut(mirrored([(.560, .634), (.600, .700), (.605, .960), (.660, 1.020), (.580, 1.40), (0, 1.415)]), .02), 1.0), .0055)
+    car.gap(car.back(shut(mirrored([(.560, .634), (.600, .700), (.605, .960), (.660, 1.020), (.580, 1.40), (0, 1.415)])), 1.0), .0055)
     B.wiper(car, .02, 1.055, -.42, 1.080, back=True)
     # Sides.
     car.gap(car.side(shut([(1.86, 1.3), (2.015, .955), (2.10, .82), (2.11, .52), (2.05, .325), (.915, .325), (.900, .60), (.845, .955), (.76, 1.3)])))
@@ -362,11 +364,10 @@ def crossover(far, cell):
     # Front.
     grille = poly(mirrored([(.400, .640), (.470, .720), (.440, .890), (0, .905)]), .025)
     car.area(car.front(grille), "gloss", .022, fine=True)
-    car.area(car.front(cut(grow(grille, -.020), lambda q: .010 - np.abs((q[:, 1] / .050 + np.floor(q[:, 0] / .07) * .5) % 1 - .5) * .05, lambda q: .006 - np.abs((q[:, 0] / .07) % 1 - .5) * .07)), "under", .05, ("gloss",), detail=True)
+    car.area(car.front(cut(grow(grille, -.020), slats(1, .046, .026))), "under", .05, ("gloss",), detail=True)
     mouth = poly(mirrored([(.55, .330), (.60, .400), (.52, .510), (0, .515)]), .025)
     car.area(car.front(mouth), "satin", .022, ("paint", "worn"), fine=True)
     car.area(car.front(cut(grow(mouth, -.018), slats(1, .038, .022))), "under", .05, ("satin",), detail=True)
-    car.area(car.front(poly(mirrored([(.42, .262), (.46, .320), (0, .322)]), .02)), "alloy", .004, ("paint", "worn", "under"), detail=True)
     B.plate(car, s.front_x(0, .575) + .006, .575, False, -.01)
     # Back.
     car.area(car.back(poly(mirrored([(.80, .15), (.76, .470), (.55, .525), (0, .530)]), .025), .5), "worn", .004, ("paint", "worn", "under"), fine=True)
@@ -374,7 +375,7 @@ def crossover(far, cell):
     car.area(car.back(poly([(.58, .560), (.58, .585), (.74, .600), (.74, .575)], .006)), "red", .002, detail=True)
     car.area(car.back(poly(mirrored([(.300, .755), (.290, .905), (0, .910)]), .02)), "paint", .016, detail=True)
     B.plate(car, s.back_x(0, .825) + .012, .825, True, .02)
-    car.gap(car.back(shut(mirrored([(.560, .732), (.610, .800), (.615, 1.080), (.660, 1.150), (.585, 1.53), (0, 1.545)]), .02), 1.0), .0055)
+    car.gap(car.back(shut(mirrored([(.560, .732), (.610, .800), (.615, 1.080), (.660, 1.150), (.585, 1.53), (0, 1.545)])), 1.0), .0055)
     B.wiper(car, .02, 1.190, -.42, 1.215, back=True)
     # Sides.
     car.gap(car.side(shut([(1.80, 1.45), (1.985, 1.070), (2.05, .92), (2.06, .60), (2.00, .415), (.885, .415), (.870, .70), (.812, 1.075), (.72, 1.45)])))
@@ -442,18 +443,17 @@ def carrier(far, cell):
     fog = poly(curved([(.735, .440), (.725, .590), (.800, .610), (.835, .540), (.820, .440)], .02))
     car.area(car.front(fog, .9), "gloss", .018, fine=True)
     B.projector(car, .772, .520, .026, .018)
-    car.area(car.front(poly(mirrored([(.50, .268), (.54, .310), (0, .312)]), .012)), "alloy", .004, ("paint", "satin", "under"), detail=True)
     B.plate(car, s.front_x(0, .590) + .006, .590, False, -.01)
     # Back.
     car.area(car.back(poly(mirrored([(.86, .15), (.82, .430), (.60, .470), (0, .475)]), .02), .5), "satin", .004, ("paint", "satin", "under"), fine=True)
-    for y in (.56,):
-        car.area(car.back(poly([(y - .08, .335), (y - .08, .385), (y + .08, .385), (y + .08, .335)], .012)), "chrome", .003, ("satin",), detail=True)
-        car.area(car.back(poly([(y - .068, .346), (y - .068, .374), (y + .068, .374), (y + .068, .346)], .008)), "under", .03, ("chrome",), detail=True)
+    y = .56
+    car.area(car.back(poly([(y - .08, .335), (y - .08, .385), (y + .08, .385), (y + .08, .335)], .012)), "chrome", .003, ("satin",), detail=True)
+    car.area(car.back(poly([(y - .068, .346), (y - .068, .374), (y + .068, .374), (y + .068, .346)], .008)), "under", .03, ("chrome",), detail=True)
     car.area(car.back(poly([(.62, .565), (.62, .590), (.82, .600), (.82, .575)], .006)), "red", .002, detail=True)
     car.area(car.back(poly(mirrored([(.300, .800), (.290, .945), (0, .950)]), .02)), "paint", .016, detail=True)
     car.area(car.back(line([(-.50, .975), (.50, .975)], .020)), "chrome", -.004, detail=True)
     B.plate(car, s.back_x(0, .868) + .012, .868, True, .01)
-    car.gap(car.back(shut(mirrored([(.620, .758), (.665, .810), (.668, 1.170), (.710, 1.200), (.660, 1.615), (0, 1.635)]), .02), 1.0), .0055)
+    car.gap(car.back(shut(mirrored([(.620, .758), (.665, .810), (.668, 1.170), (.710, 1.200), (.660, 1.615), (0, 1.635)])), 1.0), .0055)
     B.wiper(car, .02, 1.205, -.46, 1.235, back=True)
     # Sides.
     car.gap(car.side(shut([(1.95, 1.5), (2.115, 1.130), (2.17, .98), (2.18, .62), (2.12, .405), (.975, .405), (.965, .75), (.912, 1.13), (.82, 1.5)])))
@@ -523,16 +523,16 @@ def panel(far, cell):
     car.area(car.front(mouth), "trim", .024, ("worn",), fine=True)
     car.area(car.front(cut(grow(mouth, -.014), slats(1, .040, .022))), "under", .05, ("trim",), detail=True)
     B.plate(car, s.front_x(0, .480) + .010, .480, False, -.01)
-    B.plate(car, s.back_x(0, .690) + .004, .690, True, .02, y=.0)
-    for y in (.0,):
-        car.gap(car.back(lambda q: q[:, 0] - y, 1.0), .007, where=lambda p: .595 - p[:, 2])
-    car.gap(car.back(shut(mirrored([(.775, .592), (.790, .70), (.790, 1.20), (.735, 1.735), (0, 1.755)]), .03), 1.0), .007)
+    B.plate(car, s.back_x(0, .690) - .006, .695, True, .02)
+    # A thin slot down the middle: the shell is mirrored there, so its half is half as wide.
+    car.gap(car.back(lambda q: q[:, 0], 1.0), .007, where=lambda p: .595 - p[:, 2])
+    car.gap(car.back(shut(mirrored([(.775, .592), (.790, .70), (.790, 1.20), (.735, 1.735), (0, 1.755)])), 1.0), .007)
     B.wiper(car, .33, 1.165, .13, 1.44, back=True)
     car.small("trim", B.solid_box((s.back_x(.10, .93) - .008, -.12, .93), (.03, .16, .035), .010, cell=.012))
     # Sides.
-    car.gap(car.side(shut([(1.98, 1.7), (2.285, 1.10), (2.345, .95), (2.35, .52), (2.27, .325), (1.245, .325), (1.235, 1.62), (1.30, 1.72), (1.6, 1.76)], .04)), .006)
+    car.gap(car.side(shut([(1.98, 1.7), (2.285, 1.10), (2.345, .95), (2.35, .52), (2.27, .325), (1.245, .325), (1.235, 1.62), (1.30, 1.72), (1.6, 1.76)], .08)), .006)
     # A sliding door on the near side, with its rail behind it.
-    car.gap(car.side(shut([(1.215, .325), (1.205, 1.62), (1.18, 1.70), (.455, 1.70), (.425, 1.62), (.425, .54), (.50, .325)], .04)), .006)
+    car.gap(car.side(shut([(1.215, .325), (1.205, 1.62), (1.18, 1.70), (.455, 1.70), (.425, 1.62), (.425, .54), (.50, .325)], .08)), .006)
     car.area(car.side(lambda q: np.maximum(np.abs(q[:, 1] - 1.035) - .014, np.maximum(q[:, 0] - .415, -.74 - q[:, 0]))), "gap", .014)
     car.area(car.side(poly([(.50, 1.18), (.50, 1.58), (1.14, 1.58), (1.14, 1.18)], .05)), "paint", .007, detail=True)
     car.area(car.side(poly([(-.62, 1.18), (-.60, 1.58), (.35, 1.58), (.35, 1.18)], .05)), "paint", .007, detail=True)
@@ -601,11 +601,11 @@ def courier(far, cell):
     car.area(car.back(poly(mirrored([(.300, .830), (.290, .985), (0, .990)]), .02)), "paint", .016, detail=True)
     car.area(car.back(line([(-.32, 1.015), (.32, 1.015)], .034)), "satin", -.008, detail=True)
     B.plate(car, s.back_x(0, .905) + .012, .905, True, .02)
-    car.gap(car.back(shut(mirrored([(.830, .612), (.842, .70), (.842, 1.30), (.785, 1.865), (0, 1.885)]), .03), 1.0), .007)
+    car.gap(car.back(shut(mirrored([(.830, .612), (.842, .70), (.842, 1.30), (.785, 1.865), (0, 1.885)])), 1.0), .007)
     B.wiper(car, .02, 1.255, -.52, 1.285, back=True)
     # Sides.
-    car.gap(car.side(shut([(2.20, 1.82), (2.53, 1.185), (2.595, 1.02), (2.60, .56), (2.51, .345), (1.495, .345), (1.485, 1.73), (1.56, 1.84), (1.9, 1.875)], .04)), .006)
-    car.gap(car.side(shut([(1.465, .345), (1.455, 1.73), (1.43, 1.82), (.485, 1.82), (.455, 1.73), (.455, .57), (.53, .345)], .04)), .006)
+    car.gap(car.side(shut([(2.20, 1.82), (2.53, 1.185), (2.595, 1.02), (2.60, .56), (2.51, .345), (1.495, .345), (1.485, 1.73), (1.56, 1.84), (1.9, 1.875)], .08)), .006)
+    car.gap(car.side(shut([(1.465, .345), (1.455, 1.73), (1.43, 1.82), (.485, 1.82), (.455, 1.73), (.455, .57), (.53, .345)], .08)), .006)
     car.area(car.side(lambda q: np.maximum(np.abs(q[:, 1] - 1.120) - .015, np.maximum(q[:, 0] - .445, -.93 - q[:, 0]))), "gap", .014)
     car.area(car.side(poly([(.55, 1.28), (.55, 1.71), (1.37, 1.71), (1.37, 1.28)], .06)), "paint", .007, detail=True)
     car.area(car.side(poly([(-.80, 1.28), (-.78, 1.71), (.36, 1.71), (.36, 1.28)], .06)), "paint", .007, detail=True)

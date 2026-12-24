@@ -46,13 +46,15 @@ def placed(group, s,):
     return [(label, (*P.moved(part[:3], shift), *part[3:])) for label, part in group]
 
 
-def far_look(label):
+def far_look(label, part):
     """From a distance everything is opaque: windows are dark, and alpha says what takes the car's own colour."""
     kind, tint, opacity, *_ = LOOKS[label]
     if kind == "paint":
         return 1, 1, 1, 1
     if kind == "plate":
-        return .7, .6, .3, 0
+        return (.85, .68, .12, 0) if part[3][0, 0] > .5 else (.80, .80, .78, 0)
+    if label == "wheel_trim":
+        return .30, .30, .31, 0  # As dark as the gaps between spokes make it.
     return (*np.sqrt(tint), 0)
 
 
@@ -62,14 +64,15 @@ def build(name):
     s = car.shape
     nodes = [("shell", car.shell_parts()), ("extras", car.extras), ("cabin", car.cabin + car.lining())]
     nodes = [dict(name=f"{name}:{k}", parts={"x": joined(placed(g, s))}) for k, g in nodes]
-    group = far.shell_parts() + far.extras
+    # Plates stand off a little further, clear of the simplified body.
+    group = far.shell_parts() + [(label, (part[0] + part[1] * .025, *part[1:]) if label == "plate" else part) for label, part in far.extras]
     for x in (0, s.base):
         for side in (1, -1):
             m = np.diag([s.radius, s.radius * side, s.radius, 1.0])
             m[:3, 3] = x, side * hub(s), s.radius
             group += [(label, P.moved(part, m)) for label, part in wheels.distant(s.radius)]
     whole = joined(placed(group, s))
-    whole["colour"] = np.concatenate([np.tile(np.array(far_look(label), "f4"), (len(part[0]), 1)) for label, part in group])
+    whole["colour"] = np.concatenate([np.tile(np.array(far_look(label, part), "f4"), (len(part[0]), 1)) for label, part in group])
     whole["uv1"][:] = 0
     nodes.append(dict(name=f"{name}:far", parts={"x": whole}))
     real = (s.x1 - s.x0, 2 * s.half, s.height)

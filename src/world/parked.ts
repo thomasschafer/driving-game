@@ -54,8 +54,8 @@ function materials(surroundings: THREE.Texture, plates: THREE.Texture): Record<S
   const dirt = own((car) => car.dirt);
   // Road film: thick on the sills and behind the wheels, thinning upwards, and a trace of dust everywhere.
   const patches = mx_noise_float(at.mul(vec3(2.1, 5, 2.1))).mul(0.5).add(mx_noise_float(at.mul(vec3(9, 14, 9))).mul(0.25)).add(0.6);
-  const film = at.y.smoothstep(0.12, 0.85).oneMinus().pow(1.5).mul(patches).mul(0.85).add(patches.mul(0.09)).mul(dirt).clamp(0, 0.9);
-  const mud = vec3(0.115, 0.098, 0.078);
+  const film = at.y.smoothstep(0.12, 0.85).oneMinus().pow(1.5).mul(patches).mul(0.62).add(patches.mul(0.06)).mul(dirt).clamp(0, 0.9);
+  const mud = vec3(0.105, 0.095, 0.082);
   const facing = normalView.dot(positionViewDirection).abs();
   const glancing = facing.oneMinus().pow(5);
 
@@ -115,8 +115,6 @@ async function plateSheet(assets: Assets, quality: Quality): Promise<THREE.Textu
 
 /** Metres within which parked cars get their detailed model. */
 const DETAILED_TO = 38;
-/** And within which their seats and dashboards are drawn. */
-const CABIN_TO = 26;
 /** And beyond which they aren't drawn at all. */
 const GONE_AT = 260;
 
@@ -168,7 +166,6 @@ export async function loadParked(assets: Assets, quality: Quality, surroundings:
     const group = new THREE.Group();
     group.position.set(car.x, car.z, -car.y);
     group.rotation.set(car.roll, car.heading, car.pitch, 'YXZ');
-    let cabin: THREE.Object3D | undefined;
     for (const [name, geometry] of parts) {
       const material = library[name as Surface];
       if (!material) throw new Error(`No parked car material called "${name}"`);
@@ -177,12 +174,10 @@ export async function loadParked(assets: Assets, quality: Quality, surroundings:
       mesh.castShadow = name === 'paint' || name === 'solid';
       mesh.receiveShadow = true;
       if (name === 'cabin' || name === 'plate') mesh.layers.set(DETAIL_LAYER);
-      if (name === 'cabin') cabin = mesh;
       group.add(mesh);
     }
-    if (!cabin) throw new Error(`parked.glb has nothing inside "${car.type}"`);
     root.add(group);
-    return { group, cabin };
+    return group;
   });
 
   // From further off each type is one draw, moved out of the way wherever the detailed car is showing.
@@ -206,16 +201,12 @@ export async function loadParked(assets: Assets, quality: Quality, surroundings:
   return {
     root,
     update(camera) {
-      const away = placed.map(({ group }) => group.position.distanceTo(camera) / quality.detailRange);
-      placed.forEach(({ group, cabin }, i) => {
-        group.visible = away[i]! < DETAILED_TO;
-        cabin.visible = away[i]! < CABIN_TO;
-      });
+      for (const group of placed) group.visible = group.position.distanceTo(camera) < DETAILED_TO * quality.detailRange;
       for (const { mesh, mine } of crowds) {
         let count = 0;
         const paints = mesh.geometry.getAttribute('own');
         for (const i of mine) {
-          const { group } = placed[i]!;
+          const group = placed[i]!;
           if (group.visible || group.position.distanceTo(camera) > GONE_AT) continue;
           group.updateMatrix();
           mesh.setMatrixAt(count, group.matrix);
