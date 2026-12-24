@@ -50,9 +50,20 @@ OVERRIDES = {
     403735979: ("BURNS & WEBBER", 5),
     403735967: ("Warren & Powell-Richards", 5),
     403735934: ("Gascoigne-Pees", 5),
-    403735947: ("WHITLEY JEWELLERS", 5),
+    403735947: ("WHITLEY'S", 5),
     403701176: ("Calico", 6),
     403382401: ("BETFRED", 2),
+    403703576: ("scullyscully", 6),
+    403735972: ("Vision Express", 3),
+    403735968: ("KENDREWS", 1),
+    403735956: ("Coffee#1", 1),
+    295058588: ("HAMPTONS INTERNATIONAL", 5),
+    403382412: ("Seymours", 5),
+    403382399: ("GAIL's", 5),
+    403382395: ("ESQUIRES", 2),
+    403701168: ("The Works", 3),
+    403703568: ("beauty secrets", 6),
+    403703566: ("The Godalming Art Shop", 5),
 }
 
 EXTRA_PARTS = {

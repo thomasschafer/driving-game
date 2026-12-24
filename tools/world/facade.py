@@ -49,6 +49,7 @@ class Style:
     arch: float | dict | None = None   # Position (0..1) or dict for a coach arch.
     awning: dict | None = None      # Canvas awning or tiled pentice canopy.
     hanging_sign: dict | None = None   # Projecting sign on wrought-iron bracket.
+    clock: dict | None = None          # Projecting double-faced High Street bracket clock.
     hopper: bool = False            # Cast-iron downpipe and lead rainwater hopper(s).
     lettering: str | dict | None = None
     chimneys: int = 1
@@ -614,6 +615,38 @@ def _hanging_sign(f, u, v, cfg, fallback_sign=None):
             _draw_hanging_quad(f, u + face_sign * .025, face_sign, sub_entry, cw, (sv0 + sv1) / 2, w * .82, sh * .72, cfg.get("sub_colour", GOLD))
 
 
+def _projecting_clock(f, u, v, cfg):
+    """Double-faced black-and-gold projecting bracket clock (e.g. Whitley's Jewellers)."""
+    s = cfg.get("size", .82)
+    proj = cfg.get("proj", .22)
+    w0, w1 = proj, proj + s
+    cw = (w0 + w1) * .5
+    v0, v1 = v - s * .5, v + s * .5
+    half_t = .11
+    # Bracket scroll support underneath and top pitched cap.
+    f.box("metal", u - .04, u + .04, v0 - .28, v0, 0, w1 - .08, BLACK, "flrb")
+    f.box("metal", u - half_t, u + half_t, v0, v1, w0, w1, BLACK, "flrtb")
+    f.box("metal", u - half_t - .03, u + half_t + .03, v1, v1 + .08, w0 - .03, w1 + .03, BLACK, "flrtb")
+    f.box("metal", u - half_t + .02, u + half_t - .02, v1 + .08, v1 + .18, w0 + .08, w1 - .08, BLACK, "flrt")
+    # Circular white clock faces with black rim and hands on both +u and -u sides.
+    r_out = s * .42
+    r_in = s * .36
+    ang = np.linspace(0, 2 * np.pi, 17)[:-1]
+    rim = [(cw + r_out * np.cos(t), v + r_out * np.sin(t)) for t in ang]
+    dial = [(cw + r_in * np.cos(t), v + r_in * np.sin(t)) for t in ang]
+    for face_sign in (-1, 1):
+        uf = u + face_sign * (half_t + .003)
+        _hanging_face_poly(f, "paint", uf, face_sign, rim, GOLD)
+        _hanging_face_poly(f, "paint", uf + face_sign * .002, face_sign, dial, WHITE)
+        # Hour and minute hands (approx 10:10).
+        for ang_h, ln, hw in ((np.radians(145), r_in * .62, .016), (np.radians(32), r_in * .82, .012)):
+            dx, dy = np.cos(ang_h) * ln, np.sin(ang_h) * ln
+            nx, ny = -np.sin(ang_h) * hw, np.cos(ang_h) * hw
+            pts = [(cw - nx, v - ny), (cw + dx - nx * .6, v + dy - ny * .6),
+                   (cw + dx + nx * .6, v + dy + ny * .6), (cw + nx, v + ny)]
+            _hanging_face_poly(f, "paint", uf + face_sign * .005, face_sign, pts, BLACK)
+
+
 def _rainwater(f, u, v0, v1, hopper=True):
     """Cast-iron downpipe with optional flared lead rainwater hopper box."""
     f.box("metal", u - .036, u + .036, v0, v1, .02, .09, BLACK, "flr")
@@ -1153,7 +1186,7 @@ def front(batch, a, b, ground, eaves, ridge, deep, style, sign, seed, ends=(True
         f.box(style.wall, width - .06, width, 0, shop_height, -.3, 0, style.tint, "fl")
     elif has_part_shop:
         s0, s1 = style.shop_span[0] * width, style.shop_span[1] * width
-        shopfront(f, s0, s1, shop_height, style.shop, rng, None)
+        shopfront(f, s0, s1, shop_height, style.shop, rng, None if style.lettering else sign)
 
     if style.awning:
         au0 = style.awning.get("u0", 0.0) * width + .06
@@ -1167,6 +1200,12 @@ def front(batch, a, b, ground, eaves, ridge, deep, style, sign, seed, ends=(True
         hu = hs.get("pos", .12) * width
         hv = hs.get("v", (shop_height + .55) if shop_height else 4.1)
         _hanging_sign(f, hu, hv, hs, fallback_sign=sign)
+
+    if style.clock:
+        ck = style.clock
+        cu = ck.get("pos", .52) * width
+        cv = ck.get("v", eaves + .32)
+        _projecting_clock(f, cu, cv, ck)
 
     # Top of facade: parapet, pediment, gables, Dutch gables or eaves.
     if style.top == "parapet":
