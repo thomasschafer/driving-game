@@ -22,6 +22,7 @@ from furniture import furnish
 from frontage import frontages, load, route
 from kit import Batch, Frame, flat_polygon, polygons
 from landmarks import LANDMARKS
+from parking import blockers, outline, park
 from signs import atlas
 from styles import choose
 import trees
@@ -209,7 +210,9 @@ def main():
     line = route(world)
     batch, far = Batch(), Batch()
     lanes, walk, solid = ground_surfaces(batch, world, line, height)
-    posts = furnish(batch, line, lanes, walk, solid, height, KERB)
+    cars, bays = park(batch, line, height)
+    (ASSETS / "parked.json").write_text(json.dumps(cars, separators=(",", ":")))
+    posts = furnish(batch, line, lanes, walk, solid, height, KERB, unary_union(bays))
     trees.build(world, line, height, ROOT, unary_union([lanes.buffer(.6), solid]))
     fronts = [f for f in frontages(world) if f["tags"].get("building") != "roof" and f["tags"].get("amenity") != "shelter"]
     for f in fronts:
@@ -276,6 +279,9 @@ def main():
             walls += [[*map(lambda v: round(v, 2), (*p, *q))] for p, q in zip(c[:-1], c[1:])]
     for x, y, r in posts:
         walls += [[round(v, 2) for v in w] for w in ((x - r, y, x + r, y), (x, y - r, x, y + r))]
+    for car in cars:
+        c = [[round(float(v), 2) for v in p] for p in outline(car)]
+        walls += [[*p, *q] for p, q in zip(c, c[1:] + c[:1])]
     at = line.interpolate(300)
     ahead = line.interpolate(301)
     spawn = dict(x=round(at.x, 2), y=round(at.y, 2), heading=round(float(np.arctan2(ahead.y - at.y, ahead.x - at.x)), 4))
@@ -289,7 +295,7 @@ def main():
     for name, part in parts.items():
         if name not in ("plain", "inside", "lamp", "sign", "glass", "shopglass", "metal", "paint", "marking", "lantern", "under", "field"):
             subdivide(part, detail)
-    bake(parts)
+    bake(parts, blockers(cars))
     print(len(fronts), "fronts,", built, "other buildings,", {k: len(v["index"]) for k, v in parts.items()}, "total", sum(len(v["index"]) for v in parts.values()))
     raw = ROOT / "out" / "street_raw.glb"
     raw.parent.mkdir(exist_ok=True)

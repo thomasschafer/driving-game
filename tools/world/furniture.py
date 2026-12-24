@@ -67,7 +67,7 @@ def planter(batch, at, z, along, rng):
         f.quad("plain", [(u - s, h - s, w + s), (u + s, h - s, w), (u + s, h + s, w - s), (u - s, h + s, w)], tint)
 
 
-def furnish(batch, line, lanes, walk, solid, height, kerb):
+def furnish(batch, line, lanes, walk, solid, height, kerb, bays):
     """Place everything along the route, only where there's pavement for it. Returns collision circles as (x, y, radius)."""
     rng, blocks = random.Random(7), []
     free = walk.difference(solid.buffer(.55)).difference(lanes.buffer(.22))
@@ -103,9 +103,9 @@ def furnish(batch, line, lanes, walk, solid, height, kerb):
     for s in np.arange(236, line.length, 34):
         place(s, rng.choice((1, -1)), 3.5, planter, .6, "along", rng)
 
-    # Double yellow lines beside the kerbs.
+    # Double yellow lines beside the kerbs, except along parking bays.
     for inset in (.38, .56):
-        edge = lanes.buffer(-inset).boundary.intersection(line.buffer(6.5))
+        edge = lanes.buffer(-inset).boundary.intersection(line.buffer(6.5)).difference(bays)
         for g in getattr(edge, "geoms", [edge]):
             if g.length > 2:
                 flat_polygon(batch, "marking", g.segmentize(1.0).buffer(.032, cap_style="flat"), lambda p: height(p) + .006, (.62, .43, .06))

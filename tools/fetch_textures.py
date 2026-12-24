@@ -21,6 +21,8 @@ SURFACES = {  # our name: (Poly Haven asset, pixels)
     "concrete": ("concrete_wall_008", 1024), "bark": ("bark_brown_02", 1024),
 }
 
+REAL_SIZE = {"brick_dark": [1.35, 1.35]}  # Metres, where the published size gives bricks twice too big.
+
 
 def get(url):
     return urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=180).read()
@@ -33,7 +35,7 @@ def main():
     # Surfaces that other scripts make are kept.
     meta = {k: v for k, v in json.loads((OUT / "textures.json").read_text()).items() if v["source"].startswith("tools/")} if (OUT / "textures.json").exists() else {}
     for name, (asset, size) in SURFACES.items():
-        meta[name] = dict(source=f"https://polyhaven.com/a/{asset}", size=[round(d / 1000, 3) for d in listing[asset]["dimensions"][:2]])
+        meta[name] = dict(source=f"https://polyhaven.com/a/{asset}", size=REAL_SIZE.get(name) or [round(d / 1000, 3) for d in listing[asset]["dimensions"][:2]])
         files = None
         for keys, suffix, quality in ((("Diffuse", "diff_png"), "c", 86), (("nor_gl",), "n", 88), (("arm",), "r", 82)):
             target = OUT / f"{name}_{suffix}.webp"

@@ -15,6 +15,7 @@ import { createSun } from './render/sun';
 import { TouchControls } from './touch';
 import { describe, report } from './report';
 import { Ground } from './world/ground';
+import { loadParked } from './world/parked';
 import { loadStreet } from './world/street';
 import { loadTrees } from './world/trees';
 
@@ -45,8 +46,8 @@ async function start(): Promise<void> {
   scene.add(sky.dome);
 
   const reflections = new Reflections(renderer, scene, quality.reflectionSize);
-  const [street, trees, model] = await Promise.all([loadStreet(assets, quality, reflections.texture), loadTrees(assets), CarModel.load(assets, quality.carModel, EX90, reflections.texture)]);
-  scene.add(street.root, trees, model.root);
+  const [street, trees, parked, model] = await Promise.all([loadStreet(assets, quality, reflections.texture), loadTrees(assets), loadParked(assets, reflections.texture), CarModel.load(assets, quality.carModel, EX90, reflections.texture)]);
+  scene.add(street.root, trees, parked, model.root);
 
   const spawn = parseSpawn(params.get('at')) ?? alongRoute(params.get('s'), ground.meta.route) ?? ground.meta.spawn;
   let vehicle = new Vehicle(EX90, ground, spawn);

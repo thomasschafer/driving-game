@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { cameraPosition, instanceIndex, mix, positionLocal, positionWorld, sin, texture, time, uv, vec2, vec3 } from 'three/tsl';
+import { dequantised } from '../render/geometry';
 import type { Assets } from '../assets';
 
 /** [x, y, ground height, tree height, crown width] */
@@ -60,19 +61,4 @@ export async function loadTrees(assets: Assets): Promise<THREE.Group> {
     }
   }
   return group;
-}
-
-/** Compressed models keep a scale on their node; bake it in, as instances replace the node's transform. */
-function dequantised(source: THREE.BufferGeometry, transform: THREE.Matrix4): THREE.BufferGeometry {
-  const geometry = new THREE.BufferGeometry();
-  geometry.setIndex(source.index);
-  for (const name of ['position', 'normal', 'uv']) {
-    const from = source.getAttribute(name);
-    if (!from) throw new Error(`Tree model has no ${name}`);
-    const values = new Float32Array(from.count * from.itemSize);
-    for (let i = 0; i < from.count; i++) for (let c = 0; c < from.itemSize; c++) values[i * from.itemSize + c] = from.getComponent(i, c);
-    geometry.setAttribute(name, new THREE.BufferAttribute(values, from.itemSize));
-  }
-  geometry.applyMatrix4(transform);
-  return geometry;
 }
