@@ -264,10 +264,12 @@ MODELS = {"lime": (1000, .115, 64, .27), "oak": (1050, .125, None, None), "birch
 SLIM = {"birch": .72, "conifer": .62, "willow": 1.25, "oak": 1.08}
 
 
-def choose(tree, wet, rng):
+def choose(tree, wet, urban, rng):
     """What kind of tree this is likely to be, from its height, its spread and how close it is to water."""
     _, _, height, radius = tree
     spread = radius * 2 / height
+    if urban:
+        return rng.choices(("lime", "birch"), (.8, .2))[0]
     if wet and height > 5.5 and rng.random() < .62:
         return "willow"
     if height < 6:
@@ -277,7 +279,7 @@ def choose(tree, wet, rng):
     return rng.choices(("lime", "oak", "birch", "conifer"), (.40, .40, .12, .08) if height < 14 else (.38, .54, .02, .06))[0]
 
 
-def build(world, line, height, root, blocked, water):
+def build(world, line, height, root, blocked, water, urban):
     import subprocess
 
     import shapely
@@ -298,10 +300,11 @@ def build(world, line, height, root, blocked, water):
     gap = shapely.distance(spots, line)
     near = (gap < 140) & ~shapely.contains(blocked, spots) & (gap > 3.6)
     far, wet = gap >= 140, shapely.distance(spots, water) < 9
+    paved = shapely.contains(urban, spots)
     z, rng = height(t[:, :2]), random.Random(77)
     out = dict(near={k: [] for k in KINDS}, far={k: [] for k in KINDS})
-    for p, h, n, f, w in zip(t, z, near, far, wet):
-        kind = choose(p, w, rng)
+    for p, h, n, f, w, u in zip(t, z, near, far, wet, paved):
+        kind = choose(p, w, u, rng)
         width = np.clip(p[3] * 2, p[2] * .45, p[2] * 1.05) * SLIM.get(kind, 1)
         if n or f:
             out["near" if n else "far"][kind].append([round(float(v), 1) for v in (*p[:2], h, p[2], width)])
