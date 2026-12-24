@@ -158,7 +158,7 @@ class Paint:
         self.batch, self.layout = batch, layout
         self.level = lambda p: height(p) + .006
 
-    def bar(self, line, width, colour=WHITE, step=1.5):
+    def bar(self, line, width, colour=WHITE, step=2.1):
         if line.length > .05:
             flat_polygon(self.batch, "marking", line.segmentize(step).buffer(width / 2, cap_style="flat"), self.level, colour)
 

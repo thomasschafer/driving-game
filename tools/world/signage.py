@@ -283,7 +283,7 @@ def telegraph(street, world, lines, rng):
 
 def wire(batch, a, b, sag, r=.011):
     """A hanging wire, thin enough to be drawn as two crossed ribbons."""
-    count = max(3, int(np.linalg.norm(b - a) / 5))
+    count = max(3, int(np.linalg.norm(b - a) / 7))
     t = np.linspace(0, 1, count + 1)[:, None]
     p = a + (b - a) * t - np.array([0, 0, 1]) * (4 * sag * t * (1 - t))
     d = unit(np.array([b[0] - a[0], b[1] - a[1]]))
@@ -502,7 +502,7 @@ def track(batch, layout, height):
                         batch.add("metal", quad, [n] * 4, np.zeros((4, 2)), [[0, 2, 1], [0, 3, 2]] if k > 0 else [[0, 1, 2], [0, 2, 3]], (.10, .055, .035))
                     quad = np.array([[*(a - left(d) * wide), zp], [*(b - left(e) * wide), zq], [*(b + left(e) * wide), zq], [*(a + left(d) * wide), zp]])
                     batch.add("metal", quad, [[0, 0, 1]] * 4, np.zeros((4, 2)), [[0, 1, 2], [0, 2, 3]], tint)
-            for s in np.arange(.3, path.length, .68):
+            for s in np.arange(.3, path.length, .74):
                 p, d = along(path, s)
                 if street_.distance(Point(p)) > 1.3:
                     f = Frame(batch, p - left(d) * 1.25, left(d), float(height.bare([p])[0]) + .05)

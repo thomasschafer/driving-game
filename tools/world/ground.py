@@ -208,7 +208,7 @@ class Layout:
     def slopes(self):
         """The pieces of pavement that slope down to dropped kerbs."""
         return [Polygon([middle + d * a + n * -.3, middle + d * b + n * -.3, middle + d * b + n * 1.1, middle + d * a + n * 1.1])
-                for middle, d, n, half in self.ramps for a, b in ((-half - .75, -half), (-half, 0), (0, half), (half, half + .75))]
+                for middle, d, n, half in self.ramps for a, b in ((-half - .75, -half), (-half, half), (half, half + .75))]
 
     def surfaces(self):
         """(shape, material, height above the ground, texture angle, whether it can be on a bridge, tint)."""
@@ -260,7 +260,7 @@ def lay(batch, layout, terrain):
     for shape, surface in terrain.waters:
         flat_polygon(batch, "water", shape.buffer(.6).difference(layout.solid).segmentize(8), lambda p: np.full(len(p), surface))
     # Bare ground just underneath, which hides hairline gaps between surfaces and carries on to the edge of the data.
-    for step, inner, outer, material, drop in ((6.0, -1, FAR + 6, "under", .30), (24.0, FAR - 24, 1e9, "field", .0)):
+    for step, inner, outer, material, drop in ((6.0, -1, FINE + 20, "under", .30), (COARSE, FINE + 20, 110, "under", .30), (24.0, FAR - 24, 1e9, "field", .0)):
         hollow = unary_union([cutting, layout.water]) if material == "under" else Polygon()
         for cell in squares((terrain.x0, terrain.y1 - terrain.z.shape[0], terrain.x0 + terrain.z.shape[1] - 1, terrain.y1), step):
             if inner <= cell.centroid.distance(layout.everything) <= outer and not (material == "under" and (cell.intersects(layout.decks) or cell.intersects(hollow))):

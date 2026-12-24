@@ -25,7 +25,7 @@ A photorealistic browser driving game on an M2 Pro MacBook (16 GB) in Chrome. On
 | Car | `uv run python tools/car/build_car.py .010 --glb` | `ex90.glb`, `ex90-lite.glb` (about a minute) |
 | Parked cars | `uv run python tools/car/traffic.py` | `parked.glb` |
 | Pavement bricks | `uv run python tools/make_pavers.py` | `pavers_*.webp` |
-| Streets, trees, ground, baked light | `uv run python tools/world/build_street.py [--draft]` | `street-*.glb`, `trees.*`, `ground.*`, `kerb.png`, `parked.json`, `signs.webp` (three minutes, or 90 s with `--draft`'s rough light). Run `small_textures.py` afterwards |
+| Streets, trees, ground, baked light | `uv run python tools/world/build_street.py [--draft]` | `street-*.glb`, `trees.*`, `ground.*`, `kerb.png`, `parked.json`, and `signs`, `cutout`, `decals` and `leaves.webp` (three minutes, or 90 s with `--draft`'s rough light). Run `small_textures.py` afterwards |
 
 Built assets are committed, so the game runs from a fresh clone without any of this.
 
@@ -38,7 +38,10 @@ World coordinates are metres east (x) and north (y) of British National Grid 497
 - `tools/car/surface.py`: the car body is an implicit surface built from profile curves in `ex90.py`. Lamps, glass and shut lines are 2D outlines cut into the mesh, and normals come from the maths, so reflections stay clean.
 - `tools/car/photos.py` solves the camera position of three reference photos, using wheel sizes and left-right symmetry. `overlay.py` draws the model's outline over them, and `trace.py` says which point on the model lies under a pixel. Measure from these rather than by eye: a photo's perspective makes the tail look about 8% too wide. `look.sh OUT.jpg press,rear34 .014` renders check views.
 - `tools/world/facade.py` builds one street front from a `Style`. `styles.py` picks styles: `KNOWN` holds buildings matched to photos by OpenStreetMap id, and the rest are seeded random. Improving realism building by building means adding to `KNOWN`. `interiors.py` has a shop interior per trade, `landmarks.py` the Pepperpot and the parish church, and `mass.py` everything off the High Street.
-- `ground.py` lays out roads, pavements and water, and puts back the bridges that the LIDAR terrain has had removed. `suburb.py` adds hedges, walls, lights and markings outside the town.
+- `ground.py` lays out roads, pavements and water, and puts back the bridges that the LIDAR terrain has had removed. `suburb.py` adds street lights and parked cars outside the town.
+- `roads.py` works out who gives way at each junction, paints the markings, and lays wear, patches and covers on the surface as decals. `signage.py` puts up everything on a post, plus the level crossing and the railway track. Signs, crossings, bus stops and post boxes stand where OpenStreetMap has them, and street name plates use its names.
+- `plots.py` divides the frontage into plots, one for each house, before the ground is laid, because drives need dropped kerbs. Then it fences and plants them. Shops, pubs, churches and the station get an open forecourt.
+- `sprites.py` paints two atlases: `cutout` (signs and plants on cards) and `decals` (what lies on the road). `trees.py` has six kinds of tree, chosen by height, spread and distance from water. `src/world/trees.ts` keeps one mesh of detailed trees for each kind and moves nearby trees into it.
 - `build_street.py` sorts everything into sections by the nearest road. The town and a distant backdrop load first; the rest streams in while driving.
 - `tools/frontage.py` lists the buildings along the route with their real widths. Eaves and ridge heights come from LIDAR in `build_street.py`.
 - `tools/world/bake.py` traces sky light and bounced sunlight to every vertex (`COLOR_1`). Direct sun is live, with cascaded shadows. The sun's bearing is set in both `bake.py` and `src/render/sky.ts` and must match.

@@ -83,7 +83,7 @@ def hedge(batch, points, ground, tall, rng, deep=.36, sprite="hedge", tone=1.0):
         batch.add("hedge", cap, [[*(d[end] * sign), 0]] * m, np.array(outline) * [deep, tall], fan, (shade, shade, shade))
     for i in range(len(points) - 1):
         length = along[i + 1] - along[i]
-        for _ in range(max(1, round(length * 2.6))):
+        for _ in range(max(1, round(length * 2.0))):
             t, side = rng.random(), rng.choice((-1, 1))
             top = rng.random() < .55
             u, v = (rng.uniform(-.8, .8), .97) if top else (side * .98, rng.uniform(.45, .85))

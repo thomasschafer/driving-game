@@ -70,7 +70,9 @@ def survey(world, layout):
             if g.area < 34 or gap > 16:
                 continue
             here, there = shapely.ops.nearest_points(path, g)
-            if gap > .5 and any(homes[j].area > 15 for j in tree.query(LineString([here, there]).buffer(.1), predicate="intersects") if j != i):
+            # Stop short of the wall, because the nearest corner is often one shared with next door.
+            sight = LineString([here, shapely.line_interpolate_point(LineString([here, there]), max(gap - .5, 0))])
+            if gap > .6 and any(homes[j].area > 15 for j in tree.query(sight, predicate="intersects") if j != i):
                 continue
             s = [path.project(Point(c)) for c in shapely.segmentize(g.exterior, 1.5).coords if Point(c).distance(path) < gap + 5]
             if max(s) - min(s) > 1.5:
@@ -207,14 +209,14 @@ class Fence:
                 for v in (.28, tall - .26):
                     f.box("plain", 0, w, v, v + .07, 0, .02, PICKET, "ftb")
                 if not inside:
-                    for u in np.arange(.07, w, .135):
-                        f.rect("plain", u - .036, u + .036, .06, tall, .035, PICKET), f.quad("plain", [(u - .036, tall, .035), (u + .036, tall, .035), (u, tall + .05, .035), (u, tall + .05, .035)], PICKET)
+                    for u in np.arange(.08, w, .16):
+                        f.rect("plain", u - .043, u + .043, .06, tall, .035, PICKET), f.quad("plain", [(u - .043, tall, .035), (u + .043, tall, .035), (u, tall + .05, .035), (u, tall + .05, .035)], PICKET)
             elif kind == "railings" and not inside:
                 f.box("metal", 0, w, 1.18, 1.21, -.012, .012, IRON, "ftb")
                 for u in np.arange(.06, w, .125):
                     f.rect("metal", u - .009, u + .009, .47, 1.32, .012, IRON)
             elif kind == "boards":
-                n = max(1, round(w / .16)) if not inside else 1
+                n = max(1, round(w / .22)) if not inside else 1
                 for i in range(n):
                     k = rng.uniform(.75, 1.15)
                     f.rect("wood", w * i / n, w * (i + 1) / n, .05, tall, .02 + (i % 2) * .014, tuple(c * k for c in TIMBER))
@@ -222,7 +224,7 @@ class Fence:
                     f.box("wood", 0, w, tall, tall + .035, -.05, .05, TIMBER, "ftb"), f.rect("concrete", 0, w, -.1, .09, .04, COPING)
             elif kind == "post and rail":
                 for v in (.42, .92):
-                    f.box("wood", 0, w, v, v + .10, 0, .03, (.24, .19, .13), "ftb")
+                    f.box("wood", 0, w, v, v + .10, 0, .03, (.24, .19, .13), "f" if inside else "ft")
         if kind in ("post and rail", "boards", "pickets"):
             r, h, tint = {"post and rail": (.06, 1.16, (.23, .18, .125)), "boards": (.055, tall + .05, (.42, .40, .36)), "pickets": (.05, tall + .06, PICKET)}[kind]
             for p in pts:
@@ -413,11 +415,11 @@ def lawns(batch, layout, gardens, here, rng):
     for path in getattr(edge, "geoms", [edge]):
         if path.geom_type != "LineString":
             continue
-        for s in np.arange(rng.uniform(0, .5), path.length, .55):
+        for s in np.arange(rng.uniform(0, .5), path.length, .75):
             p, d = along(path, s)
             if rng.random() < .75:
                 tall = rng.uniform(.08, .17)
-                tuft(batch, "grass" if rng.random() < .85 else "daisies", p, here(p) + .02, .55, tall, rng, turn=np.arctan2(d[1], d[0]))
+                tuft(batch, "grass" if rng.random() < .85 else "daisies", p, here(p) + .02, .66, tall, rng, turn=np.arctan2(d[1], d[0]))
 
 
 def riverside(batch, layout, height, rng):
