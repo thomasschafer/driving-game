@@ -12,6 +12,7 @@ import { createPipeline } from '/src/render/pipeline.ts';
 import { Reflections } from '/src/render/reflections.ts';
 import { loadSky } from '/src/render/sky.ts';
 import { createSun } from '/src/render/sun.ts';
+import { CarModels } from '/src/world/cars.ts';
 import { loadParked } from '/src/world/parked.ts';
 
 const params = new URLSearchParams(location.search);
@@ -33,8 +34,9 @@ const scene = new THREE.Scene();
 const sky = await loadSky(assets);
 scene.add(sky.dome);
 const reflections = new Reflections(renderer, scene, 256);
-const parked = await loadParked(source, quality, reflections.texture);
-scene.add(parked.root);
+const models = CarModels.load(source, quality, reflections.texture);
+const parked = await loadParked(source, quality, models);
+scene.add(parked.root, (await models).crowds.root);
 const block = (w, h, d, x, z, colour) => {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardNodeMaterial({ color: colour, roughness: 0.9 }));
   m.position.set(x, h / 2 - (h < 1 ? h : 0), z);

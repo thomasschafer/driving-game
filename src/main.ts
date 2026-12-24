@@ -16,6 +16,10 @@ import { loadSky } from './render/sky';
 import { createSun } from './render/sun';
 import { TouchControls } from './touch';
 import { describe, report } from './report';
+import { Fleet, trafficShapes } from './traffic/fleet';
+import { Roads } from './traffic/roads';
+import { type Player, Traffic } from './traffic/simulation';
+import { CarModels } from './world/cars';
 import { Ground } from './world/ground';
 import { loadParked } from './world/parked';
 import { loadStreet } from './world/street';
@@ -48,12 +52,19 @@ async function start(): Promise<void> {
   scene.add(sky.dome);
 
   const reflections = new Reflections(renderer, scene, quality.reflectionSize);
-  const [street, trees, parked, model] = await Promise.all([loadStreet(assets, quality, reflections.texture), loadTrees(assets, quality), loadParked(assets, quality, reflections.texture), CarModel.load(assets, quality.carModel, EX90, reflections.texture)]);
-  scene.add(street.root, trees.root, parked.root, model.root);
+  const loadingCars = CarModels.load(assets, quality, reflections.texture);
+  const [street, trees, cars, parked, roads, model] = await Promise.all([loadStreet(assets, quality, reflections.texture), loadTrees(assets, quality), loadingCars, loadParked(assets, quality, loadingCars), Roads.load(assets), CarModel.load(assets, quality.carModel, EX90, reflections.texture)]);
+  scene.add(street.root, trees.root, parked.root, cars.crowds.root, model.root);
 
   const spawn = parseSpawn(params.get('at')) ?? alongRoute(params.get('s'), ground.meta.routes[params.get('road') ?? 'town']) ?? ground.meta.spawn;
   let vehicle = new Vehicle(EX90, ground, spawn);
   let chase = new ChaseCamera(vehicle, ground);
+  // Views that are frozen for comparing leave the traffic out unless they ask for it.
+  const traffic = { count: Number(params.get('traffic') ?? (params.has('still') ? 0 : quality.traffic)), shapes: trafficShapes(cars, parked.cars), random: Math.random };
+  if (!(traffic.count >= 0 && traffic.count <= quality.traffic)) throw new Error(`?traffic= should be from 0 to ${quality.traffic}`);
+  let others = new Traffic(roads, ground, traffic, playerOf(vehicle));
+  const fleet = new Fleet(cars, ground, quality, parked.cars, Math.random);
+  scene.add(fleet.root);
   const sun = createSun(scene, sky, quality, () => chase.camera);
   const environment = new THREE.PMREMGenerator(renderer);
   const skyOnly = new THREE.Scene();
@@ -70,10 +81,11 @@ async function start(): Promise<void> {
     chase = new ChaseCamera(vehicle, ground);
     chase.camera.aspect = aspect;
     chase.snap();
+    others = new Traffic(roads, ground, traffic, playerOf(vehicle));
     pipeline = createPipeline(renderer, scene, chase.camera, quality.effects);
     sun.rebuild();
   };
-  if (import.meta.env.DEV) Object.assign(window, { game: { look: LOOK, brick: BRICK, sunlight: sun.light, scene, model, sun, renderer, get vehicle() { return vehicle; } } });
+  if (import.meta.env.DEV) Object.assign(window, { game: { look: LOOK, brick: BRICK, sunlight: sun.light, scene, model, sun, renderer, get vehicle() { return vehicle; }, get traffic() { return others; } } });
   let ratio = Math.min(devicePixelRatio, Number(params.get('ratio') ?? quality.pixelRatio));
   const adaptive = new AdaptiveResolution(ratio, (lower) => {
     ratio = lower;
@@ -95,6 +107,7 @@ async function start(): Promise<void> {
   resize();
   chase.snap();
   model.update(vehicle, false);
+  fleet.update(others, chase.camera.position, 0);
   // Building the shaders blocks the page for a while, so let the message appear first.
   element('stage-name').textContent = 'Preparing the graphics…';
   await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
@@ -128,11 +141,14 @@ async function start(): Promise<void> {
     const keys = input.read(dt);
     const controls = touch?.merge(keys) ?? keys;
     if (!frozen) adaptive.frame(dt);
+    others.update(dt, playerOf(vehicle), { x: chase.camera.position.x, y: -chase.camera.position.z });
+    vehicle.obstacles = others.cars.filter((c) => Math.hypot(c.x - vehicle.x, c.y - vehicle.y) < 12);
     if (!frozen) vehicle.update(dt, controls);
-    audio.update(vehicle, controls.throttle);
+    audio.update(vehicle, controls.throttle, others.cars);
     if (pinned) chase.pin(...pinned);
     else chase.update(frozen ? 0 : dt);
     model.update(vehicle, controls.brake > 0.02 && !vehicle.reversing);
+    fleet.update(others, chase.camera.position, dt);
     sun.update();
     trees.update(chase.camera);
     for (const part of [street, parked]) part.update(chase.camera.position);
@@ -146,6 +162,14 @@ async function start(): Promise<void> {
   renderer.setAnimationLoop(frame);
   await street.loadRest();
   document.documentElement.dataset.complete = 'yes';
+}
+
+/** The player's car as the traffic sees it. */
+function playerOf(vehicle: Vehicle): Player {
+  const { spec, x, y, heading, forward, lateral } = vehicle;
+  const [c, s] = [Math.cos(heading), Math.sin(heading)];
+  const middle = spec.cgToFront - spec.wheelbase / 2;
+  return { x: x + middle * c, y: y + middle * s, heading, halfLength: spec.length / 2, halfWidth: spec.width / 2, vx: forward * c - lateral * s, vy: forward * s + lateral * c };
 }
 
 /** ?at=x,y,headingInDegrees starts somewhere else, for looking at one spot. */

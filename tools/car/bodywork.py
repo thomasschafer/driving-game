@@ -594,6 +594,7 @@ def bulkhead(car, x):
 
 def seats(car, rows, belt, back_row=True, light=False, bench=1.16):
     """Front seats, a back bench, dashboard and steering wheel. rows are x of the front and back seat hips."""
+    car.seat = (rows[0], belt + .06)  # The driver's hips, and the top of the seat back.
     if car.far:
         return
     label, s = "cloth_light" if light else "cloth", car.shape

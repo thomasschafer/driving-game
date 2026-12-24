@@ -4,7 +4,7 @@ Read this first when picking the project up. It describes how things are now.
 
 ## Goal and scope
 
-A photorealistic browser driving game on an M2 Pro MacBook (16 GB) in Chrome. One car (Volvo EX90), one place (Godalming, then Farncombe), one chase camera, one fixed time of day, dry weather, parked cars but no moving traffic or people. The drive is a 3 km loop on the real roads: the High Street and Bridge Street (`town`), Bridge Road over the Wey (`wey`), Meadrow to Farncombe station (`farncombe`), and Nightingale Road back over the railway (`nightingale`). `tools/routes.py` defines it.
+A photorealistic browser driving game on an M2 Pro MacBook (16 GB) in Chrome. One car (Volvo EX90), one place (Godalming, then Farncombe), one chase camera, one fixed time of day, dry weather, parked cars and light traffic but no people. The drive is a 3 km loop on the real roads: the High Street and Bridge Street (`town`), Bridge Road over the Wey (`wey`), Meadrow to Farncombe station (`farncombe`), and Nightingale Road back over the railway (`nightingale`). `tools/routes.py` defines it.
 
 ## Constraints
 
@@ -23,7 +23,8 @@ A photorealistic browser driving game on an M2 Pro MacBook (16 GB) in Chrome. On
 | Phone-sized textures | `uv run python tools/small_textures.py` | `public/assets/textures/small`; run after changing any texture, the signs or the sky |
 | Sky | `.venv-bpy/bin/python tools/build_sky.py` | `sky.webp`, `sky.json`; needs `assets-src/hdri/sky8k.hdr`, the 8k .hdr of Poly Haven's kloofendal_48d_partly_cloudy_puresky |
 | Car | `uv run python tools/car/build_car.py .010 --glb` | `ex90.glb`, `ex90-lite.glb` (about a minute) |
-| Parked cars | `uv run python tools/car/traffic.py` | `parked.glb` |
+| Ordinary cars, parked and moving | `uv run python tools/car/traffic.py` | `parked.glb` (two minutes) |
+| Traffic lanes | `uv run python tools/world/traffic_data.py [--plot OUT.png]` | `traffic.json` (about a minute). Run it after rebuilding the streets, as the lanes go round the parked cars |
 | Pavement bricks | `uv run python tools/make_pavers.py` | `pavers_*.webp` |
 | Streets, trees, ground, baked light | `uv run python tools/world/build_street.py [--draft]` | `street-*.glb`, `trees.*`, `ground.*`, `kerb.png`, `parked.json`, and `signs`, `cutout`, `decals` and `leaves.webp` (three minutes, or 90 s with `--draft`'s rough light). Run `small_textures.py` afterwards |
 
@@ -48,6 +49,10 @@ World coordinates are metres east (x) and north (y) of British National Grid 497
 - `src/render/reflections.ts` redraws one face of a cube map each frame, for the car's paint and all street glass. Shadows are held during that pass, and the main view must render first, because the cascades follow whichever camera draws first.
 - `src/car/vehicle.ts` is the physics, tested against published figures in `vehicle.test.ts`.
 
+- `tools/world/traffic_data.py` works out the lanes: a smooth path for the rear axle along every road and every turn, clear of kerbs and parked cars, which it checks. It also lists the zones where two paths get in each other's way (narrow stretches and junctions) and what can be seen from where.
+- `src/traffic/simulation.ts` drives the cars along those paths and knows nothing of how they look. A car has to be let into a zone before it enters, and no two sides are ever let in at once, so cars can't meet in one. It isn't let in unless there's room beyond, which is what prevents jams. The player, and any car knocked off its line, is watched for by shape instead. Cars come and go only where the player can't see them.
+- `src/traffic/fleet.ts` draws them, and `src/world/cars.ts` has the models and materials that they share with the parked cars. Distant ones, parked or moving, are one draw for each type.
+
 - `src/quality.ts` picks high or low quality. Touch devices get low: a lighter car, small textures, shorter shadows, no ambient occlusion or bloom. `?quality=high` or `low` overrides it. Resolution drops by itself while frames are slow.
 
 - `src/assets.ts` downloads everything, a few files at a time with retries. The loading bar's total comes from the file sizes at build time, so every file in `public/assets` must be one the game loads (or be excluded there), or the bar won't reach 100%.
@@ -67,7 +72,8 @@ WebGPU needs HTTPS, which Tailscale provides. `npm run serve` builds and serves 
 - `node tools/drive.mjs 215 'ArrowUp:4,ArrowDown:2' OUT.png` drives with real key presses and reports speed, pose and frame times.
 - `node tools/eval.mjs 60 'game.vehicle.z'` evaluates an expression inside the running game.
 - `node tools/phone.mjs URL OUTDIR` plays by touch on an emulated phone screen, in both orientations. It can't tell you how fast a real phone is.
-- `?s=300` starts 300 m along the route (negative faces back) and `?still` freezes the car.
+- `?s=300` starts 300 m along the route (negative faces back) and `?still` freezes the car. `?still` also leaves out the traffic, so that views can be compared, unless `?traffic=19` says how many cars to have.
+- `src/traffic/trial.ts` runs the traffic without drawing it, with a stand-in for the player who can stop in the road or drive the wrong way. It gets through an hour in about five seconds, so try many seeds after changing how cars behave.
 
 ## Speed
 
@@ -83,7 +89,8 @@ What matters most is the number of draws, then triangles. It draws about 1,300 o
 
 - Fronts with no photo are plausible inventions.
 - Side streets have roads and houses only. Collision ends 60 m from the loop.
-- No moving traffic or people.
+- No people. Traffic doesn't use the side streets, and drivers don't sound their horns.
+- A player who drives the wrong way up a narrow street full of traffic has to wait while the queue backs up.
 
 ## Saving tokens
 
