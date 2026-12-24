@@ -1,5 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { attribute, Fn, fract, mix, mx_noise_float, normalView, pmremTexture, positionViewDirection, positionWorld, step, texture, uv, vec2, vec3 } from 'three/tsl';
+import type { Quality } from '../quality';
+import { loadTexture } from '../render/textures';
 import { fetchOk } from './ground';
 
 /** As in tools/world/bake.py. */
@@ -29,14 +31,13 @@ type Surfaces = Record<string, { source: string; size: [number, number] }>;
  * Materials for the street model, by the names tools/world gives them. Vertex colours tint each building; the vertex alpha
  * carries a random number per window.
  */
-export async function streetMaterials(base: string, renderer: THREE.WebGPURenderer, surroundings: THREE.Texture): Promise<Record<string, THREE.Material>> {
+export async function streetMaterials(base: string, quality: Quality, surroundings: THREE.Texture): Promise<Record<string, THREE.Material>> {
   const surfaces = (await (await fetchOk(`${base}/textures/textures.json`)).json()) as Surfaces;
-  const loader = new THREE.TextureLoader();
-  const load = async (file: string, colour: boolean) => {
-    const map = await loader.loadAsync(`${base}/textures/${file}.webp`);
+  const load = async (file: string, colour: boolean, limit = quality.textureSize) => {
+    const map = await loadTexture(`${base}/textures/${file}.webp`, limit);
     map.wrapS = map.wrapT = THREE.RepeatWrapping;
     map.colorSpace = colour ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-    map.anisotropy = Math.min(8, renderer.getMaxAnisotropy());
+    map.anisotropy = quality.anisotropy;
     return map;
   };
   const tint = attribute<'vec4'>('color', 'vec4');
@@ -102,7 +103,7 @@ export async function streetMaterials(base: string, renderer: THREE.WebGPURender
   const lamp = new THREE.MeshBasicNodeMaterial();
   lamp.colorNode = tint.rgb.mul(5);
 
-  const signs = await load('signs', true);
+  const signs = await load('signs', true, 2048);
   signs.wrapS = signs.wrapT = THREE.ClampToEdgeWrapping;
   const sign = new THREE.MeshStandardNodeMaterial({ roughness: 0.45, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
   sign.colorNode = tint.rgb;

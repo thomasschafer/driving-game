@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
     <link rel="icon" href="data:," />
     <title>Godalming drive</title>
     <link rel="stylesheet" href="/src/style.css" />
@@ -11,6 +11,15 @@
     <div id="stage"></div>
     <div id="hud" hidden>
       <div class="speed"><span id="speed">0</span><small>mph</small></div>
+    </div>
+    <div id="touch" hidden>
+      <div id="steer"><div class="track"><div id="knob"></div></div></div>
+      <button id="stop" type="button">Brake</button>
+      <button id="go" type="button">Go</button>
+      <div class="corner">
+        <button id="reset" type="button" aria-label="Back to the start">↺</button>
+        <button id="fullscreen" type="button" aria-label="Full screen">⛶</button>
+      </div>
     </div>
     <div id="message" role="status">Loading Godalming…</div>
     <div id="help" hidden>Arrows or WASD to drive · Space for handbrake · R to reset</div>

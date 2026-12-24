@@ -13,7 +13,7 @@ npm run dev
 
 Then open the printed address in a recent version of Chrome (it needs WebGPU).
 
-Drive with the arrow keys or WASD, or a gamepad. Space is the handbrake and R puts you back at the start. Holding the brake at a standstill reverses.
+Drive with the arrow keys or WASD, or a gamepad. Space is the handbrake and R puts you back at the start. Holding the brake at a standstill reverses. On a phone, slide a thumb on the left to steer and use the pedals on the right.
 
 ## How the world is made
 

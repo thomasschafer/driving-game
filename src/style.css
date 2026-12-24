@@ -9,3 +9,17 @@ body { background: #0b0d10; color: #fff; font: 15px/1.4 system-ui, sans-serif; o
 .speed small { font-size: 1rem; margin-left: 0.4rem; opacity: 0.8; }
 #help { left: 50%; bottom: 1.8rem; transform: translateX(-50%); transition: opacity 1s; }
 #credits { left: 0.8rem; bottom: 0.5rem; font-size: 11px; opacity: 0.65; }
+
+#touch { position: fixed; inset: 0; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+#touch button { position: absolute; border: 1px solid #fff5; border-radius: 1.2rem; background: #0005; color: #fff; font: inherit; touch-action: none; }
+#touch button.down { background: #fff5; }
+#steer { position: absolute; left: 0; bottom: 0; width: 50%; height: 75%; touch-action: none; }
+.track { position: absolute; left: calc(1.5rem + env(safe-area-inset-left)); bottom: calc(2.6rem + env(safe-area-inset-bottom)); width: 172px; height: 60px; border: 1px solid #fff5; border-radius: 30px; background: #0004; }
+#knob { position: absolute; left: 60px; top: 4px; width: 50px; height: 50px; border-radius: 50%; background: #fff9; }
+#go { right: calc(1.3rem + env(safe-area-inset-right)); bottom: calc(2.2rem + env(safe-area-inset-bottom)); width: 84px; height: 124px; }
+#stop { right: calc(1.3rem + 96px + env(safe-area-inset-right)); bottom: calc(2.2rem + env(safe-area-inset-bottom)); width: 78px; height: 84px; }
+.corner { position: absolute; right: calc(0.8rem + env(safe-area-inset-right)); top: calc(0.8rem + env(safe-area-inset-top)); width: 104px; height: 48px; }
+#touch .corner button { position: static; width: 48px; height: 48px; font-size: 1.3rem; }
+body.touch { overscroll-behavior: none; }
+body.touch #hud { right: auto; left: calc(1rem + env(safe-area-inset-left)); top: calc(0.8rem + env(safe-area-inset-top)); bottom: auto; }
+body.touch .speed { font-size: 2.6rem; }

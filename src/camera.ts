@@ -38,7 +38,10 @@ export class ChaseCamera {
     const z = Math.max(this.height + HEIGHT, this.ground.height(x, y) + 0.7);
     this.camera.position.set(x, z, -y);
     this.camera.lookAt(v.x + Math.cos(this.yaw) * 3.5, this.height + 1.12, -(v.y + Math.sin(this.yaw) * 3.5));
-    this.camera.fov = 48 + Math.min(v.speed, 40) * 0.28;
+    // Upright phones get a taller view, so that there's still some street either side of the car.
+    const base = ((48 + Math.min(v.speed, 40) * 0.28) * Math.PI) / 360;
+    const half = Math.atan(Math.tan(base) / Math.min(1, this.camera.aspect * 1.15));
+    this.camera.fov = Math.min((half * 360) / Math.PI, 78);
     this.camera.updateProjectionMatrix();
   }
 

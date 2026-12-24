@@ -21,7 +21,7 @@ A photorealistic browser driving game on an M2 Pro MacBook (16 GB) in Chrome. On
 | Reference photos | `python3 tools/fetch_refs.py [ex90] [highstreet]` | `refs/` (ignored; slow, as Wikimedia rate-limits) |
 | Textures | `uv run python tools/fetch_textures.py` | `public/assets/textures` |
 | Sky | `.venv-bpy/bin/python tools/build_sky.py` | `sky.webp`, `sky.json`; needs `assets-src/hdri/sky.hdr`, the 4k .hdr of Poly Haven's kloofendal_48d_partly_cloudy_puresky |
-| Car | `uv run python tools/car/build_car.py .010 --glb` | `ex90.glb` (about a minute) |
+| Car | `uv run python tools/car/build_car.py .010 --glb` | `ex90.glb`, `ex90-lite.glb` (about a minute) |
 | Street, trees, ground, baked light | `uv run python tools/world/build_street.py` | `street.glb`, `trees.*`, `ground.*`, `signs.webp` (about two minutes) |
 
 Built assets are committed, so the game runs from a fresh clone without any of this.
@@ -39,6 +39,12 @@ World coordinates are metres east (x) and north (y) of British National Grid 497
 - `src/render/reflections.ts` redraws one face of a cube map each frame, for the car's paint and all street glass. Shadows are held during that pass, and the main view must render first, because the cascades follow whichever camera draws first.
 - `src/car/vehicle.ts` is the physics, tested against published figures in `vehicle.test.ts`.
 
+- `src/quality.ts` picks high or low quality. Touch devices get low: a lighter car, 512-pixel textures, shorter shadows, no ambient occlusion or bloom. `?quality=high` or `low` overrides it. Resolution drops by itself while frames are slow.
+
+## Serving to a phone
+
+WebGPU needs HTTPS, which Tailscale provides. `npm run build && npm run serve` serves `dist` on 127.0.0.1:8795, and `tailscale serve --bg --https=8445 http://127.0.0.1:8795` puts it on the tailnet. Tailscale remembers its half after a restart, but `npm run serve` has to be started again. Rebuilding updates the served copy.
+
 ## Checking work
 
 `npm run dev` first, then:
@@ -46,6 +52,7 @@ World coordinates are metres east (x) and north (y) of British National Grid 497
 - `tools/views.sh OUT.jpg spawn,kings,costa` screenshots fixed viewpoints into one sheet and prints the frame rate. Views are metres along the route; numbers work too.
 - `node tools/drive.mjs 215 'ArrowUp:4,ArrowDown:2' OUT.png` drives with real key presses and reports speed, pose and frame times.
 - `node tools/eval.mjs 60 'game.vehicle.z'` evaluates an expression inside the running game.
+- `node tools/phone.mjs URL OUTDIR` plays by touch on an emulated phone screen, in both orientations. It can't tell you how fast a real phone is.
 - `?s=300` starts 300 m along the route (negative faces back) and `?still` freezes the car.
 
 ## Known gaps, most visible first
