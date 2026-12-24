@@ -9,6 +9,7 @@ declare const __ASSET_SIZES__: Record<string, number>;
 export const LATER = ['wey', 'nightingale', 'farncombe'] as const;
 
 const AT_ONCE = 5;
+MeshoptDecoder.useWorkers(2);
 const ATTEMPTS = 4;
 
 /** Downloads the game's files a few at a time, retrying failures and reporting progress in bytes. */
