@@ -56,12 +56,11 @@ def save(pages, folder):
     return [c["file"] for c in credits]
 
 
+EX90_SETS = ("MY2026", "Crystal White", "Ultra SPA2 Dawn", "Twin Motor Plus", "DSC 7813", "DSC 7862", "LiDAR developed")
+
 if __name__ == "__main__":
+    ex90 = query(generator="categorymembers", gcmtitle="Category:Volvo EX90", gcmtype="file", gcmlimit=100, **INFO)
+    ex90 += query(generator="search", gsrsearch="Volvo EX90", gsrnamespace=6, gsrlimit=60, **INFO)
+    unique = {p["title"]: p for p in ex90 if any(s in p["title"] for s in EX90_SETS)}
+    save(sorted(unique.values(), key=lambda p: [s in p["title"] for s in EX90_SETS], reverse=True), "ex90")
     save(query(generator="geosearch", ggscoord="51.1856|-0.6130", ggsradius=380, ggslimit=150, ggsnamespace=6, **INFO), "highstreet")
-    ex90 = {}
-    for cat in ("Category:Volvo EX90", "Category:Volvo EX90 (2024)"):
-        for p in query(generator="categorymembers", gcmtitle=cat, gcmtype="file", gcmlimit=100, **INFO):
-            ex90[p["title"]] = p
-    for p in query(generator="search", gsrsearch="EX90 Volvo", gsrnamespace=6, gsrlimit=60, **INFO):
-        ex90[p["title"]] = p
-    print(*save(ex90.values(), "ex90"), sep="\n")
