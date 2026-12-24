@@ -3,6 +3,7 @@ name = "driving-game-tools"
 version = "0.1.0"
 requires-python = ">=3.13"
 dependencies = [
+    "embreex>=4.4.0.post1",
     "fonttools>=4.69.1",
     "mapbox-earcut>=2.1.0",
     "matplotlib>=3.11.2",

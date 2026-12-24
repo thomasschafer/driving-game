@@ -37,7 +37,7 @@ def window(f, u0, u1, v0, v1, kind, trim, rng):
     f.box("plain", u0, u1, v0, v1, -depth, 0, tuple(c * .8 for c in trim), "")
     for side, u in ((1, u0), (-1, u1)):
         g = f.shifted(u, 0, 0).turned(side)
-        g.rect("plain", *((-0.0, depth) if side < 0 else (-depth, 0)), v0, v1, 0, tuple(c * .92 for c in trim))
+        g.rect("plain", *((0, depth) if side > 0 else (-depth, 0)), v0, v1, 0, tuple(c * .92 for c in trim))
     f.quad("plain", [(u0, v1, -depth), (u0, v1, 0), (u1, v1, 0), (u1, v1, -depth)][::-1], trim)
     f.box("plain", u0 - .06, u1 + .06, v0 - .07, v0, -depth, .055, trim, "flrtb")
     frame, bar = .055, .020
@@ -75,6 +75,13 @@ def surround(f, u0, u1, v1, style):
         f.box("plain", u0 - .1, u1 + .1, v1, v1 + .18, 0, .03, (.62, .57, .47), "flrtb")
 
 
+def goods(rng):
+    """A muted packaging colour, mostly near-neutral with the odd bright one."""
+    base = rng.choice(((.62, .58, .50), (.30, .22, .15), (.10, .11, .13), (.45, .43, .40), (.20, .26, .20), (.35, .07, .05), (.05, .10, .22), (.52, .40, .14)))
+    k = rng.uniform(.5, 1.05)
+    return tuple(c * k for c in base)
+
+
 def room(f, u0, u1, v0, v1, back, rng, tone):
     """A lit shop interior."""
     deep = back - rng.uniform(2.6, 3.8)
@@ -93,12 +100,12 @@ def room(f, u0, u1, v0, v1, back, rng, tone):
         while u < u1 - .35:
             w, h = rng.uniform(.08, .32), rng.uniform(.10, .36)
             if rng.random() < .8:
-                f.box("inside", u, u + w, shelf + .03, shelf + .03 + h, deep + .02, deep + .24, tuple(rng.uniform(.05, .75) for _ in range(3)), "flrt")
+                f.box("inside", u, u + w, shelf + .03, shelf + .03 + h, deep + .02, deep + .24, goods(rng), "flrt")
             u += w + rng.uniform(.01, .12)
     for _ in range(int((u1 - u0) * .9)):
         u, w, h, d = rng.uniform(u0 + .1, u1 - .7), rng.uniform(.3, .7), rng.uniform(.35, 1.0), back - rng.uniform(.25, 1.2)
-        f.box("inside", u, u + w, v0, v0 + h, d - .4, d, tuple(c * rng.uniform(.4, 1) for c in (.8, .72, .6)), "flrt")
-        f.box("inside", u + .05, u + w * .7, v0 + h, v0 + h + rng.uniform(.1, .4), d - .3, d - .08, tuple(rng.uniform(.08, .8) for _ in range(3)), "flrt")
+        f.box("inside", u, u + w, v0, v0 + h, d - .4, d, tuple(c * rng.uniform(.35, .9) for c in (.42, .33, .24)), "flrt")
+        f.box("inside", u + .05, u + w * .7, v0 + h, v0 + h + rng.uniform(.1, .4), d - .3, d - .08, goods(rng), "flrt")
 
 
 def shopfront(f, u0, u1, height, shop, rng, sign):
@@ -125,7 +132,7 @@ def shopfront(f, u0, u1, height, shop, rng, sign):
     at = u0 + .2 + (w - .4 - door) * shop.get("door", rng.choice((.0, .5, 1.0)))
     lobby = .55
     glass_w = -.04
-    room(f, u0 + .05, u1 - .05, .0, head, glass_w - .02, rng, tuple(np.array(shop.get("room", (.72, .68, .62))) * rng.uniform(.8, 1)))
+    room(f, u0 + .05, u1 - .05, .0, head, glass_w - .02, rng, tuple(np.array(shop.get("room", (.50, .46, .40))) * rng.uniform(.6, 1)))
     for a, b in ((u0 + .2, at), (at + door, u1 - .2)):
         if b - a < .25:
             continue
@@ -140,7 +147,7 @@ def shopfront(f, u0, u1, height, shop, rng, sign):
             f.box("paint", a, b, head - .52, head - .475, glass_w - .03, glass_w + .035, paint, "ftb")
     for side, u in ((1, at), (-1, at + door)):
         g = f.shifted(u, 0, glass_w).turned(side)
-        g.rect("shopglass", *((-lobby, 0) if side > 0 else (0, lobby)), .1, head, .0)
+        g.rect("shopglass", *((0, lobby) if side > 0 else (-lobby, 0)), .1, head, .0)
     d = f.shifted(at, 0, glass_w - lobby)
     for a, b, c, e in ((0, .1, 0, 2.15), (door - .1, door, 0, 2.15), (.1, door - .1, 0, .25), (.1, door - .1, 2.05, 2.15), (.1, door - .1, .98, 1.06)):
         d.box("paint", a, b, c, e, -.02, .025, paint, "flrtb")
@@ -209,13 +216,13 @@ def dormer(f, u, eaves, ridge, deep, style, rng):
 
 def timbering(f, width, v0, v1, holes, rng):
     dark = (.045, .035, .03)
-    for v in (v0, v1 - .18):
-        f.box("wood", 0, width, v, v + .18, 0, .035, dark, "ftb")
-    n = max(3, round(width / .62))
+    for v in (v0, v1 - .15):
+        f.box("wood", 0, width, v, v + .15, 0, .026, dark, "ftb")
+    n = max(3, round(width / .85))
     for i in range(n + 1):
         u = min(max(width * i / n, .08), width - .08)
         if not any(h[0] - .1 < u < h[1] + .1 and h[2] < v1 and h[3] > v0 for h in holes):
-            f.box("wood", u - .07, u + .07, v0 + .18, v1 - .18, 0, .03, dark, "flr")
+            f.box("wood", u - .055, u + .055, v0 + .15, v1 - .15, 0, .022, dark, "flr")
     for h in holes:
         if v0 < h[2] < v1:
             for u in (h[0] - .07, h[1] + .07):
@@ -233,6 +240,10 @@ def front(batch, a, b, ground, eaves, ridge, deep, style, sign, seed, ends=(True
     bays = style.bays or max(1, round(width / 2.35))
     storeys = style.floors + (1 if style.shop is None else 0)
     storey = (eaves - first) / max(storeys, 1)
+    # Flank and back walls, seen where the neighbours are lower or missing.
+    f.shifted(0, 0, 0).turned(-1).rect(style.wall, -2 * deep, 0, 0, eaves, 0, style.tint)
+    f.shifted(width, 0, 0).turned(1).rect(style.wall, 0, 2 * deep, 0, eaves, 0, style.tint)
+    f.quad(style.wall, [(width, 0, -2 * deep), (0, 0, -2 * deep), (0, eaves, -2 * deep), (width, eaves, -2 * deep)], style.tint)
     holes = []
     for level in range(storeys):
         shrink = 1 - .10 * level
@@ -262,7 +273,7 @@ def front(batch, a, b, ground, eaves, ridge, deep, style, sign, seed, ends=(True
             timbering(f, width, first + level * storey, first + (level + 1) * storey, holes, rng)
     if arch:
         for side, u in ((1, arch[0]), (-1, arch[1])):
-            f.shifted(u, 0, 0).turned(side).rect("render", *((-6, 0) if side > 0 else (0, 6)), 0, arch[3], 0, (.8, .78, .72))
+            f.shifted(u, 0, 0).turned(side).rect("render", *((0, 6) if side > 0 else (-6, 0)), 0, arch[3], 0, (.8, .78, .72))
         f.quad("wood", [(arch[0], arch[3], -6), (arch[1], arch[3], -6), (arch[1], arch[3], 0), (arch[0], arch[3], 0)], (.1, .08, .07))
         f.rect("inside", arch[0], arch[1], 0, arch[3], -6, (.02, .02, .02))
     if style.string:

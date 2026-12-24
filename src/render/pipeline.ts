@@ -30,7 +30,7 @@ export function createPipeline(renderer: THREE.WebGPURenderer, scene: THREE.Scen
   const steady = traa(lit, depth, scenePass.getTextureNode('velocity'), camera);
   const glow = bloom(steady, 0.12, 0.5, 1.6);
 
-  const exposure = uniform(0.62);
+  const exposure = uniform(1.3);
   const corner = screenUV.sub(0.5).length();
   const vignette = float(1).sub(corner.pow(2.4).mul(0.42));
   pipeline.outputNode = renderOutput(vec4(steady.rgb.add(glow.rgb).mul(exposure).mul(vignette), 1), THREE.AgXToneMapping, THREE.SRGBColorSpace);

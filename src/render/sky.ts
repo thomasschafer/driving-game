@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { positionWorldDirection, texture, vec2 } from 'three/tsl';
+import { atan, positionWorldDirection, texture, vec2 } from 'three/tsl';
 import { fetchOk } from '../world/ground';
 
 interface SkyMeta {
@@ -31,7 +31,7 @@ export async function loadSky(base: string): Promise<Sky> {
 
   const material = new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide, depthWrite: false, fog: false });
   const direction = positionWorldDirection;
-  const u = direction.x.atan(direction.z.negate()).div(2 * Math.PI).add(meta.sunU - SUN_BEARING / (2 * Math.PI));
+  const u = atan(direction.x, direction.z.negate()).div(2 * Math.PI).add(meta.sunU - SUN_BEARING / (2 * Math.PI));
   const v = direction.y.clamp(-1, 1).acos().div(Math.PI).oneMinus();
   const encoded = texture(map, vec2(u, v.max(0.503))).level(0).rgb;
   material.colorNode = encoded.pow(meta.gamma).mul(meta.scale);

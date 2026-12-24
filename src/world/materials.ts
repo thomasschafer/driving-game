@@ -1,6 +1,27 @@
 import * as THREE from 'three/webgpu';
-import { attribute, Fn, fract, mix, mx_noise_float, positionWorld, step, texture, uv, vec2, vec3 } from 'three/tsl';
+import { attribute, Fn, fract, mix, mx_noise_float, normalView, pmremTexture, positionViewDirection, positionWorld, step, texture, uv, vec2, vec3 } from 'three/tsl';
 import { fetchOk } from './ground';
+
+/** As in tools/world/bake.py. */
+const BAKE_SCALE = 5;
+/** Baked irradiance on open ground under the whole sky, to judge how enclosed a spot is. */
+const OPEN_SKY = 1.5;
+
+/** Reflections only: the diffuse half of the ambient light comes from the bake. */
+class ReflectionNode extends THREE.EnvironmentNode {
+  static override get type(): string {
+    return 'ReflectionNode';
+  }
+
+  setup(builder: THREE.NodeBuilder): undefined {
+    const context = builder.context as { irradiance: THREE.Node };
+    const { irradiance } = context;
+    context.irradiance = vec3(0).toVar();
+    super.setup(builder);
+    context.irradiance = irradiance;
+    return undefined;
+  }
+}
 
 type Surfaces = Record<string, { source: string; size: [number, number] }>;
 
@@ -8,7 +29,7 @@ type Surfaces = Record<string, { source: string; size: [number, number] }>;
  * Materials for the street model, by the names tools/world gives them. Vertex colours tint each building; the vertex alpha
  * carries a random number per window.
  */
-export async function streetMaterials(base: string, renderer: THREE.WebGPURenderer): Promise<Record<string, THREE.Material>> {
+export async function streetMaterials(base: string, renderer: THREE.WebGPURenderer, surroundings: THREE.Texture): Promise<Record<string, THREE.Material>> {
   const surfaces = (await (await fetchOk(`${base}/textures/textures.json`)).json()) as Surfaces;
   const loader = new THREE.TextureLoader();
   const load = async (file: string, colour: boolean) => {
@@ -19,16 +40,27 @@ export async function streetMaterials(base: string, renderer: THREE.WebGPURender
     return map;
   };
   const tint = attribute<'vec4'>('color', 'vec4');
+  const baked = attribute<'vec4'>('color_1', 'vec4').rgb.pow(2).mul(BAKE_SCALE);
+  const openness = baked.dot(vec3(0.2126, 0.7152, 0.0722)).div(OPEN_SKY).clamp(0.02, 1);
+  const reflected = pmremTexture(surroundings);
+
+  /** Light a material from the bake, with reflections of the street around the player. */
+  const lit = <M extends THREE.MeshStandardNodeMaterial>(m: M, enclosed = true): M => {
+    m.lightMapNode = baked;
+    m.setupEnvironment = () => new ReflectionNode(enclosed ? reflected.mul(openness) : reflected);
+    return m;
+  };
 
   /** A photographed surface at its real size, with slow brightness drift so repeats don't show. */
-  const scanned = async (name: string, options: { bump?: number; rough?: number; drift?: number; gain?: number } = {}) => {
+  const scanned = async (name: string, options: { bump?: number; rough?: number; drift?: number; gain?: number; fade?: number } = {}) => {
     const surface = surfaces[name];
     if (!surface) throw new Error(`No texture called "${name}"`);
     const [colour, normal, surfaceMap] = await Promise.all([load(`${name}_c`, true), load(`${name}_n`, false), load(`${name}_r`, false)]);
     const m = new THREE.MeshStandardNodeMaterial();
     const at = uv().div(vec2(...surface.size));
     const drift = mx_noise_float(positionWorld.mul(0.35)).mul(0.6).add(mx_noise_float(positionWorld.mul(1.7)).mul(0.4)).mul(options.drift ?? 0.14).add(options.gain ?? 1);
-    m.colorNode = texture(colour, at).rgb.mul(tint.rgb).mul(drift);
+    const photo = texture(colour, at).rgb;
+    m.colorNode = mix(photo, vec3(photo.dot(vec3(0.3, 0.6, 0.1))), options.fade ?? 0).mul(tint.rgb).mul(drift);
     m.normalMap = normal;
     normal.repeat.set(1 / surface.size[0], 1 / surface.size[1]);
     m.normalScale.setScalar(options.bump ?? 1);
@@ -58,12 +90,16 @@ export async function streetMaterials(base: string, renderer: THREE.WebGPURender
     return mix(depth, cloth.mul(0.55), curtain.max(blind));
   })();
 
-  const shopglass = new THREE.MeshPhysicalNodeMaterial({ color: 0x0a0c0c, roughness: 0.02, transparent: true, opacity: 0.16, ior: 1.52, depthWrite: false });
-  shopglass.specularIntensity = 1;
+  const shopglass = new THREE.MeshPhysicalNodeMaterial({ color: 0x000000, roughness: 0.02, transparent: true, ior: 1.75, depthWrite: false });
+  // Add reflections at full strength over what's behind, which dims only as the glass turns edge-on.
+  shopglass.blending = THREE.CustomBlending;
+  shopglass.blendSrc = THREE.OneFactor;
+  shopglass.blendDst = THREE.OneMinusSrcAlphaFactor;
+  shopglass.opacityNode = normalView.dot(positionViewDirection).abs().oneMinus().pow(4).mul(0.8).add(0.16);
 
   const inside = new THREE.MeshStandardNodeMaterial({ roughness: 0.85 });
   inside.colorNode = tint.rgb;
-  inside.emissiveNode = tint.rgb.mul(vec3(1, 0.88, 0.72)).mul(0.32);
+  inside.emissiveNode = tint.rgb.mul(vec3(1, 0.88, 0.72)).mul(0.10);
   const lamp = new THREE.MeshBasicNodeMaterial();
   lamp.colorNode = tint.rgb.mul(5);
 
@@ -86,9 +122,11 @@ export async function streetMaterials(base: string, renderer: THREE.WebGPURender
 
   const names = ['brick_old', 'brick_red', 'brick_dark', 'stone', 'render', 'tiles', 'slate', 'setts', 'pavers', 'paving', 'asphalt', 'asphalt_old', 'grass', 'concrete'];
   const options: Record<string, Parameters<typeof scanned>[1]> = {
-    asphalt: { drift: 0.22, gain: 0.62 }, asphalt_old: { drift: 0.2, gain: 1.1 }, setts: { drift: 0.2, gain: 1.35, bump: 1.2 }, pavers: { drift: 0.2 }, grass: { drift: 0.3, gain: 0.9 },
+    asphalt: { drift: 0.22, gain: 0.62 }, asphalt_old: { drift: 0.2, gain: 1.1 }, setts: { drift: 0.2, gain: 1.5, bump: 1.2 }, pavers: { drift: 0.2, gain: 0.85, fade: 0.35 }, grass: { drift: 0.3, gain: 0.9 },
     render: { drift: 0.08, bump: 0.6 }, tiles: { drift: 0.25, gain: 0.9 },
   };
   const loaded = await Promise.all(names.map(async (n) => [n, await scanned(n, options[n])] as const));
-  return { ...Object.fromEntries(loaded), glass, shopglass, inside, lamp, sign, lead, clay, wood, metal, paint, plain: joinery };
+  const all: Record<string, THREE.MeshStandardNodeMaterial> = { ...Object.fromEntries(loaded), inside, sign, lead, clay, wood, metal, paint, plain: joinery };
+  for (const m of Object.values(all)) lit(m);
+  return { ...all, glass: lit(glass, false), shopglass: lit(shopglass, false), lamp };
 }

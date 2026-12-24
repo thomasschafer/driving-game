@@ -9,6 +9,8 @@ export interface GroundMeta {
   readonly zScale: number;
   /** Wall segments as [x1, y1, x2, y2]. */
   readonly walls: readonly (readonly [number, number, number, number])[];
+  /** The main road, as [x, y] points from Bridge Road to Church Street. */
+  readonly route: readonly (readonly [number, number])[];
   readonly spawn: { readonly x: number; readonly y: number; readonly heading: number };
 }
 

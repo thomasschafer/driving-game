@@ -31,7 +31,7 @@ def write(path, nodes, materials):
                 continue
             attributes = dict(POSITION=accessor((part["position"] @ UP.T).astype("f4"), "VEC3", 34962, 5126, True),
                               NORMAL=accessor((part["normal"] @ UP.T).astype("f4"), "VEC3", 34962, 5126))
-            for key, name, kind in (("uv", "TEXCOORD_0", "VEC2"), ("uv1", "TEXCOORD_1", "VEC2"), ("colour", "COLOR_0", "VEC4")):
+            for key, name, kind in (("uv", "TEXCOORD_0", "VEC2"), ("uv1", "TEXCOORD_1", "VEC2"), ("colour", "COLOR_0", "VEC4"), ("light", "COLOR_1", "VEC4")):
                 if key in part:
                     attributes[name] = accessor(np.ascontiguousarray(part[key], "f4"), kind, 34962, 5126)
             primitives.append(dict(attributes=attributes, indices=accessor(index, "SCALAR", 34963, 5125), material=names.index(material)))

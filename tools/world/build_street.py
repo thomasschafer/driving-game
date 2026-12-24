@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 from rasterio.features import rasterize
 import rasterio
+import shapely
 from scipy import ndimage
 from shapely import STRtree, prepare
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
@@ -15,6 +16,7 @@ from shapely.ops import split, substring, unary_union
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools" / "world")]
 import glb
+from bake import bake, subdivide
 from facade import front
 from frontage import frontages, load, route
 from kit import Batch, Frame, flat_polygon
@@ -79,11 +81,13 @@ def ground_surfaces(batch, world, line, height):
         wide = WIDTHS[kind] * (.72 if tags.get("oneway") == "yes" and kind != "service" else 1)
         roads.append(path.buffer(wide / 2, cap_style="round", join_style="round"))
     main = line.buffer(2.65, cap_style="flat")
-    lanes = unary_union(roads + [main]).buffer(1.2).buffer(-1.2).difference(solid.buffer(.9)).intersection(region)
+    lanes = unary_union(roads + [main]).buffer(1.2).buffer(-1.2).difference(solid.buffer(.9)).buffer(-.9).buffer(1.8).buffer(-.9).simplify(.03).intersection(region)
     town = line.buffer(14)
     walk = unary_union([lanes.buffer(1.9), town]).difference(lanes).difference(solid.buffer(-.4)).intersection(region)
     setts = lanes.intersection(substring(line, SETTS_FROM, line.length).buffer(9, cap_style="flat"))
     asphalt = lanes.difference(setts)
+    channel = setts.boundary.intersection(lanes.boundary.buffer(.02)).buffer(.30).intersection(setts)
+    setts = setts.difference(channel)
     brick = walk.intersection(substring(line, SETTS_FROM - 30, line.length).buffer(16, cap_style="flat"))
     slabs = walk.difference(brick)
     greens = unary_union([Polygon(a["pts"]).buffer(0) for a in world["areas"] if a["tags"].get("landuse") in ("grass", "recreation_ground", "village_green", "cemetery", "meadow", "churchyard")
@@ -93,7 +97,7 @@ def ground_surfaces(batch, world, line, height):
     yard = rest.difference(grass)
     lift = lambda z: (lambda p: height(p) + z)
     x0, y0, x1, y1 = region.bounds
-    for shape, material, up, angle in ((setts, "setts", 0, .14), (asphalt, "asphalt", 0, 0), (brick, "pavers", KERB, .14), (slabs, "paving", KERB, .14), (yard, "asphalt_old", .02, 0), (grass, "grass", .03, 0)):
+    for shape, material, up, angle in ((setts, "setts", 0, .14), (channel, "concrete", 0, .14), (asphalt, "asphalt", 0, 0), (brick, "pavers", KERB, .14), (slabs, "paving", KERB, .14), (yard, "asphalt_old", .02, 0), (grass, "grass", .03, 0)):
         tree_shapes = list(getattr(shape, "geoms", [shape]))
         tree = STRtree(tree_shapes)
         for s in tree_shapes:
@@ -105,7 +109,7 @@ def ground_surfaces(batch, world, line, height):
                 for i in tree.query(cell, predicate="intersects"):
                     piece = cell if tree_shapes[i].contains(cell) else tree_shapes[i].intersection(cell)
                     if piece.area > 1e-3:
-                        flat_polygon(batch, material, piece, lift(up), angle=angle)
+                        flat_polygon(batch, material, piece, lift(up), (.66, .64, .60) if material == "concrete" else (1, 1, 1), angle=angle)
     # Kerbs: a stone strip along every edge between road and pavement.
     edge = lanes.boundary.intersection(walk.buffer(.05)).intersection(line.buffer(NEAR + 40))
     for path in getattr(edge, "geoms", [edge]):
@@ -128,9 +132,6 @@ def ground_surfaces(batch, world, line, height):
                 if cross @ np.array(normal) < 0:
                     quad = quad[::-1]
                 batch.add("concrete", quad, [normal] * 4, [(0, 0), (size, 0), (size, .14), (0, .14)], [[0, 1, 2], [0, 2, 3]], (tone * .95, tone * .92, tone * .86))
-    # A stone channel in the setts beside the kerb.
-    gutter = setts.boundary.buffer(.32).intersection(setts).intersection(line.buffer(8))
-    flat_polygon(batch, "concrete", gutter.segmentize(1.5), lift(.004), (.62, .60, .57))
     return lanes, walk
 
 
@@ -255,9 +256,17 @@ def main():
     at = line.interpolate(300)
     ahead = line.interpolate(301)
     spawn = dict(x=round(at.x, 2), y=round(at.y, 2), heading=round(float(np.arctan2(ahead.y - at.y, ahead.x - at.x)), 4))
-    (ASSETS / "ground.json").write_text(json.dumps(dict(x0=x0, y0=y0, cell=CELL, cols=cols, rows=rows, zMin=low, zScale=scale, walls=walls, spawn=spawn), separators=(",", ":")))
+    (ASSETS / "ground.json").write_text(json.dumps(dict(x0=x0, y0=y0, cell=CELL, cols=cols, rows=rows, zMin=low, zScale=scale, walls=walls, spawn=spawn, route=[[round(x, 2), round(y, 2)] for x, y in line.coords]), separators=(",", ":")))
 
     parts = batch.parts()
+    def detail(centres):
+        gap = shapely.distance(shapely.points(centres[:, :2]), line)
+        return np.select([gap < 13, gap < 40], [1.8, 5.0], 25.0)
+
+    for name, part in parts.items():
+        if name not in ("plain", "inside", "lamp", "sign", "glass", "shopglass", "metal", "paint"):
+            subdivide(part, detail)
+    bake(parts)
     print(len(fronts), "fronts,", built, "other buildings,", {k: len(v["index"]) for k, v in parts.items()}, "total", sum(len(v["index"]) for v in parts.values()))
     raw = ROOT / "out" / "street_raw.glb"
     raw.parent.mkdir(exist_ok=True)

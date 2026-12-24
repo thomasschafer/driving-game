@@ -34,11 +34,11 @@ async function start(): Promise<void> {
   scene.add(sky.dome);
 
   const reflections = new Reflections(renderer, scene);
-  const [street, model] = await Promise.all([loadStreet(base, renderer), CarModel.load(`${base}/ex90.glb`, EX90, reflections.texture)]);
+  const [street, model] = await Promise.all([loadStreet(base, renderer, reflections.texture), CarModel.load(`${base}/ex90.glb`, EX90, reflections.texture)]);
   scene.add(street, model.root);
 
   const params = new URLSearchParams(location.search);
-  const spawn = parseSpawn(params.get('at')) ?? ground.meta.spawn;
+  const spawn = parseSpawn(params.get('at')) ?? alongRoute(params.get('s'), ground.meta.route) ?? ground.meta.spawn;
   let vehicle = new Vehicle(EX90, ground, spawn);
   let chase = new ChaseCamera(vehicle, ground);
   const sun = createSun(scene, sky, () => chase.camera);
@@ -110,6 +110,25 @@ function parseSpawn(text: string | null): { x: number; y: number; heading: numbe
     throw new Error(`Bad ?at= value: ${text}`);
   }
   return { x, y, heading: (degrees * Math.PI) / 180 };
+}
+
+/** ?s=metres starts that far along the main road; a negative number faces the other way. */
+function alongRoute(text: string | null, route: Ground['meta']['route']): { x: number; y: number; heading: number } | undefined {
+  if (!text) return undefined;
+  const signed = Number(text);
+  if (!Number.isFinite(signed)) throw new Error(`Bad ?s= value: ${text}`);
+  let left = Math.abs(signed);
+  for (let i = 1; i < route.length; i++) {
+    const [ax, ay] = route[i - 1]!;
+    const [bx, by] = route[i]!;
+    const length = Math.hypot(bx - ax, by - ay);
+    if (left <= length) {
+      const heading = Math.atan2(by - ay, bx - ax) + (signed < 0 ? Math.PI : 0);
+      return { x: ax + ((bx - ax) * left) / length, y: ay + ((by - ay) * left) / length, heading };
+    }
+    left -= length;
+  }
+  throw new Error(`?s=${text} is past the end of the road`);
 }
 
 start().catch((error: unknown) => {

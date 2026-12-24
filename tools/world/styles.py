@@ -51,7 +51,7 @@ def choose(front):
     if s.wall == "render":
         s.tint = rng.choice([(.95, .94, .90), (.93, .88, .76), (.90, .86, .80), (.84, .86, .84), (.94, .85, .74)])
         s.lintel = "none"
-        s.timber = rng.random() < .28
+        s.timber = rng.random() < .16
         s.window = "casement" if s.timber else "sash"
     else:
         k = rng.uniform(.88, 1.1)
