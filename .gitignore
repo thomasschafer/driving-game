@@ -1,0 +1,10 @@
+refs/
+.venv/
+node_modules/
+dist/
+__pycache__/
+.DS_Store
+/shots/
+.venv-bpy/
+data/osm/
+data/lidar/
