@@ -5,7 +5,7 @@ from PIL import Image
 
 ASSETS = Path(__file__).resolve().parent.parent / "public" / "assets"
 OUT = ASSETS / "textures" / "small"
-LIMITS = {"signs": 2048, "sky": 2048}
+LIMITS = {"signs": 2048, "cutout": 1024, "sky": 2048}
 
 OUT.mkdir(exist_ok=True)
 for source in [*sorted((ASSETS / "textures").glob("*.webp")), ASSETS / "sky.webp"]:

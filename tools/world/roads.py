@@ -1,0 +1,390 @@
+"""What's on the road itself: who gives way to whom, painted markings, and the wear, patches, covers and gullies of the surface."""
+import random
+from dataclasses import dataclass
+
+import numpy as np
+import shapely
+from shapely.geometry import LineString, Point, Polygon
+from shapely.ops import linemerge, substring, unary_union
+
+from ground import SETTS_FROM, WIDTHS, road_width
+from kit import flat_polygon
+from sprites import DECAL, corners
+
+WHITE, YELLOW = (.60, .60, .57), (.62, .43, .06)
+RANK = {"primary": 5, "tertiary": 4, "unclassified": 3, "residential": 3, "living_street": 2, "service": 1}
+REACH = 75.0                  # Metres from the driven roads that get markings.
+
+
+@dataclass
+class GiveWay:
+    """A line where one arm of a junction has to wait. `out` points back along the arm, away from the junction."""
+    node: np.ndarray
+    line: LineString
+    out: np.ndarray
+    at: np.ndarray            # Where the arm's centre meets the line.
+    arm: LineString           # The arm, leading away from the junction.
+    width: float
+    road: dict
+    major: dict
+    roundabout: bool
+    one_way: bool
+
+    @property
+    def painted(self):
+        return self.road["tags"]["highway"] != "service"
+
+
+def unit(v):
+    return np.asarray(v, float) / max(float(np.linalg.norm(v)), 1e-9)
+
+
+def left(v):
+    return np.array([-v[1], v[0]])
+
+
+def along(line, s, reach=.5):
+    """A point on a line, and its direction there."""
+    s = float(np.clip(s, 0, line.length))
+    p, q = (np.array(line.interpolate(np.clip(s + e, 0, line.length)).coords[0]) for e in (-reach, reach))
+    return np.array(line.interpolate(s).coords[0]), unit(q - p)
+
+
+def junctions(world, layout):
+    """Every place near the driven roads where one road gives way to another."""
+    roads = [r for r in world["roads"] if r["tags"]["highway"] in WIDTHS and LineString(r["pts"]).distance(layout.everything) < REACH]
+    meets = {}
+    for r in roads:
+        for i, p in enumerate(r["pts"]):
+            for sign in (1, -1):
+                path = r["pts"][i:] if sign > 0 else r["pts"][i::-1]
+                if len(path) > 1:
+                    meets.setdefault(tuple(p), []).append((r, sign, LineString(path)))
+    found = []
+    for node, arms in meets.items():
+        if len(arms) < 3:
+            continue
+        node = np.array(node)
+        way = [unit(np.array(path.interpolate(min(7, path.length)).coords[0]) - node) for _, _, path in arms]
+        ring = [r["tags"].get("junction") == "roundabout" for r, *_ in arms]
+        def claim(i, j):
+            """How likely two arms are to be the road that carries straight on."""
+            a, b = arms[i][0]["tags"], arms[j][0]["tags"]
+            return 3 * (ring[i] and ring[j]) + min(RANK[a["highway"]], RANK[b["highway"]]) + 1.5 * (a.get("name") is not None and a.get("name") == b.get("name")) - 1.6 * float(way[i] @ way[j])
+        i, j = max(((i, j) for i in range(len(arms)) for j in range(i)), key=lambda k: claim(*k))
+        major = LineString([*arms[i][2].coords[::-1], *arms[j][2].coords[1:]])
+        half = max(road_width(arms[i][0]), road_width(arms[j][0])) / 2
+        for k, (r, sign, path) in enumerate(arms):
+            one_way = r["tags"].get("oneway") == "yes"
+            if k in (i, j) or (one_way and sign > 0) or ring[k]:
+                continue
+            # Where a road divides around an island, nobody gives way.
+            if one_way and any(arms[m][0]["tags"].get("oneway") == "yes" and way[m] @ way[k] > .5 and not ring[m] for m in (i, j)):
+                continue
+            width = road_width(r)
+            inward = LineString(path.coords[::-1])
+            strip = path.buffer(width / 2 + 1.4, cap_style="flat") if one_way else inward.buffer(width / 2 + 1.4, single_sided=True)
+            edge = major.buffer(half + .18, cap_style="flat").boundary.intersection(strip).intersection(layout.lanes)
+            if not edge.is_empty and edge.geom_type != "LineString":
+                merged = linemerge([g for g in getattr(edge, "geoms", [edge]) if g.geom_type == "LineString"]) if any(g.geom_type == "LineString" for g in edge.geoms) else edge
+                edge = max((g for g in getattr(merged, "geoms", [merged]) if g.geom_type == "LineString"), key=lambda g: g.length, default=None)
+            if edge is None or edge.is_empty or edge.geom_type != "LineString" or edge.length < 1.2:
+                continue
+            s = path.project(edge.interpolate(.5, normalized=True))
+            at, out = along(path, s)
+            found.append(GiveWay(node, edge, out, at, path, width, r, arms[i][0], ring[i] and ring[j], one_way))
+    return found
+
+
+class Paint:
+    def __init__(self, batch, height, layout):
+        self.batch, self.layout = batch, layout
+        self.level = lambda p: height(p) + .006
+
+    def bar(self, line, width, colour=WHITE, step=1.5):
+        if line.length > .05:
+            flat_polygon(self.batch, "marking", line.segmentize(step).buffer(width / 2, cap_style="flat"), self.level, colour)
+
+    def dashes(self, line, mark, gap, width, colour=WHITE):
+        count = max(1, round((line.length + gap) / (mark + gap)))
+        for i in range(count):
+            s = i * (mark + gap) * line.length / max(count * (mark + gap) - gap, .1)
+            self.bar(substring(line, s, min(line.length, s + mark * line.length / max(count * (mark + gap) - gap, .1))), width, colour)
+
+    def words(self, at, forward, rows, tall=1.6):
+        """Lettering to be read by somebody driving `forward`, the first word nearest to them."""
+        side = -left(forward)
+        for r, word in enumerate(rows):
+            wide, gap = .42, .20
+            x0 = -(len(word) * (wide + gap) - gap) / 2
+            for i, letter in enumerate(word):
+                if letter == " ":
+                    continue
+                for stroke in LETTERS[letter]:
+                    pts = [at + side * (x0 + i * (wide + gap) + u * wide) + forward * (r * (tall + .9) + v * tall) for u, v in stroke]
+                    flat_polygon(self.batch, "marking", LineString(pts).buffer(.062, cap_style="flat", join_style="mitre").intersection(self.layout.lanes), self.level, WHITE)
+
+
+LETTERS = {
+    "S": [[(1, .85), (.75, 1), (.25, 1), (0, .85), (0, .62), (.25, .5), (.75, .5), (1, .38), (1, .15), (.75, 0), (.25, 0), (0, .15)]], "L": [[(0, 1), (0, 0), (1, 0)]],
+    "O": [[(.3, 0), (0, .15), (0, .85), (.3, 1), (.7, 1), (1, .85), (1, .15), (.7, 0), (.3, 0)]], "W": [[(0, 1), (.22, 0), (.5, .7), (.78, 0), (1, 1)]],
+    "K": [[(0, 0), (0, 1)], [(1, 1), (0, .45)], [(.3, .6), (1, 0)]], "E": [[(1, 1), (0, 1), (0, 0), (1, 0)], [(0, .52), (.8, .52)]], "P": [[(0, 0), (0, 1), (.75, 1), (1, .88), (1, .6), (.75, .48), (0, .48)]],
+    "C": [[(1, .82), (.75, 1), (.25, 1), (0, .85), (0, .15), (.25, 0), (.75, 0), (1, .18)]], "A": [[(0, 0), (.5, 1), (1, 0)], [(.2, .36), (.8, .36)]],
+    "R": [[(0, 0), (0, 1), (.75, 1), (1, .88), (1, .62), (.75, .5), (0, .5)], [(.5, .5), (1, 0)]], "B": [[(0, 0), (0, 1), (.7, 1), (.95, .88), (.95, .64), (.7, .52), (0, .52)], [(.7, .52), (1, .4), (1, .12), (.7, 0), (0, 0)]],
+    "U": [[(0, 1), (0, .15), (.25, 0), (.75, 0), (1, .15), (1, 1)]], "T": [[(0, 1), (1, 1)], [(.5, 1), (.5, 0)]], "3": [[(0, .85), (.25, 1), (.75, 1), (1, .85), (1, .65), (.75, .52), (.4, .52)], [(.75, .52), (1, .38), (1, .15), (.75, 0), (.25, 0), (0, .15)]],
+    "0": [[(.3, 0), (0, .15), (0, .85), (.3, 1), (.7, 1), (1, .85), (1, .15), (.7, 0), (.3, 0)]],
+}
+
+
+def lined(road):
+    """Whether a road is important enough for a painted centre line."""
+    tags = road["tags"]
+    return tags.get("lane_markings") != "no" and tags.get("oneway") != "yes" and tags.get("junction") is None and road_width(road) >= 5 and (RANK[tags["highway"]] >= 4 or tags.get("lanes") == "2")
+
+
+def spans(road, gives):
+    """A road's centre line without its mouths at junctions where it gives way, and how far along it each junction is."""
+    line = LineString(road["pts"])
+    start, end = 0.0, line.length
+    for g in gives:
+        if g.road is road:
+            s = line.project(Point(g.at))
+            if s < line.length / 2:
+                start = max(start, s + .5)
+            else:
+                end = min(end, s - .5)
+    near = [line.project(Point(g.node)) for g in gives if g.painted and line.distance(Point(g.node)) < .5]
+    return line, start, end, near
+
+
+def markings(batch, world, layout, height, gives):
+    """Give-way lines, centre lines that lengthen near junctions, crossings, words and yellow lines."""
+    paint = Paint(batch, height, layout)
+    crossings = [(np.array(p["p"]), p["tags"]) for p in world["points"] if p["tags"].get("highway") == "crossing" and layout.everything.distance(Point(p["p"])) < REACH]
+    clear = unary_union([Point(p).buffer(3) for p, t in crossings if marked(t)] + [c.buffer(9) for c in level_crossings(layout)])
+    for g in gives:
+        if not g.painted:
+            continue
+        paint.dashes(g.line, .6, .3, .2)
+        if not g.roundabout:
+            paint.dashes(LineString([np.array(c) + g.out * .42 for c in g.line.coords]), .6, .3, .2)
+        if RANK[g.major["tags"]["highway"]] >= 4 or g.roundabout:
+            # The warning triangle points at the driver who has to stop.
+            into = -g.out
+            middle = g.at + g.out * 2.6 + (0 if g.one_way else 1) * left(into) * g.width / 4
+            tip, base = middle + g.out * 3.75, [middle + left(into) * .62 * k for k in (1, -1)]
+            ring = Polygon([tip, *base])
+            flat_polygon(batch, "marking", ring.exterior.buffer(.10, join_style="mitre").intersection(ring.buffer(.02)).intersection(layout.lanes), paint.level, WHITE)
+        if not g.one_way and not lined(g.road) and g.arm.length > 9:
+            start = g.arm.project(Point(g.at)) + .6
+            for i in range(3):
+                paint.bar(substring(g.arm, start + i * 6, start + i * 6 + 4), .1)
+    for road in world["roads"]:
+        if road["tags"]["highway"] not in WIDTHS or not lined(road) or LineString(road["pts"]).distance(layout.everything) > REACH:
+            continue
+        line, start, end, near = spans(road, gives)
+        s = start + .4
+        while s < end - 1:
+            warn = any(abs(s + 2 - k) < 24 for k in near)
+            mark = substring(line, s, min(end, s + (4 if warn else 2)))
+            if not mark.intersects(clear):
+                paint.bar(mark, .1)
+            s += 6
+    for p, tags in crossings:
+        if marked(tags):
+            crossing(paint, layout, p, "signals" if "signals" in str(tags) else "zebra")
+    corner_lines(paint, layout, gives)
+    lettering(paint, layout)
+
+
+def marked(tags):
+    return tags.get("crossing") != "unmarked" and tags.get("crossing:markings") != "no"
+
+
+def crossing(paint, layout, at, kind):
+    line = min(layout.lines.values(), key=lambda l: l.distance(Point(at)))
+    if line.distance(Point(at)) > 3:
+        return
+    p, d = along(line, line.project(Point(at)))
+    chord = max(getattr(LineString([p - left(d) * 12, p + left(d) * 12]).intersection(layout.lanes), "geoms", [LineString([p - left(d) * 12, p + left(d) * 12]).intersection(layout.lanes)]), key=lambda g: -g.distance(Point(p)))
+    if kind == "zebra":
+        for s in np.arange(.55, chord.length, 1.1):
+            q = np.array(chord.interpolate(s).coords[0])
+            paint.bar(LineString([q - d * 1.3, q + d * 1.3]), .55)
+    for sign in (1, -1):
+        side = LineString([np.array(c) + d * sign * (2.4 if kind == "zebra" else 1.6) for c in chord.coords])
+        paint.dashes(side, .5, .5, .2 if kind == "zebra" else .1)
+
+
+def corner_lines(paint, layout, gives):
+    """Double yellow lines along the main road, and round the corners of junctions."""
+    bends = unary_union([Point(g.node).buffer(13) for g in gives if g.painted and RANK[g.major["tags"]["highway"]] >= 3])
+    zone = unary_union([bends, layout.lines["wey"].buffer(8)]).difference(layout.town.buffer(8)).intersection(layout.everything.buffer(20)).difference(layout.islands.buffer(1))
+    for inset in (.30, .48):
+        edge = layout.lanes.buffer(-inset).boundary.intersection(zone)
+        merged = linemerge(edge) if edge.geom_type == "MultiLineString" else edge
+        for g in getattr(merged, "geoms", [merged]):
+            for s in np.arange(0, g.length, 12) if g.length > 3 else ():
+                paint.bar(substring(g, s, min(g.length, s + 12)), .06, YELLOW, 3)
+
+
+def level_crossings(layout):
+    """Where rails cross a driven road at the same level."""
+    decks = unary_union([layout.decks])
+    out = []
+    for name, line in layout.lines.items():
+        for rail in layout.rails:
+            hit = rail.intersection(line)
+            out += [p for p in getattr(hit, "geoms", [hit]) if p.geom_type == "Point" and decks.distance(p) > 1]
+    return out
+
+
+def lettering(paint, layout):
+    """SLOW before sharp bends and the railway, a 30 after the roundabouts, and room for the fire engines."""
+    placed = []
+    def lane(name, s, sign):
+        """The middle of the lane for somebody going one way along a road."""
+        line = layout.lines[name]
+        p, d = along(line, s, 3)
+        return p + left(d * sign) * 1.45, d * sign
+    def put(name, s, sign, rows):
+        line = layout.lines[name]
+        if 8 < s < line.length - 8:
+            at, forward = lane(name, s, sign)
+            if all(np.hypot(*(at - q)) > 24 for q in placed) and layout.lanes.contains(Point(at).buffer(1.0)) and road_at(layout, name, s):
+                placed.append(at), paint.words(at, forward, rows)
+    for name, line in layout.lines.items():
+        if name == "town":
+            continue
+        for s in np.arange(30, line.length - 30, 4):
+            a, b = along(line, s - 9)[1], along(line, s + 9)[1]
+            if abs(a[0] * b[1] - a[1] * b[0]) > .55:
+                put(name, s - 38, 1, ["SLOW"]), put(name, s + 40, -1, ["SLOW"])
+        for p in level_crossings(layout):
+            if line.distance(p) < .5:
+                put(name, line.project(p) - 42, 1, ["SLOW"]), put(name, line.project(p) + 30, -1, ["SLOW"])
+    for name, s, sign in (("wey", 78, 1), ("wey", 300, -1), ("wey", 420, 1), ("nightingale", 830, -1)):
+        at, forward = lane(name, s, sign)
+        ring = Point(0, 0).buffer(1.0)
+        oval = Polygon([at - left(forward) * x * .72 + forward * (y * 1.6 + .8) for x, y in ring.exterior.coords])
+        flat_polygon(paint.batch, "marking", oval.exterior.buffer(.07), paint.level, WHITE), paint.words(at, forward, ["30"], 1.5)
+    for sign in (1, -1):
+        at, forward = lane("wey", 199 - sign * 2.2, sign)
+        paint.words(at, forward, ["KEEP", "CLEAR"])
+
+
+def road_at(layout, name, s):
+    """Whether a stretch of a driven road is clear of the railway and of block paving."""
+    return name != "town" and all(p.distance(layout.lines[name].interpolate(s)) > 14 for p in level_crossings(layout))
+
+
+class Wear:
+    """Lays decals on the ground, bending each one to follow it."""
+
+    def __init__(self, batch, height):
+        self.batch, self.height = batch, height
+
+    def lay(self, name, at, d, long, wide, strength=1.0, tint=(1, 1, 1), lift=.008, flip=False, up=0.0):
+        nu, nv = max(1, int(np.ceil(long / 3.3))), max(1, int(np.ceil(wide / 1.6)))
+        u, v = np.meshgrid(np.linspace(0, 1, nu + 1), np.linspace(0, 1, nv + 1))
+        u, v = u.ravel(), v.ravel()
+        p = np.asarray(at) + np.outer((u - .5) * long, d) + np.outer((v - .5) * wide, left(d))
+        c = np.array(corners(DECAL, name, flip))
+        uv = np.column_stack([c[0, 0] + (c[1, 0] - c[0, 0]) * u, c[0, 1] + (c[2, 1] - c[0, 1]) * v])
+        i = (np.arange(nv)[:, None] * (nu + 1) + np.arange(nu)).ravel()
+        t = np.concatenate([np.column_stack([i, i + 1, i + nu + 2]), np.column_stack([i, i + nu + 2, i + nu + 1])])
+        self.batch.add("decal", np.column_stack([p, self.height(p) + lift + (up(p) if callable(up) else up)]), np.tile([0, 0, 1.], (len(p), 1)), uv, t, tint, strength)
+
+
+def surface(batch, world, layout, height, gives):
+    """Years of traffic, weather and utility companies."""
+    wear, rng = Wear(batch, height), random.Random(12)
+    paved = layout.lanes.difference(substring(layout.town, SETTS_FROM, layout.town.length).buffer(14, cap_style="flat")).buffer(-.05)
+    shapely.prepare(paved)
+    fits = lambda at, d, long, wide: paved.contains(Polygon([at + d * a * long / 2 + left(d) * b * wide / 2 for a, b in ((1, 1), (-1, 1), (-1, -1), (1, -1))]))
+    for road in world["roads"]:
+        line = LineString(road["pts"])
+        if road["tags"]["highway"] not in WIDTHS or RANK[road["tags"]["highway"]] < 3 or line.distance(layout.everything) > 45:
+            continue
+        line, start, end, _ = spans(road, gives)
+        width, busy = road_width(road), RANK[road["tags"]["highway"]] >= 4
+        lanes = (0,) if road["tags"].get("oneway") == "yes" else (width / 4, -width / 4)
+        for i, s in enumerate(np.arange(start, end, 3.2)):
+            long = min(3.2, end - s)
+            p, d = along(line, s + long / 2)
+            for lane in lanes:
+                for wheel in (.76, -.76):
+                    at = p + left(d) * (lane + wheel)
+                    if paved.contains(Point(at)):
+                        wear.lay("track", at, d, long + .02, .95, .95 if busy else .62, flip=bool(i % 2))
+        s = rng.uniform(0, 14)
+        while s < line.length:
+            p, d = along(line, s)
+            across = rng.uniform(-width / 2 + .7, width / 2 - .7)
+            at = p + left(d) * across
+            kind = rng.random()
+            if kind < .34:
+                long, wide = rng.uniform(1.2, 6), rng.uniform(.8, 1.9)
+                if fits(at, d, long, wide):
+                    wear.lay(rng.choice(("patch dark", "patch dark", "patch grey")), at, d, long, wide, rng.uniform(.75, 1), flip=rng.random() < .5)
+            elif kind < .46:
+                # A trench dug across the road for a pipe, or along it for a cable.
+                if rng.random() < .5:
+                    if fits(p, left(d), width * .9, .6):
+                        wear.lay("trench", p, left(d), width * .93, rng.uniform(.5, .75), .95)
+                else:
+                    side = left(d) * (width / 2 - .75) * rng.choice((1, -1))
+                    for k in range(rng.randint(1, 3)):
+                        q, e = along(line, s + 6 * k + 3)
+                        if fits(q + side, e, 6.2, .6):
+                            wear.lay("trench", q + side, e, 6.1, .6, .95)
+            else:
+                turn = d if rng.random() < .62 else unit(left(d) + d * rng.uniform(-.4, .4))
+                long = rng.uniform(2.4, 6)
+                if fits(at, turn, long * .9, .5):
+                    wear.lay(f"crack{rng.randrange(4)}", at, turn, long, long * .19, rng.uniform(.75, 1), flip=rng.random() < .5)
+            s += rng.uniform(3.5, 13)
+        for s in np.arange(rng.uniform(8, 20), line.length, 31):
+            p, d = along(line, s)
+            at = p + left(d) * rng.choice((0, width / 4, -width / 4)) + left(d) * rng.uniform(-.2, .2)
+            if fits(at, d, .8, .8):
+                wear.lay("patch grey", at, d, 1.05, 1.05, .8), wear.lay(rng.choice(("cover round", "cover round", "cover square")), at, d, .66, .66, lift=.010)
+    kerb_side(wear, layout, paved, rng)
+    tactiles(wear, world, layout)
+
+
+def kerb_side(wear, layout, paved, rng):
+    """Grit along the kerbs, with gullies to drain them, and stopcocks and cable covers in the pavement."""
+    edge = layout.lanes.boundary.intersection(layout.walk.buffer(.05)).intersection(layout.everything.buffer(24))
+    merged = linemerge(edge) if edge.geom_type == "MultiLineString" else edge
+    for path in getattr(merged, "geoms", [merged]):
+        if path.geom_type != "LineString" or path.length < 4:
+            continue
+        inside = 1 if layout.lanes.contains(Point(along(path, path.length / 2)[0] + left(along(path, path.length / 2)[1]) * .3)) else -1
+        next_gully = rng.uniform(4, 18)
+        for i, s in enumerate(np.arange(0, path.length, 3.2)):
+            long = min(3.2, path.length - s)
+            p, d = along(path, s + long / 2)
+            d, n = d * -inside, left(d) * inside
+            if paved.contains(Point(p + n * .4)):
+                wear.lay("grime", p + n * .36, d, long + .05, .72, rng.uniform(.55, 1), flip=bool(i % 2))
+            if s > next_gully:
+                next_gully = s + rng.uniform(24, 36)
+                if paved.contains(Point(p + n * .3)):
+                    wear.lay("stain", p + n * .45, d, 1.9, 1.0, .8), wear.lay("grate", p + n * .27, d, .46, .44, lift=.012)
+            if rng.random() < .14:
+                q = p - n * rng.uniform(.45, 1.5)
+                if layout.walk.contains(Point(q).buffer(.4)) and all(np.hypot(*(q - r[0])) > r[3] + 1.6 for r in layout.ramps):
+                    kind, size = rng.choice((("cover square", .22), ("cover round", .18), ("cover square", .58), ("cover square", .62)))
+                    wear.lay(kind, q, d, size * rng.choice((1, 1.4)), size, up=layout.pavement)
+
+
+def tactiles(wear, world, layout):
+    """Blistered paving where people cross."""
+    for p in world["points"]:
+        at = np.array(p["p"])
+        if p["tags"].get("highway") != "crossing" or p["tags"].get("tactile_paving") != "yes" or layout.everything.distance(Point(at)) > REACH:
+            continue
+        for middle, d, n, half in layout.ramps:
+            if np.hypot(*(middle - at)) < 7:
+                wear.lay("tactile", middle + n * .75, d, half * 2, .8, lift=.012, up=layout.pavement)

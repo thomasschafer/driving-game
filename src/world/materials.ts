@@ -1,7 +1,8 @@
 import * as THREE from 'three/webgpu';
-import { attribute, cameraViewMatrix, Fn, fract, mix, mx_noise_float, normalMap, normalView, pmremTexture, positionViewDirection, positionWorld, step, texture, time, uv, vec2, vec3 } from 'three/tsl';
+import { attribute, cameraPosition, cameraViewMatrix, Fn, fract, mix, mx_noise_float, normalMap, normalView, pmremTexture, positionViewDirection, positionWorld, step, texture, time, uv, vec2, vec3 } from 'three/tsl';
 import type { Assets } from '../assets';
 import type { Quality } from '../quality';
+import { leafNormal } from '../render/geometry';
 
 /** As in tools/world/bake.py. */
 const BAKE_SCALE = 5;
@@ -152,7 +153,7 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   const names = ['setts', 'pavers', 'paving', 'asphalt', 'asphalt_old', 'grass'];
   const options: Record<string, Parameters<typeof scanned>[1]> = {
     asphalt: { drift: 0.22, gain: 0.4 }, asphalt_old: { drift: 0.2, gain: 0.9 }, paving: { drift: 0.18, gain: 0.72 }, setts: { drift: 0.2, gain: 1.5, bump: 1.2 },
-    pavers: { drift: 0.16, gain: 1.1 }, grass: { drift: 0.3, gain: 1, tint: [0.40, 0.62, 0.25] },
+    pavers: { drift: 0.16, gain: 1.1 }, grass: { drift: 0.36, gain: 0.86, tint: [0.40, 0.66, 0.22] },
   };
   const loaded = await Promise.all(names.map(async (n) => [n, await scanned(n, options[n])] as const));
   const marking = plain(0.7);
@@ -167,12 +168,32 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   const slope = vec3(ripple(1.6, 0.5).add(ripple(5, 0.9).mul(0.4)), ripple(1.7, 0.45).add(ripple(4.6, 0.8).mul(0.4)), 0).mul(0.035);
   water.normalNode = vec3(slope.x, 1, slope.y).normalize().transformDirection(cameraViewMatrix);
 
+  // Road signs and leaves on flat cards. The vertex alpha is 1 for plants, which are lit softly and glow when the sun is behind them.
+  const cutouts = await load('cutout', true);
+  cutouts.wrapS = cutouts.wrapT = THREE.ClampToEdgeWrapping;
+  const cutout = new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide, alphaTest: 0.42 });
+  const sprite = texture(cutouts, uv());
+  cutout.colorNode = sprite.rgb.mul(tint.rgb);
+  cutout.opacityNode = sprite.a;
+  cutout.normalNode = leafNormal;
+  cutout.roughnessNode = mix(0.4, 0.75, tint.a);
+  const backlit = positionWorld.sub(cameraPosition).normalize().dot(vec3(0.41, 0.74, 0.53)).max(0).pow(2);
+  cutout.emissiveNode = sprite.rgb.mul(tint.rgb).mul(backlit.mul(0.3).add(0.02)).mul(tint.a);
+
+  // Repairs, cracks, ironwork and dirt lying on the road, with the vertex alpha as their strength.
+  const marks = await load('decals', true);
+  marks.wrapS = marks.wrapT = THREE.ClampToEdgeWrapping;
+  const decal = new THREE.MeshStandardNodeMaterial({ roughness: 0.8, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const mark = texture(marks, uv());
+  decal.colorNode = mark.rgb.mul(tint.rgb);
+  decal.opacityNode = mark.a.mul(tint.a);
+
   const under = plain(0.95);
   under.colorNode = vec3(0.06, 0.058, 0.055);
   const field = plain(0.95);
   field.colorNode = mix(vec3(0.045, 0.075, 0.022), vec3(0.09, 0.12, 0.04), mx_noise_float(positionWorld.mul(0.02)).mul(0.5).add(0.5));
   const lantern = plain(0.15);
-  const all: Record<string, THREE.MeshStandardNodeMaterial> = { ...Object.fromEntries(loaded), inside, sign, solid, marking, under, field, lantern, masonry };
+  const all: Record<string, THREE.MeshStandardNodeMaterial> = { ...Object.fromEntries(loaded), inside, sign, solid, marking, cutout, decal, under, field, lantern, masonry };
   for (const m of Object.values(all)) lit(m);
   return { ...all, glass: lit(glass, false), water: lit(water, false), shopglass: lit(shopglass, false), lamp };
 }
