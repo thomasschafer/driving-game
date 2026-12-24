@@ -2,12 +2,23 @@ import * as THREE from 'three/webgpu';
 import { cameraPosition, instanceIndex, mix, positionLocal, positionWorld, sin, texture, time, uv, vec2, vec3 } from 'three/tsl';
 import { dequantised } from '../render/geometry';
 import type { Assets } from '../assets';
+import type { Quality } from '../quality';
 
 /** [x, y, ground height, tree height, crown width] */
 type Placement = readonly [number, number, number, number, number];
 
+const NEAR_MODELS = ['near0', 'near1', 'near2'];
+const FAR_MODELS = ['far0', 'far1'];
+/** Metres within which trees near the route get their detailed model. */
+const DETAILED_TO = 85;
+
+export interface Trees {
+  readonly root: THREE.Group;
+  update(camera: THREE.Vector3): void;
+}
+
 /** Every tree the LIDAR found: detailed ones near the route, simple ones beyond. */
-export async function loadTrees(assets: Assets): Promise<THREE.Group> {
+export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees> {
   const [{ scene }, places, leafMap, barkMap] = await Promise.all([
     assets.model('trees.glb'),
     assets.json<{ near: Placement[]; far: Placement[] }>('trees.json'),
@@ -33,32 +44,75 @@ export async function loadTrees(assets: Assets): Promise<THREE.Group> {
   const sway = sin(time.mul(1.3).add(positionLocal.x.mul(9)).add(own.mul(30))).mul(0.004).mul(positionLocal.y);
   leaves.positionNode = positionLocal.add(vec3(sway, 0, sway.mul(0.6)));
 
-  const group = new THREE.Group();
-  const matrix = new THREE.Matrix4();
-  const turn = new THREE.Quaternion();
-  const up = new THREE.Vector3(0, 1, 0);
-  for (const [kind, variants] of [['near', 3], ['far', 2]] as const) {
-    for (let v = 0; v < variants; v++) {
-      const model = scene.getObjectByName(`${kind}${v}`);
-      if (!model) throw new Error(`trees.glb has no ${kind}${v}`);
-      const mine = places[kind].filter((_, i) => i % variants === v);
-      model.updateMatrixWorld(true);
-      model.traverse((o: THREE.Object3D) => {
-        if (!(o instanceof THREE.Mesh)) return;
-        const geometry = dequantised(o.geometry as THREE.BufferGeometry, o.matrixWorld);
-        const name = (o.material as THREE.Material).name;
-        const mesh = new THREE.InstancedMesh(geometry, name === 'bark' ? bark : leaves, mine.length);
-        mine.forEach(([x, y, z, height, width], i) => {
-          turn.setFromAxisAngle(up, (x * 13.7 + y * 7.1) % 6.283);
-          matrix.compose(new THREE.Vector3(x, z - 0.1, -y), turn, new THREE.Vector3(width / 0.7, height, width / 0.7));
-          mesh.setMatrixAt(i, matrix);
-        });
-        mesh.castShadow = kind === 'near';
-        mesh.receiveShadow = kind === 'near';
-        mesh.frustumCulled = false;
-        group.add(mesh);
-      });
-    }
+  const models = new Map<string, { geometry: THREE.BufferGeometry; material: THREE.Material }[]>();
+  scene.updateMatrixWorld(true);
+  for (const name of [...NEAR_MODELS, ...FAR_MODELS]) {
+    const model = scene.getObjectByName(name);
+    if (!model) throw new Error(`trees.glb has no ${name}`);
+    const parts: { geometry: THREE.BufferGeometry; material: THREE.Material }[] = [];
+    model.traverse((o: THREE.Object3D) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const isBark = (o.material as THREE.Material).name === 'bark';
+      parts.push({ geometry: dequantised(o.geometry as THREE.BufferGeometry, o.matrixWorld), material: isBark ? bark : leaves });
+    });
+    models.set(name, parts);
   }
-  return group;
+
+  const root = new THREE.Group();
+  /** One tree model standing at some of the places in a block. */
+  const plant = (name: string, trees: readonly Placement[], shadows: boolean): THREE.Group => {
+    const block = new THREE.Group();
+    for (const { geometry, material } of models.get(name)!) {
+      const mesh = new THREE.InstancedMesh(geometry, material, trees.length);
+      trees.forEach((tree, i) => mesh.setMatrixAt(i, stand(tree)));
+      mesh.castShadow = mesh.receiveShadow = shadows;
+      mesh.computeBoundingSphere();
+      block.add(mesh);
+    }
+    root.add(block);
+    return block;
+  };
+
+  const switching: { centre: THREE.Vector3; radius: number; near: THREE.Group[]; far: THREE.Group[] }[] = [];
+  for (const trees of blocks(places.near, 36)) {
+    const split = (names: readonly string[]) => names.flatMap((name, v) => {
+      const mine = trees.filter((_, i) => i % names.length === v);
+      return mine.length ? [plant(name, mine, true)] : [];
+    });
+    const sphere = new THREE.Box3().setFromPoints(trees.map(([x, y, z]) => new THREE.Vector3(x, z, -y))).getBoundingSphere(new THREE.Sphere());
+    switching.push({ centre: sphere.center, radius: sphere.radius, near: split(NEAR_MODELS), far: split(FAR_MODELS) });
+  }
+  for (const trees of blocks(places.far, 160)) {
+    FAR_MODELS.forEach((name, v) => {
+      const mine = trees.filter((_, i) => i % FAR_MODELS.length === v);
+      if (mine.length) plant(name, mine, false);
+    });
+  }
+  return {
+    root,
+    update(camera) {
+      for (const { centre, radius, near, far } of switching) {
+        const close = centre.distanceTo(camera) - radius < DETAILED_TO * quality.detailRange;
+        for (const g of near) g.visible = close;
+        for (const g of far) g.visible = !close;
+      }
+    },
+  };
+}
+
+function stand([x, y, z, height, width]: Placement): THREE.Matrix4 {
+  const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), (x * 13.7 + y * 7.1) % 6.283);
+  return new THREE.Matrix4().compose(new THREE.Vector3(x, z - 0.1, -y), turn, new THREE.Vector3(width / 0.7, height, width / 0.7));
+}
+
+/** Group trees by square blocks of ground, so that whole blocks can be skipped when they're out of view. */
+function blocks(trees: readonly Placement[], size: number): Placement[][] {
+  const found = new Map<string, Placement[]>();
+  for (const tree of trees) {
+    const key = `${Math.floor(tree[0] / size)},${Math.floor(tree[1] / size)}`;
+    const block = found.get(key);
+    if (block) block.push(tree);
+    else found.set(key, [tree]);
+  }
+  return [...found.values()];
 }

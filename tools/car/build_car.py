@@ -111,7 +111,7 @@ def main():
         raw = ROOT / "out" / "ex90_raw.glb"
         glb.write(raw, [dict(name="body", parts=pack(car)), dict(name="wheel", parts=pack(wheel))], {n: dict(pbrMetallicRoughness=dict(baseColorFactor=[.5, .5, .5, 1])) for n in names})
         (ROOT / "public" / "assets").mkdir(parents=True, exist_ok=True)
-        for name, error, coarse in (("ex90", ".00035", "lining,cloth,trim,mirror"), ("ex90-lite", ".001", "lining,cloth,trim,mirror,gap,gloss")):
+        for name, error, coarse in (("ex90", ".0005", "lining,cloth,trim,mirror,gap"), ("ex90-lite", ".0011", "lining,cloth,trim,mirror,gap")):
             subprocess.run(["node", ROOT / "tools" / "optimise.mjs", raw, ROOT / "public" / "assets" / f"{name}.glb", error, coarse], check=True)
     print({k: len(v[2]) for k, v in car.items()}, sum(len(v[2]) for v in car.values()), "wheel", sum(len(v[2]) for v in wheel.values()))
 

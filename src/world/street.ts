@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import type { Assets } from '../assets';
 import type { Quality } from '../quality';
+import { DETAIL_LAYER } from '../render/layers';
 import { streetMaterials } from './materials';
 
 /** Metres beyond which small things aren't worth drawing. */
@@ -27,6 +28,7 @@ export async function loadStreet(assets: Assets, quality: Quality, surroundings:
     material.shadowSide = THREE.DoubleSide;
     o.castShadow = !NO_SHADOW.has(name);
     o.receiveShadow = true;
+    if (DETAIL.has(name) || (!quality.effects && name === 'plain')) o.layers.set(DETAIL_LAYER);
     o.matrixAutoUpdate = false;
     const limit = VISIBLE_TO[name];
     if (limit === undefined) return;
@@ -42,4 +44,6 @@ export async function loadStreet(assets: Assets, quality: Quality, surroundings:
   };
 }
 
+/** Too small to matter in reflections or shadows. */
+const DETAIL = new Set(['inside', 'lamp', 'sign', 'marking', 'wood', 'shopglass', 'lantern', 'under']);
 const NO_SHADOW = new Set(['shopglass', 'lamp', 'sign', 'marking', 'under', 'field', 'asphalt', 'setts', 'grass', 'asphalt_old']);

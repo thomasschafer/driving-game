@@ -46,8 +46,8 @@ async function start(): Promise<void> {
   scene.add(sky.dome);
 
   const reflections = new Reflections(renderer, scene, quality.reflectionSize);
-  const [street, trees, parked, model] = await Promise.all([loadStreet(assets, quality, reflections.texture), loadTrees(assets), loadParked(assets, reflections.texture), CarModel.load(assets, quality.carModel, EX90, reflections.texture)]);
-  scene.add(street.root, trees, parked, model.root);
+  const [street, trees, parked, model] = await Promise.all([loadStreet(assets, quality, reflections.texture), loadTrees(assets, quality), loadParked(assets, quality, reflections.texture), CarModel.load(assets, quality.carModel, EX90, reflections.texture)]);
+  scene.add(street.root, trees.root, parked.root, model.root);
 
   const spawn = parseSpawn(params.get('at')) ?? alongRoute(params.get('s'), ground.meta.route) ?? ground.meta.spawn;
   let vehicle = new Vehicle(EX90, ground, spawn);
@@ -126,7 +126,7 @@ async function start(): Promise<void> {
     chase.update(frozen ? 0 : dt);
     model.update(vehicle, controls.brake > 0.02 && !vehicle.reversing);
     sun.update();
-    street.update(chase.camera.position);
+    for (const part of [street, trees, parked]) part.update(chase.camera.position);
     pipeline.render();
     if (frames % quality.reflectionInterval === 0) sun.withShadowsHeld(() => reflections.step(place(), [model.root]));
     speed.textContent = String(Math.round(Math.abs(vehicle.forward) * MPH));

@@ -2,6 +2,8 @@ import * as THREE from 'three/webgpu';
 import { mx_noise_float, pmremTexture, positionGeometry, step, vec3 } from 'three/tsl';
 import { dequantised } from '../render/geometry';
 import type { Assets } from '../assets';
+import type { Quality } from '../quality';
+import { DETAIL_LAYER } from '../render/layers';
 
 interface ParkedCar {
   readonly type: string;
@@ -39,36 +41,71 @@ function materials(surroundings: THREE.Texture): Record<string, THREE.Material> 
   };
 }
 
-/** Cars parked along the street, many copies of a few types. */
-export async function loadParked(assets: Assets, surroundings: THREE.Texture): Promise<THREE.Group> {
+/** Metres within which parked cars get their detailed model. */
+const DETAILED_TO = 38;
+
+export interface Parked {
+  readonly root: THREE.Group;
+  update(camera: THREE.Vector3): void;
+}
+
+/** Cars parked along the street. */
+export async function loadParked(assets: Assets, quality: Quality, surroundings: THREE.Texture): Promise<Parked> {
   const [{ scene }, cars] = await Promise.all([assets.model('parked.glb'), assets.json<ParkedCar[]>('parked.json')]);
   const library = materials(surroundings);
-  const group = new THREE.Group();
   scene.updateMatrixWorld(true);
-  for (const type of new Set(cars.map((c) => c.type))) {
-    const model = scene.getObjectByName(type);
-    if (!model) throw new Error(`parked.glb has no "${type}"`);
-    const mine = cars.filter((c) => c.type === type);
-    const places = mine.map((c) => new THREE.Matrix4().compose(
-      new THREE.Vector3(c.x, c.z, -c.y),
-      new THREE.Quaternion().setFromEuler(new THREE.Euler(0, c.heading, c.pitch, 'YXZ')),
-      new THREE.Vector3(1, 1, 1),
-    ));
-    model.traverse((o: THREE.Object3D) => {
-      if (!(o instanceof THREE.Mesh)) return;
-      const name = (o.material as THREE.Material).name;
-      const material = library[name];
-      if (!material) throw new Error(`No parked car material called "${name}"`);
-      const mesh = new THREE.InstancedMesh(dequantised(o.geometry as THREE.BufferGeometry, o.matrixWorld), material, mine.length);
-      mine.forEach((car, i) => {
-        mesh.setMatrixAt(i, places[i]!);
-        if (name === 'paint') mesh.setColorAt(i, new THREE.Color(...car.colour));
-      });
-      mesh.castShadow = name === 'paint' || name === 'gloss' || name === 'tyre';
-      mesh.receiveShadow = true;
-      mesh.computeBoundingSphere();
-      group.add(mesh);
+  const paints = new Map<string, THREE.Material>();
+  const model = (name: string) => {
+    const node = scene.getObjectByName(name);
+    if (!node) throw new Error(`parked.glb has no "${name}"`);
+    const parts: { geometry: THREE.BufferGeometry; name: string }[] = [];
+    node.traverse((o: THREE.Object3D) => {
+      if (o instanceof THREE.Mesh) parts.push({ geometry: dequantised(o.geometry as THREE.BufferGeometry, o.matrixWorld), name: (o.material as THREE.Material).name });
     });
-  }
-  return group;
+    return parts;
+  };
+  const models = new Map([...new Set(cars.map((c) => c.type))].map((type) => [type, { near: model(type), far: model(`${type}_far`) }]));
+
+  const paint = (colour: ParkedCar['colour']): THREE.Material => {
+    const key = colour.join();
+    let found = paints.get(key);
+    if (!found) {
+      found = (library.paint as THREE.MeshPhysicalNodeMaterial).clone();
+      (found as THREE.MeshPhysicalNodeMaterial).color.setRGB(...colour);
+      (found as THREE.MeshPhysicalNodeMaterial).envNode = (library.paint as THREE.MeshPhysicalNodeMaterial).envNode;
+      paints.set(key, found);
+    }
+    return found;
+  };
+
+  const root = new THREE.Group();
+  const placed = cars.map((car) => {
+    const build = (parts: { geometry: THREE.BufferGeometry; name: string }[]) => {
+      const group = new THREE.Group();
+      group.position.set(car.x, car.z, -car.y);
+      group.rotation.set(0, car.heading, car.pitch, 'YXZ');
+      for (const { geometry, name } of parts) {
+        const mesh = new THREE.Mesh(geometry, name === 'paint' ? paint(car.colour) : library[name]);
+        if (!mesh.material) throw new Error(`No parked car material called "${name}"`);
+        mesh.castShadow = name === 'paint' || name === 'tyre';
+        mesh.receiveShadow = true;
+        if (name !== 'paint' && name !== 'glass') mesh.layers.set(DETAIL_LAYER);
+        group.add(mesh);
+      }
+      root.add(group);
+      return group;
+    };
+    const { near, far } = models.get(car.type)!;
+    return { near: build(near), far: build(far) };
+  });
+  return {
+    root,
+    update(camera) {
+      for (const { near, far } of placed) {
+        const close = near.position.distanceTo(camera) < DETAILED_TO * quality.detailRange;
+        near.visible = close;
+        far.visible = !close;
+      }
+    },
+  };
 }

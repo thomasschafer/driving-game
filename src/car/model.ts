@@ -4,6 +4,8 @@ import type { Assets } from '../assets';
 import type { CarSpec } from './spec';
 import type { Vehicle } from './vehicle';
 
+const CASTS_SHADOW = new Set(['paint', 'gloss', 'satin', 'tyre', 'rim_black']);
+
 /** Lamp brightness when just lit, and when braking. */
 const TAIL_LEVEL = 0.55;
 const BRAKE_LEVEL = 2.6;
@@ -64,7 +66,7 @@ export class CarModel {
       const material = library[name];
       if (!material) throw new Error(`No material for "${name}" in ${file}`);
       o.material = material;
-      o.castShadow = !name.startsWith('glass');
+      o.castShadow = CASTS_SHADOW.has(name);
       o.receiveShadow = true;
     });
     const [body, wheel] = ['body', 'wheel'].map((n) => scene.getObjectByName(n));

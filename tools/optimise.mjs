@@ -1,10 +1,11 @@
-// Simplify, reorder and compress a GLB: node tools/optimise.mjs IN OUT [maximum error in metres] [materials to simplify hard, comma separated]
+// Simplify, reorder and compress a GLB:
+//   node tools/optimise.mjs IN OUT [maximum error in metres] [materials to simplify hard, comma separated] [error for *_far meshes]
 import { NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { meshopt, prune, weld } from '@gltf-transform/functions';
 import { MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 
-const [input, output, errorArg = '0', coarseArg = ''] = process.argv.slice(2);
+const [input, output, errorArg = '0', coarseArg = '', farArg = '0'] = process.argv.slice(2);
 await Promise.all([MeshoptEncoder.ready, MeshoptSimplifier.ready]);
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.encoder': MeshoptEncoder });
 const doc = await io.read(input);
@@ -21,8 +22,10 @@ for (const mesh of doc.getRoot().listMeshes()) {
     if (error > 0) {
       const positions = new Float32Array(prim.getAttribute('POSITION').getArray());
       const normals = new Float32Array(prim.getAttribute('NORMAL').getArray());
-      const limit = coarse.has(prim.getMaterial()?.getName()) ? error * 12 : error;
-      const [kept] = MeshoptSimplifier.simplifyWithAttributes(indices, positions, 3, normals, 3, [0.02, 0.02, 0.02], null, 0, limit, ['ErrorAbsolute']);
+      const far = mesh.getName().endsWith('_far');
+      const limit = far ? Number(farArg) : coarse.has(prim.getMaterial()?.getName()) ? error * 12 : error;
+      const care = far ? 0.002 : 0.005; // How much a change in surface angle counts, in metres.
+      const [kept] = MeshoptSimplifier.simplifyWithAttributes(indices, positions, 3, normals, 3, [care, care, care], null, 0, limit, ['ErrorAbsolute']);
       prim.getIndices().setArray(new Uint32Array(kept));
     }
     after += prim.getIndices().getCount() / 3;

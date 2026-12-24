@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { DETAIL_LAYER } from './render/layers';
 import type { Vehicle } from './car/vehicle';
 import type { Ground } from './world/ground';
 
@@ -18,6 +19,7 @@ export class ChaseCamera {
   constructor(private readonly vehicle: Vehicle, private readonly ground: Ground) {
     this.yaw = vehicle.heading;
     this.height = vehicle.z;
+    this.camera.layers.enable(DETAIL_LAYER);
   }
 
   snap(): void {

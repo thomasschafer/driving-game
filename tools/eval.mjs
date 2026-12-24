@@ -5,7 +5,7 @@ const [at, code] = process.argv.slice(2);
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 page.on('console', (m) => (m.type() === 'error' || m.type() === 'warning') && console.log(m.type(), m.text().slice(0, 600)));
-await page.goto(`http://localhost:5173/?still&ratio=1&s=${at}`);
+await page.goto(`http://localhost:5173/?still&ratio=1&quality=${process.env.QUALITY ?? 'high'}&s=${at}`);
 await page.waitForFunction(() => Number(document.documentElement.dataset.frames) > 10, null, { timeout: 90000 });
 console.log(JSON.stringify(await page.evaluate(`(() => { const game = window.game; return (${code}); })()`), null, 1));
 await browser.close();
