@@ -1,4 +1,11 @@
 import * as THREE from 'three/webgpu';
+import { normalViewGeometry, positionViewDirection } from 'three/tsl';
+
+/**
+ * For leaves on flat cards, whose normals follow the plant as a whole: never turned far from the camera, because a surface
+ * seen edge-on reflects the sky like a mirror.
+ */
+export const leafNormal = normalViewGeometry.add(positionViewDirection.mul(normalViewGeometry.dot(positionViewDirection).oneMinus().mul(0.55))).normalize();
 
 /** Compressed models keep a scale on their node; bake it in, so that instances and shaders see real sizes. */
 export function dequantised(source: THREE.BufferGeometry, transform: THREE.Matrix4): THREE.BufferGeometry {

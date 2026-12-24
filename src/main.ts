@@ -129,7 +129,8 @@ async function start(): Promise<void> {
     else chase.update(frozen ? 0 : dt);
     model.update(vehicle, controls.brake > 0.02 && !vehicle.reversing);
     sun.update();
-    for (const part of [street, trees, parked]) part.update(chase.camera.position);
+    trees.update(chase.camera);
+    for (const part of [street, parked]) part.update(chase.camera.position);
     pipeline.render();
     if (frames % quality.reflectionInterval === 0) sun.withShadowsHeld(() => reflections.step(place(), [model.root]));
     speed.textContent = String(Math.round(Math.abs(vehicle.forward) * MPH));
