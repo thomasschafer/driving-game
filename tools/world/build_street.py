@@ -113,7 +113,7 @@ def ground_surfaces(batch, world, line, height):
                     if piece.area > 1e-3:
                         flat_polygon(batch, material, piece, lift(up), (.66, .64, .60) if material == "concrete" else (1, 1, 1), angle=angle)
     # Bare ground just underneath, which hides hairline gaps between surfaces and carries on to the edge of the data.
-    for step, inner, outer, material, drop in ((6.0, -1, FAR + 6, "under", .07), (24.0, FAR - 24, 1e9, "field", .0)):
+    for step, inner, outer, material, drop in ((6.0, -1, FAR + 6, "under", .30), (24.0, FAR - 24, 1e9, "field", .0)):
         for x in np.arange(-640, 1040, step):
             for y in np.arange(-540, 1640, step):
                 gap = Point(x + step / 2, y + step / 2).distance(line)

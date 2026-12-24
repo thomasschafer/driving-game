@@ -18,13 +18,48 @@ A photorealistic browser driving game on an M2 Pro MacBook (16 GB) in Chrome. On
 | --- | --- | --- |
 | Raw data | `python3 tools/fetch_data.py` | `data/osm`, `data/lidar` (ignored) |
 | World description | `uv run python tools/extract_world.py` | `data/world.json`, `data/terrain.npz` |
-| Reference photos | `python3 tools/fetch_refs.py` | `refs/` (ignored; slow, as Wikimedia rate-limits) |
+| Reference photos | `python3 tools/fetch_refs.py [ex90] [highstreet]` | `refs/` (ignored; slow, as Wikimedia rate-limits) |
+| Textures | `uv run python tools/fetch_textures.py` | `public/assets/textures` |
+| Sky | `.venv-bpy/bin/python tools/build_sky.py` | `sky.webp`, `sky.json`; needs `assets-src/hdri/sky.hdr`, the 4k .hdr of Poly Haven's kloofendal_48d_partly_cloudy_puresky |
+| Car | `uv run python tools/car/build_car.py .010 --glb` | `ex90.glb` (about a minute) |
+| Street, trees, ground, baked light | `uv run python tools/world/build_street.py` | `street.glb`, `trees.*`, `ground.*`, `signs.webp` (about two minutes) |
 
-Blender runs as a Python module (`bpy` 5.0.1, Python 3.11) in `.venv-bpy`; there's no GUI. Create it with `uv venv --python 3.11 .venv-bpy && uv pip install --python .venv-bpy/bin/python bpy==5.0.1 numpy pillow scipy shapely pyproj`.
+Built assets are committed, so the game runs from a fresh clone without any of this.
 
-World coordinates are metres east (x) and north (y) of British National Grid 497050, 143850. Heights are metres above sea level.
+Blender runs as a Python module (`bpy` 5.0.1, Python 3.11) in `.venv-bpy`; there's no GUI. Create it with `uv venv --python 3.11 .venv-bpy && uv pip install --python .venv-bpy/bin/python bpy==5.0.1 numpy pillow scipy shapely pyproj`. Only the sky and the car previews need it.
+
+World coordinates are metres east (x) and north (y) of British National Grid 497050, 143850. Heights are metres above sea level. three.js uses (x, height, -y).
+
+## How it works
+
+- `tools/car/surface.py`: the car body is an implicit surface built from profile curves in `ex90.py`. Lamps, glass and shut lines are 2D outlines cut into the mesh, and normals come from the maths, so reflections stay clean. To change the shape, edit the curves; `tools/car/look.sh OUT.jpg rear,side .014` renders a check sheet.
+- `tools/world/facade.py` builds one street front from a `Style`. `styles.py` picks styles: `KNOWN` holds buildings matched to photos by OpenStreetMap id, and the rest are seeded random. Improving realism building by building means adding to `KNOWN`.
+- `tools/frontage.py` lists the buildings along the route with their real widths. Eaves and ridge heights come from LIDAR in `build_street.py`.
+- `tools/world/bake.py` traces sky light and bounced sunlight to every vertex (`COLOR_1`). Direct sun is live, with cascaded shadows. The sun's bearing is set in both `bake.py` and `src/render/sky.ts` and must match.
+- `src/render/reflections.ts` redraws one face of a cube map each frame, for the car's paint and all street glass. Shadows are held during that pass, and the main view must render first, because the cascades follow whichever camera draws first.
+- `src/car/vehicle.ts` is the physics, tested against published figures in `vehicle.test.ts`.
+
+## Checking work
+
+`npm run dev` first, then:
+
+- `tools/views.sh OUT.jpg spawn,kings,costa` screenshots fixed viewpoints into one sheet and prints the frame rate. Views are metres along the route; numbers work too.
+- `node tools/drive.mjs 215 'ArrowUp:4,ArrowDown:2' OUT.png` drives with real key presses and reports speed, pose and frame times.
+- `node tools/eval.mjs 60 'game.vehicle.z'` evaluates an expression inside the running game.
+- `?s=300` starts 300 m along the route (negative faces back) and `?still` freezes the car.
+
+## Known gaps, most visible first
+
+- Most fronts are invented. About a dozen are set from photos, and only the Pepperpot has its own model. The Kings Arms needs its pediment, tall central window and coach arch.
+- No parked cars.
+- Shop interiors are boxes on shelves.
+- Trees look solid close up.
+- The pavement brick reads as flat red.
+- Side streets have roads and plain houses only. Collision ends about 100 m from the route.
+- The car has 640,000 triangles and could be simplified a lot.
+- Farncombe isn't detailed yet: the houses and terrain are there as a backdrop.
 
 ## Saving tokens
 
-- Review images with `tools/contact.py`, which tiles many into one sheet.
-- Compare renders from the same fixed cameras each time.
+- Review images with `tools/contact.py` or `tools/views.sh`, which tile many into one sheet.
+- Compare renders from the same fixed viewpoints each time.

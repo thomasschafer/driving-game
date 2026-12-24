@@ -11,16 +11,19 @@ npm install
 npm run dev
 ```
 
-Then open the printed address in a recent version of Chrome.
+Then open the printed address in a recent version of Chrome (it needs WebGPU).
+
+Drive with the arrow keys or WASD, or a gamepad. Space is the handbrake and R puts you back at the start. Holding the brake at a standstill reverses.
 
 ## How the world is made
 
-Road layouts and building footprints come from OpenStreetMap, and terrain, roof heights and trees come from Environment Agency LIDAR. Scripts in `tools/` turn those into models. `NOTES.md` covers the pipeline.
+Road layouts and building footprints come from OpenStreetMap, and terrain, roof heights and trees come from Environment Agency LIDAR. Scripts in `tools/` turn those into models. `NOTES.md` covers the pipeline. The shops have their real names where OpenStreetMap knows them, but most fronts are plausible inventions, not copies.
 
 ## Licences and credits
 
 The code is under the MIT licence (see `LICENSE`). The data has its own terms:
 
+- Surface textures and the sky are from [Poly Haven](https://polyhaven.com), under CC0. `public/assets/textures/textures.json` links to each one.
 - Map data © OpenStreetMap contributors, under the [Open Database Licence](https://www.openstreetmap.org/copyright). `data/world.json` is derived from it and is under the same licence.
 - Terrain and surface heights: © Environment Agency copyright and/or database right 2022. All rights reserved. Used under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
 
