@@ -1,0 +1,11 @@
+* { box-sizing: border-box; margin: 0; }
+body { background: #0b0d10; color: #fff; font: 15px/1.4 system-ui, sans-serif; overflow: hidden; }
+#stage, #stage canvas { position: fixed; inset: 0; display: block; }
+[hidden] { display: none !important; }
+#message { position: fixed; inset: 0; display: grid; place-items: center; text-align: center; padding: 2rem; font-size: 1.1rem; }
+#hud, #help, #credits { position: fixed; text-shadow: 0 1px 3px #000a; pointer-events: none; }
+#hud { right: 2rem; bottom: 1.6rem; }
+.speed { font-size: 3.4rem; font-weight: 300; font-variant-numeric: tabular-nums; line-height: 1; }
+.speed small { font-size: 1rem; margin-left: 0.4rem; opacity: 0.8; }
+#help { left: 50%; bottom: 1.8rem; transform: translateX(-50%); transition: opacity 1s; }
+#credits { left: 0.8rem; bottom: 0.5rem; font-size: 11px; opacity: 0.65; }

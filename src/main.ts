@@ -1,0 +1,120 @@
+import * as THREE from 'three/webgpu';
+import { ChaseCamera } from './camera';
+import { CarModel } from './car/model';
+import { EX90 } from './car/spec';
+import { Vehicle } from './car/vehicle';
+import { Input } from './input';
+import { createPipeline } from './render/pipeline';
+import { Reflections } from './render/reflections';
+import { loadSky } from './render/sky';
+import { createSun } from './render/sun';
+import { Ground } from './world/ground';
+import { loadStreet } from './world/street';
+
+const MPH = 2.23694;
+const MAX_PIXEL_RATIO = 1.5;
+
+function element(id: string): HTMLElement {
+  const found = document.getElementById(id);
+  if (!found) throw new Error(`Missing #${id}`);
+  return found;
+}
+
+async function start(): Promise<void> {
+  if (!navigator.gpu) throw new Error('This game needs WebGPU. Try a recent version of Chrome.');
+  const renderer = new THREE.WebGPURenderer({ antialias: false, powerPreference: 'high-performance' });
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  await renderer.init();
+  element('stage').append(renderer.domElement);
+
+  const base = `${import.meta.env.BASE_URL}assets`;
+  const scene = new THREE.Scene();
+  const [sky, ground] = await Promise.all([loadSky(base), Ground.load(base)]);
+  scene.add(sky.dome);
+
+  const reflections = new Reflections(renderer, scene);
+  const [street, model] = await Promise.all([loadStreet(base, renderer), CarModel.load(`${base}/ex90.glb`, EX90, reflections.texture)]);
+  scene.add(street, model.root);
+
+  const params = new URLSearchParams(location.search);
+  const spawn = parseSpawn(params.get('at')) ?? ground.meta.spawn;
+  let vehicle = new Vehicle(EX90, ground, spawn);
+  let chase = new ChaseCamera(vehicle, ground);
+  const sun = createSun(scene, sky, () => chase.camera);
+  const environment = new THREE.PMREMGenerator(renderer);
+  const skyOnly = new THREE.Scene();
+  skyOnly.add(sky.dome.clone());
+  scene.environment = environment.fromScene(skyOnly, 0, 1, 5000).texture;
+
+  let pipeline = createPipeline(renderer, scene, chase.camera);
+  const probe = new THREE.Vector3();
+  const place = () => probe.set(vehicle.x, vehicle.z + 1.1, -vehicle.y);
+
+  const reset = () => {
+    vehicle = new Vehicle(EX90, ground, spawn);
+    const { aspect } = chase.camera;
+    chase = new ChaseCamera(vehicle, ground);
+    chase.camera.aspect = aspect;
+    chase.snap();
+    pipeline = createPipeline(renderer, scene, chase.camera);
+    sun.rebuild();
+  };
+  const input = new Input();
+  input.onReset = reset;
+
+  const resize = () => {
+    renderer.setPixelRatio(Math.min(devicePixelRatio, Number(params.get('ratio') ?? MAX_PIXEL_RATIO)));
+    renderer.setSize(innerWidth, innerHeight);
+    chase.camera.aspect = innerWidth / innerHeight;
+    chase.camera.updateProjectionMatrix();
+  };
+  addEventListener('resize', resize);
+  resize();
+  chase.snap();
+  model.update(vehicle, false);
+  reflections.refresh(place(), [model.root]);
+
+  const speed = element('speed');
+  element('message').hidden = true;
+  element('hud').hidden = false;
+  const help = element('help');
+  help.hidden = false;
+  setTimeout(() => (help.style.opacity = '0'), 8000);
+
+  const frozen = params.has('still');
+  let last = performance.now();
+  let frames = 0;
+  const frame = () => {
+    const now = performance.now();
+    const dt = Math.min((now - last) / 1000, 0.1);
+    last = now;
+    const controls = input.read(dt);
+    if (!frozen) vehicle.update(dt, controls);
+    chase.update(frozen ? 0 : dt);
+    model.update(vehicle, controls.brake > 0.02 && !vehicle.reversing);
+    sun.update();
+    reflections.step(place(), [model.root]);
+    pipeline.render();
+    speed.textContent = String(Math.round(Math.abs(vehicle.forward) * MPH));
+    document.documentElement.dataset.frames = String(++frames);
+  };
+  renderer.setAnimationLoop(frame);
+}
+
+/** ?at=x,y,headingInDegrees starts somewhere else, for looking at one spot. */
+function parseSpawn(text: string | null): { x: number; y: number; heading: number } | undefined {
+  if (!text) return undefined;
+  const [x, y, degrees] = text.split(',').map(Number);
+  if (x === undefined || y === undefined || degrees === undefined || ![x, y, degrees].every(Number.isFinite)) {
+    throw new Error(`Bad ?at= value: ${text}`);
+  }
+  return { x, y, heading: (degrees * Math.PI) / 180 };
+}
+
+start().catch((error: unknown) => {
+  console.error(error);
+  const message = element('message');
+  message.hidden = false;
+  message.textContent = error instanceof Error ? error.message : String(error);
+});

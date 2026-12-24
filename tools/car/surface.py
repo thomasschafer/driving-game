@@ -123,6 +123,25 @@ class Surface:
         self.label = np.concatenate([self.label[keep], self.label[crossed][parent]])
         self.depth = np.concatenate([self.depth[keep], self.depth[crossed][parent]])
 
+    def refine(self, field, size):
+        """Split triangles inside an outline until their edges are shorter than `size`, for features finer than the base mesh."""
+        while True:
+            p = self.v[self.t]
+            longest = np.linalg.norm(p - np.roll(p, -1, 1), axis=2).max(1)
+            big = (longest > size) & (field(p.mean(1)) < longest)
+            if not big.any():
+                return
+            tri = self.t[big]
+            edges = np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]])
+            key, inverse = np.unique(np.sort(edges, 1), axis=0, return_inverse=True)
+            a, b, c = (inverse.ravel() + len(self.v)).reshape(3, -1)
+            self.v = np.concatenate([self.v, self.v[key].mean(1)])
+            p, q, r = tri.T
+            new = np.concatenate([np.stack(k, 1) for k in ((p, a, c), (a, q, b), (c, b, r), (a, b, c))])
+            self.t = np.concatenate([self.t[~big], new])
+            self.label = np.concatenate([self.label[~big], np.tile(self.label[big], 4)])
+            self.depth = np.concatenate([self.depth[~big], np.tile(self.depth[big], 4)])
+
     def select(self, field):
         return field(self.v[self.t].mean(1)) < 0
 

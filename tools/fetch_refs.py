@@ -1,5 +1,5 @@
 """Download openly licensed reference photos from Wikimedia Commons into refs/ (not committed)."""
-import json, re, time, urllib.error, urllib.parse, urllib.request
+import json, re, sys, time, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
 API = "https://commons.wikimedia.org/w/api.php?"
@@ -58,9 +58,19 @@ def save(pages, folder):
 
 EX90_SETS = ("MY2026", "Crystal White", "Ultra SPA2 Dawn", "Twin Motor Plus", "DSC 7813", "DSC 7862", "LiDAR developed")
 
+
+
+def ex90():
+    found = query(generator="categorymembers", gcmtitle="Category:Volvo EX90", gcmtype="file", gcmlimit=100, **INFO)
+    found += query(generator="search", gsrsearch="Volvo EX90", gsrnamespace=6, gsrlimit=60, **INFO)
+    unique = {p["title"]: p for p in found if any(s in p["title"] for s in EX90_SETS)}
+    return sorted(unique.values(), key=lambda p: [s in p["title"] for s in EX90_SETS], reverse=True)
+
+
+def highstreet():
+    return query(generator="geosearch", ggscoord="51.1856|-0.6130", ggsradius=380, ggslimit=150, ggsnamespace=6, **INFO)
+
+
 if __name__ == "__main__":
-    ex90 = query(generator="categorymembers", gcmtitle="Category:Volvo EX90", gcmtype="file", gcmlimit=100, **INFO)
-    ex90 += query(generator="search", gsrsearch="Volvo EX90", gsrnamespace=6, gsrlimit=60, **INFO)
-    unique = {p["title"]: p for p in ex90 if any(s in p["title"] for s in EX90_SETS)}
-    save(sorted(unique.values(), key=lambda p: [s in p["title"] for s in EX90_SETS], reverse=True), "ex90")
-    save(query(generator="geosearch", ggscoord="51.1856|-0.6130", ggsradius=380, ggslimit=150, ggsnamespace=6, **INFO), "highstreet")
+    for name in sys.argv[1:] or ("ex90", "highstreet"):
+        save(dict(ex90=ex90, highstreet=highstreet)[name](), name)

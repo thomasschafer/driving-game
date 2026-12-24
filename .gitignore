@@ -9,3 +9,4 @@ __pycache__/
 data/osm/
 data/lidar/
 out/
+assets-src/

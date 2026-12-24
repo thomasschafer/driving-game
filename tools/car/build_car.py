@@ -1,10 +1,13 @@
 """Build the EX90 and write out/car.npz (for previews) and public/assets/ex90.glb: build_car.py [cell size in metres]."""
+import subprocess
 import sys
 from pathlib import Path
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ex90
+import glb
 import parts as P
 from ex90 import AXLE, WHEEL_Z, body
 
@@ -54,18 +57,22 @@ def assemble(cell):
     plate = P.extrude(P.Polygon([(-.26, -.0555), (.26, -.0555), (.26, .0555), (-.26, .0555)]), .004)
     add("plate_rear", P.moved(P.flat(plate), P.frame((0, -1, 0), (.06, 0, 1), (-2.612, 0, .555))))
     add("plate_front", P.moved(P.flat(plate), P.frame((0, 1, 0), (-.02, 0, 1), (2.388, 0, .400))))
+    for label, frame, depth in (("plate_text", P.frame((0, -1, 0), (.06, 0, 1), (-2.6165, 0, .5545)), .0006), ("plate_text", P.frame((0, 1, 0), (-.02, 0, 1), (2.3925, 0, .4)), .0006)):
+        add(label, P.moved(P.flat(P.extrude(P.text_shape("EX90 EVS", .079, "DIN Condensed", "bold", .10), depth)), frame))
+    emblem = P.frame((0, 1, 0), (-.05, 0, 1), (2.372, 0, .735))
+    disc = P.lathe([(.082, -.02), (.082, .004), (.079, .007), (.0001, .008)], 48)
+    ring = P.lathe([(.086, -.02), (.086, .006), (.083, .009), (.080, .006)], 48)
+    stand = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, 1, 0, 0], [0, 0, 0, 1]], float)
+    add("gloss", P.moved(disc, emblem @ stand)), add("chrome", P.moved(ring, emblem @ stand))
     for y in (.0,):
         wiper = P.extrude(P.Polygon([(-.02, -.012), (.36, -.006), (.36, .006), (-.02, .012)]), .014)
         add("trim", P.moved(P.flat(wiper), P.frame((0, -1, .03), (.50, 0, 1), (-2.522, y + .10, 1.375))))
     for sign in (1, -1):
-        rail = np.linspace(.05, -1.95, 40)
-        tube = []
-        for a, b in zip(rail[:-1], rail[1:]):
-            p, q = [np.array([x, sign * (.612 + ex90.cabin_plan(np.array([x]))[0]), ex90.roof(np.array([x]))[0] - .043]) for x in (a, b)]
-            seg = P.box((0, 0, 0), (float(np.linalg.norm(q - p)) + .012, .030, .030), .0145) if not tube else tube[0]
-            tube.append(seg)
-            add("gloss", P.moved(seg, P.frame(q - p, (0, 1, 0), (p + q) / 2)))
-        for x, z in ((.66 - .06, .905), (-.78, .935)):
+        x = np.linspace(.12, -2.0, 50)
+        rise = np.minimum(1, np.minimum(.12 - x, x + 2.0) / .10) ** .5
+        rail = np.stack([x, sign * (.628 + ex90.cabin_plan(x)), ex90.roof(x) - .060 + .034 * rise], 1)
+        add("gloss", P.tube(rail, .013))
+        for x, z in ((.60, .965), (-.78, .990)):
             handle = P.box((0, 0, 0), (.205, .030, .034), .0145)
             y = ex90.plan(np.array([x]))[0] + ex90.flank(np.array([z]))[0]
             add("paint", P.moved(handle, P.frame((1, 0, 0), (0, 1, 0), (x - .28 if x > 0 else x, sign * (y + .003), z))))
@@ -91,6 +98,13 @@ def main():
         for label, (v, n, t) in group.items():
             data[f"{prefix}|{label}|v"], data[f"{prefix}|{label}|n"], data[f"{prefix}|{label}|t"] = v.astype("f4"), n.astype("f4"), t.astype("i4")
     np.savez(ROOT / "out" / "car.npz", axle=AXLE, wheel_z=WHEEL_Z, track=TRACK, **data)
+    if "--glb" in sys.argv:
+        names = sorted({str(k) for k in [*car, *wheel]})
+        pack = lambda group: {str(k): dict(position=v, normal=n, index=t) for k, (v, n, t) in group.items()}
+        raw = ROOT / "out" / "ex90_raw.glb"
+        glb.write(raw, [dict(name="body", parts=pack(car)), dict(name="wheel", parts=pack(wheel))], {n: dict(pbrMetallicRoughness=dict(baseColorFactor=[.5, .5, .5, 1])) for n in names})
+        (ROOT / "public" / "assets").mkdir(parents=True, exist_ok=True)
+        subprocess.run(["node", ROOT / "tools" / "optimise.mjs", raw, ROOT / "public" / "assets" / "ex90.glb", ".00035", "lining,cloth,trim,mirror"], check=True)
     print({k: len(v[2]) for k, v in car.items()}, sum(len(v[2]) for v in car.values()), "wheel", sum(len(v[2]) for v in wheel.values()))
 
 

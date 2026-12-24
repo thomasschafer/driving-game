@@ -65,17 +65,42 @@ def frame(x_axis, y_axis, origin):
     return m
 
 
+def tube(path, radius, segments=10):
+    """A round bar following a 3D path, with closed ends."""
+    path = np.asarray(path, float)
+    d = np.gradient(path, axis=0)
+    d /= np.linalg.norm(d, axis=1, keepdims=True)
+    side = np.cross(d, [0, 0, 1])
+    side /= np.linalg.norm(side, axis=1, keepdims=True)
+    up = np.cross(side, d)
+    a = np.linspace(0, 2 * np.pi, segments, endpoint=False)
+    n = side[:, None] * np.cos(a)[None, :, None] + up[:, None] * np.sin(a)[None, :, None]
+    v = path[:, None] + n * radius
+    i, j = np.meshgrid(np.arange(len(path) - 1), np.arange(segments), indexing="ij")
+    p, q = i * segments + j, i * segments + (j + 1) % segments
+    t = np.concatenate([np.stack([p, p + segments, q], -1).reshape(-1, 3), np.stack([q, p + segments, q + segments], -1).reshape(-1, 3)])
+    fan = np.stack([np.zeros(segments - 2, int), np.arange(1, segments - 1), np.arange(2, segments)], 1)
+    t = np.concatenate([t, fan, fan[:, ::-1] + (len(path) - 1) * segments])
+    v, n = v.reshape(-1, 3), n.reshape(-1, 3)
+    if (np.cross(v[t[0, 1]] - v[t[0, 0]], v[t[0, 2]] - v[t[0, 0]]) @ n[t[0, 0]]) < 0:
+        t = t[:, [0, 2, 1]]
+    return v, n, t
+
+
 def text_shape(text, height, font="Helvetica Neue", weight="bold", spacing=0.0):
     """Outlines of a line of text centred on the origin."""
     shapes, x = [], 0.0
     for ch in text:
+        if ch == " ":
+            x += 28
+            continue
         path = TextPath((0, 0), ch, size=100, prop=FontProperties(family=font, weight=weight))
         rings = [Polygon(r) for r in path.to_polygons() if len(r) > 3]
         glyph = Polygon()
         for r in sorted(rings, key=lambda r: -r.area):
             glyph = glyph.symmetric_difference(r.buffer(0))
         shapes.append((glyph, x))
-        x += (path.get_extents().x1 if rings else 30) + 6 + spacing * 100
+        x += path.get_extents().x1 + 6 + spacing * 100
     from shapely.affinity import scale, translate
     joined = unary_union([translate(g, dx) for g, dx in shapes])
     x0, y0, x1, y1 = joined.bounds
@@ -127,15 +152,15 @@ def wheel():
 
 def mirror():
     """Left door mirror, as its own small surface."""
-    c = np.array([.735, 1.075, 1.215])
+    c = np.array([.735, 1.080, 1.290])
 
     def shell(x, y, z):
         u, v, w = (x - c[0]) / .088, (y - c[1]) / .128, (z - c[2]) / .083
         ball = (np.abs(u) ** 2.4 + np.abs(v) ** 3.0 + np.abs(w) ** 2.8) ** (1 / 2.7) - 1
-        arm = smax(np.hypot((x - .765) / 1.6, (z - 1.150 + .10 * (y - .95)) / .8) - .022, np.maximum(.85 - y, y - 1.03), .008)
+        arm = smax(np.hypot((x - .765) / 1.6, (z - 1.225 + .10 * (y - .95)) / .8) - .022, np.maximum(.85 - y, y - 1.03), .008)
         return np.minimum(smax(ball * .085, c[0] - .052 - x, .006), arm)
 
-    s = Surface(shell, (.6, .84, 1.09), (.86, 1.23, 1.33), .008, "gloss")
+    s = Surface(shell, (.6, .84, 1.16), (.86, 1.235, 1.41), .008, "gloss")
     s.paint(lambda p: np.maximum(p[:, 0] - (c[0] - .046), np.maximum(np.abs(p[:, 1] - c[1] - .004) - .105, np.abs(p[:, 2] - c[2]) - .062)), "mirror", .003)
     return s.parts()
 
