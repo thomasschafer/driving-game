@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { float, Fn, interleavedGradientNoise, Loop, mix, mrt, normalView, output, pass, renderOutput, screenCoordinate, screenUV, uniform, vec2, vec3, vec4, velocity } from 'three/tsl';
+import { float, Fn, interleavedGradientNoise, Loop, mix, mrt, normalView, output, pass, renderOutput, screenCoordinate, screenUV, textureSize, uniform, vec2, vec3, vec4, velocity } from 'three/tsl';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { traa } from 'three/addons/tsl/display/TRAANode.js';
@@ -9,6 +9,16 @@ export interface Pipeline {
   /** Follow the brightness of the scene, as a camera would. */
   meter(dt: number): void;
 }
+
+/** Bring back edges softened by anti-aliasing and upscaling, without ringing: never past the brightest or darkest neighbour. */
+const crisp = Fn(([image]: [THREE.TextureNode]) => {
+  const pixel = vec2(1).div(vec2(textureSize(image, 0)));
+  const at = (x: number, y: number) => image.sample(screenUV.add(pixel.mul(vec2(x, y)))).rgb;
+  const [middle, left, right, up, down] = [at(0, 0), at(-1, 0), at(1, 0), at(0, -1), at(0, 1)];
+  const low = middle.min(left).min(right).min(up).min(down);
+  const high = middle.max(left).max(right).max(up).max(down);
+  return middle.add(middle.mul(4).sub(left).sub(right).sub(up).sub(down).mul(0.22)).clamp(low, high);
+});
 
 const BLUR_TAPS = 9;
 /** Share of each frame that the shutter is open. */
@@ -82,7 +92,8 @@ export function createPipeline(renderer: THREE.WebGPURenderer, scene: THREE.Scen
   const steady = traa(lit, depth, scenePass.getTextureNode('velocity'), camera);
   // The check for newly uncovered pixels assumes only the camera moves, so it would throw away the player's car every frame.
   steady.depthThreshold = 1;
-  const moving = effects ? shutter((steady as unknown as { getTextureNode(): THREE.TextureNode }).getTextureNode(), scenePass.getTextureNode('velocity')) : steady.rgb;
+  const history = (steady as unknown as { getTextureNode(): THREE.TextureNode }).getTextureNode();
+  const moving = effects ? shutter(history, scenePass.getTextureNode('velocity')) : crisp(history);
   const image = effects ? moving.add(bloom(steady.min(24), 0.10, 0.45, 1.6).rgb) : moving;
 
   const exposure = uniform(EXPOSURE);
