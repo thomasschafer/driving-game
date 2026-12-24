@@ -1012,10 +1012,22 @@ def front(batch, a, b, ground, eaves, ridge, deep, style, sign, seed, ends=(True
     has_full_shop = style.shop is not None and style.shop_span is None
     has_part_shop = style.shop is not None and style.shop_span is not None
     is_bank = style.ground_piers is not None and style.ground_piers.get("kind") == "bank"
-    shop_height = min(3.45, eaves - (.4 if style.floors == 0 else 2.2)) if (has_full_shop or has_part_shop or is_bank) else 0
+    # Heal low LIDAR eaves dropouts (e.g. awnings or setback roofs) so shopfronts and upper windows keep real scale.
+    if has_full_shop or has_part_shop or is_bank:
+        if style.floors == 0:
+            eaves = max(eaves, 3.85)
+        else:
+            needed = 3.25 + style.floors * 2.45
+            if eaves < needed and ridge > eaves + 1.5:
+                eaves = min(ridge - 1.1, max(eaves, 3.25 + style.floors * 2.55))
+            eaves = max(eaves, 5.45 if ridge >= 6.2 else 3.85)
+        ridge = max(ridge, eaves + .45)
+    shop_height = min(3.45, max(2.95, eaves - (.45 if style.floors == 0 else 2.2))) if (has_full_shop or has_part_shop or is_bank) else 0
     first = shop_height + .16 if (has_full_shop or is_bank) else (shop_height + .16 if has_part_shop else 0)
     bays = style.bays or max(1, round(width / 2.35))
     storeys = style.floors if (has_full_shop or has_part_shop or is_bank) else (style.floors + 1)
+    if (has_full_shop or has_part_shop or is_bank) and storeys > 0 and (eaves - first) / storeys < 1.85:
+        storeys = max(0, int((eaves - first) / 1.85))
     storey = (eaves - first) / max(storeys, 1) if storeys > 0 else 0
 
     # Flank and back walls, seen where the neighbours are lower or missing.

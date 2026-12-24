@@ -21,10 +21,7 @@ export async function loadStreet(assets: Assets, quality: Quality, surroundings:
   root.matrixWorldAutoUpdate = false;
   const fading: { mesh: THREE.Mesh; sphere: THREE.Sphere; limit: number }[] = [];
   const [town, backdrop, library] = await Promise.all([assets.model('street-town.glb'), assets.model('street-backdrop.glb'), streetMaterials(assets, quality, surroundings)]);
-  const add = ({ scene }: { scene: THREE.Group }) => {
-  scene.updateMatrixWorld(true);
-  scene.traverse((o: THREE.Object3D) => {
-    if (!(o instanceof THREE.Mesh)) return;
+  const prepare = (o: THREE.Mesh) => {
     const name = (o.material as THREE.Material).name;
     const material = library[name];
     if (!material) throw new Error(`No street material called "${name}"`);
@@ -34,21 +31,39 @@ export async function loadStreet(assets: Assets, quality: Quality, surroundings:
     o.castShadow = !NO_SHADOW.has(name);
     o.receiveShadow = true;
     if (DETAIL.has(name) || (!quality.effects && name === 'solid')) o.layers.set(DETAIL_LAYER);
-    o.matrixAutoUpdate = false;
     const limit = VISIBLE_TO[name];
     if (limit === undefined) return;
     const geometry = o.geometry as THREE.BufferGeometry;
     geometry.computeBoundingSphere();
     fading.push({ mesh: o, sphere: geometry.boundingSphere!.clone().applyMatrix4(o.matrixWorld), limit: limit * quality.detailRange });
-  });
-  root.add(scene);
   };
-  add(town);
-  add(backdrop);
+  const pieces = ({ scene }: { scene: THREE.Group }) => {
+    scene.updateMatrixWorld(true);
+    const meshes: THREE.Mesh[] = [];
+    scene.traverse((o: THREE.Object3D) => {
+      if (o instanceof THREE.Mesh) meshes.push(o);
+    });
+    return meshes;
+  };
+  const place = (mesh: THREE.Mesh) => {
+    // The root is never moved, so each mesh can keep the position it was loaded with.
+    mesh.matrix.copy(mesh.matrixWorld);
+    mesh.matrixAutoUpdate = false;
+    prepare(mesh);
+    root.add(mesh);
+  };
+  for (const mesh of [...pieces(town), ...pieces(backdrop)]) place(mesh);
   return {
     root,
     async loadRest() {
-      for (const section of LATER) add(await assets.model(`street-${section}.glb`));
+      for (const section of LATER) {
+        const meshes = pieces(await assets.model(`street-${section}.glb`));
+        // A few at a time, so that sending them to the graphics card doesn't hold up the drive.
+        while (meshes.length) {
+          for (const mesh of meshes.splice(0, 3)) place(mesh);
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+        }
+      }
     },
     update(camera) {
       for (const { mesh, sphere, limit } of fading) mesh.visible = sphere.center.distanceTo(camera) - sphere.radius < limit;

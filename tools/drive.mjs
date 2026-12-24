@@ -5,7 +5,7 @@ const [at, script, out] = process.argv.slice(2);
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
 const page = await browser.newPage({ viewport: { width: 1512, height: 850 }, deviceScaleFactor: 2 });
 page.on('console', (m) => m.type() === 'error' && console.log('error', m.text().slice(0, 300)));
-await page.goto(`http://localhost:${process.env.PORT ?? 5173}/?s=${at}`);
+await page.goto(`http://localhost:${process.env.PORT ?? 5173}/?s=${at}${process.env.ROAD ? `&road=${process.env.ROAD}` : ""}`);
 await page.waitForFunction(() => Number(document.documentElement.dataset.frames) > 60, null, { timeout: 90000 });
 await page.evaluate(() => {
   window.times = [];

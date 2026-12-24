@@ -6,7 +6,7 @@ from PIL import Image, ImageDraw, ImageFont
 FONTS = [("/System/Library/Fonts/Supplemental/Georgia.ttf", 0), ("/System/Library/Fonts/Supplemental/Georgia Bold.ttf", 0), ("/System/Library/Fonts/Supplemental/Futura.ttc", 0),
          ("/System/Library/Fonts/HelveticaNeue.ttc", 1), ("/System/Library/Fonts/Supplemental/GillSans.ttc", 0), ("/System/Library/Fonts/Supplemental/Baskerville.ttc", 0),
          ("/System/Library/Fonts/Optima.ttc", 0), ("/System/Library/Fonts/Avenir Next.ttc", 0), ("/System/Library/Fonts/Supplemental/Times New Roman.ttf", 0)]
-SIZE, LINE = 2048, 62
+SIZE, LINE = 2048, 54
 
 # Reserved bottom-right block for the seamless Flemish-bond header tile (384 px + 12 px wrapped bleed border).
 DIAPER_INNER, DIAPER_PAD = 384, 12
@@ -88,6 +88,10 @@ def get_text(text, font_idx=1):
     if key not in texts:
         raise ValueError(f"Hanging-sign text not packed in atlas: {key!r}")
     return texts[key]
+
+
+def get_building_sign(key):
+    return _require_registry().get("buildings", {}).get(key)
 
 
 def _make_diaper_tile():
@@ -274,16 +278,18 @@ def atlas(names, path):
 
     cached = {}
 
-    def put(text, number):
-        key = (text, number % len(FONTS))
+    def put(text, number, pt_override=None):
+        key = (text, number % len(FONTS), pt_override)
         if key in cached:
             return cached[key]
         file, index = FONTS[key[1]]
         lines = text.split("\n")
         if len(lines) == 1:
-            font = ImageFont.truetype(file, 50, index=index)
+            pt = pt_override or 44
+            h = int(pt * 1.24) if pt_override else LINE
+            font = ImageFont.truetype(file, pt, index=index)
             l, t, r, b = draw.textbbox((0, 0), text, font=font)
-            w, h = r - l + 8, LINE
+            w = r - l + 8
             px, py = place(w, h)
             a, d = font.getmetrics()
             draw.text((px + 4 - l, py + (h - a - d) / 2), text, font=font, fill=255)
@@ -311,6 +317,10 @@ def atlas(names, path):
         if key in EXTRA_PARTS:
             out[key]["parts"] = {slot: put(t, n) for slot, (t, n) in EXTRA_PARTS[key].items()}
 
+    # Pack suburban shop, pub, station and church names from houses.py.
+    from houses import sign_names as suburban_sign_names
+    buildings = {key: put(text, number, pt_override=36) for key, (text, number) in suburban_sign_names().items()}
+
     # Pack hanging-sign lettering and trade/heraldic icons into the remaining atlas space.
     hanging_texts = {}
     for text, f_idx in _collect_hanging_texts():
@@ -318,10 +328,10 @@ def atlas(names, path):
 
     icons = {}
     for icon_name in ICONS:
-        im = _draw_icon(icon_name, 96)
-        px, py = place(96, 96)
+        im = _draw_icon(icon_name, 84)
+        px, py = place(84, 84)
         image.paste(im, (px, py))
-        icons[icon_name] = dict(uv=(px / SIZE, 1 - (py + 96) / SIZE, (px + 96) / SIZE, 1 - py / SIZE), aspect=1.0)
+        icons[icon_name] = dict(uv=(px / SIZE, 1 - (py + 84) / SIZE, (px + 84) / SIZE, 1 - py / SIZE), aspect=1.0)
 
     # Paste seamless Flemish-bond diaper tile into the reserved bottom-right corner.
     dx0, dy0 = SIZE - DIAPER_BOX, SIZE - DIAPER_BOX
@@ -334,7 +344,7 @@ def atlas(names, path):
     )
 
     _REGISTRY.clear()
-    _REGISTRY.update(diaper=dict(uv=diaper_uv, tile=DIAPER_TILE_M), icons=icons, texts=hanging_texts)
+    _REGISTRY.update(diaper=dict(uv=diaper_uv, tile=DIAPER_TILE_M), icons=icons, texts=hanging_texts, buildings=buildings)
 
     white = Image.new("RGB", (SIZE, SIZE), (255, 255, 255))
     white.putalpha(image)
