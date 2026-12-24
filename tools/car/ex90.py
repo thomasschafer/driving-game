@@ -17,11 +17,11 @@ def curve(points, smooth=False):
 
 
 # Heights and widths are measured from photos with photos.py. First, half-width along the car and how it changes with height.
-plan = curve([(-2.7, .945), (-2.3, .966), (-1.5, .982), (-.6, .974), (.4, .970), (1.45, .982), (1.9, .968), (2.45, .925)])
+plan = curve([(-2.7, .80), (-2.45, .845), (-2.2, .888), (-1.95, .930), (-1.7, .960), (-1.4, .974), (-.6, .970), (.4, .966), (1.45, .974), (1.8, .955), (2.1, .915), (2.45, .85)])
 flank = curve([(.15, -.10), (.24, -.062), (.32, -.042), (.41, -.028), (.50, -.014), (.60, -.006), (.72, -.002), (.82, 0), (.91, -.012),
                (1.0, -.032), (1.10, -.066), (1.17, -.098), (1.215, -.127), (1.26, -.168), (1.32, -.225), (1.45, -.33)])
 # The scooped lower doors: hollow above the crease at 0.6 m, which catches the light.
-scoop = curve([(.38, 0), (.50, -.004), (.575, .002), (.605, .000), (.635, -.010), (.70, -.026), (.78, -.018), (.88, -.004), (.95, 0)])
+scoop = curve([(.38, 0), (.50, -.004), (.575, .002), (.605, .000), (.640, -.009), (.70, -.021), (.78, -.015), (.88, -.004), (.95, 0)])
 bonnet = curve([(-3, 1.30), (.2, 1.29), (.7, 1.255), (.95, 1.212), (1.2, 1.176), (1.5, 1.130), (1.8, 1.068), (2.05, 1.002), (2.2, .955), (2.31, .905), (2.40, .82), (2.5, .70)])
 nose = curve([(.15, 2.20), (.24, 2.29), (.32, 2.365), (.40, 2.398), (.52, 2.398), (.64, 2.388), (.70, 2.372), (.80, 2.350), (.88, 2.330), (.96, 2.27), (1.1, 2.1)])
 nose_plan = curve([(0, 0), (.3, .015), (.43, .042), (.5, .066), (.6, .132), (.7, .222), (.8, .312), (.88, .378), (.93, .435), (.98, .54), (1.02, .70)])
@@ -31,7 +31,7 @@ tail_plan = curve([(0, 0), (.3, .012), (.45, .033), (.6, .087), (.7, .140), (.8,
 # Cabin.
 roof = curve([(-2.6, 1.585), (-2.44, 1.618), (-2.18, 1.664), (-1.85, 1.704), (-1.45, 1.727), (-.85, 1.737), (-.3, 1.728), (.1, 1.698), (.35, 1.655), (.7, 1.56)])
 cabin_side = curve([(1.0, .895), (1.15, .872), (1.25, .845), (1.42, .788), (1.54, .740), (1.62, .702), (1.69, .655), (1.76, .59)])
-cabin_plan = curve([(-2.6, -.095), (-2.3, -.072), (-1.9, -.048), (-1.4, -.018), (-.9, -.002), (-.4, 0), (.3, -.012), (.8, -.045), (1.2, -.09)])
+cabin_plan = curve([(-2.6, -.155), (-2.3, -.118), (-2.0, -.080), (-1.6, -.038), (-1.2, -.012), (-.7, 0), (-.2, 0), (.3, -.012), (.8, -.045), (1.2, -.09)])
 screen = curve([(1.0, 1.34), (1.12, 1.175), (1.19, 1.075), (1.35, .860), (1.45, .715), (1.54, .575), (1.62, .425), (1.69, .24), (1.75, .0)])
 back_glass = curve([(1.1, -2.62), (1.257, -2.530), (1.34, -2.480), (1.45, -2.408), (1.56, -2.328), (1.63, -2.272), (1.74, -2.18)])
 
@@ -42,7 +42,7 @@ def wheel_distance(x, z):
 
 def lower_body(x, y, z):
     a = np.abs(y)
-    lip = .012 * np.exp(-(((wheel_distance(x, z) - ARCH) / .05) ** 2)) * (z > .1)
+    lip = .010 * np.exp(-(((wheel_distance(x, z) - ARCH) / .05) ** 2)) * (z > .1)
     doors = np.clip((1.02 - np.abs(x + .02)) / .28, 0, 1)
     side = a - (plan(x) + flank(z) + lip + scoop(z) * doors * doors * (3 - 2 * doors))
     top = z - (bonnet(x) - .085 * a ** 2 + .028 * np.exp(-(((a - .70) / .15) ** 2)) * np.clip((x - .7) / .6, 0, 1))
@@ -100,6 +100,15 @@ def poly(points, r=0.0):
 
 def line(points, w):
     return lambda q: polyline_sdf(q, points, w)
+
+
+def soften(points, times=3):
+    """Round a line's corners by cutting them, keeping its ends."""
+    p = np.array(points, float)
+    for _ in range(times):
+        q, r = p[:-1] * .75 + p[1:] * .25, p[:-1] * .25 + p[1:] * .75
+        p = np.concatenate([p[:1], np.stack([q, r], 1).reshape(-1, 2)[1:-1], p[-1:]])
+    return p
 
 
 def mirrored(points):
@@ -182,9 +191,9 @@ def build(cell):
     s.paint(rear(poly(PILLAR_LAMP)), "lamp_dark", .003, ("paint", "gloss"))
     s.paint(rear(lambda q: np.maximum(polygon_sdf(q, PILLAR_LAMP) + .004, np.abs((q[:, 1] - 1.239) / .0377 % 1 - .5) * .0377 - .0110)), "tail_glow", .006, ("lamp_dark",))
     s.paint(rear(poly(STRIP)), "gloss", .012, PAINT)
-    s.paint(rear(poly(TAIL_LAMP, .006), -2.325), "lamp_dark", .003, PAINT)
-    s.paint(rear(line(TAIL_GLOW, .023), -2.34), "tail_glow", .010, ("lamp_dark",))
-    s.paint(rear(line(TAIL_GLOW_INNER, .007), -2.34), "tail_glow", .010, ("lamp_dark",))
+    s.paint(rear(poly(TAIL_LAMP, .006), -2.31), "lamp_dark", .003, PAINT)
+    s.paint(rear(line(soften(TAIL_GLOW), .021), -2.30), "tail_glow", .010, ("lamp_dark",))
+    s.paint(rear(line(soften(TAIL_GLOW_INNER), .006), -2.30), "tail_glow", .010, ("lamp_dark",))
     s.paint(rear(poly(PLATE_RECESS, .012)), "satin", .018, PAINT)
     s.paint(rear(poly(REFLECTOR, .006)), "reflector", .004, PAINT)
     s.paint(rear(lambda q: np.abs(q[:, 1] - .435 - .035 * np.clip((q[:, 0] - .45) / .4, 0, 1) ** 2) - .010, -2.05), "gloss", .012, ("satin",))

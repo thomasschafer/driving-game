@@ -59,11 +59,22 @@ def assemble(cell):
     add("plate_front", P.moved(P.flat(plate), P.frame((0, 1, 0), (-.02, 0, 1), (2.385, 0, .505))))
     for label, frame, depth in (("plate_text", P.frame((0, -1, 0), (.06, 0, 1), (-2.5925, 0, .6255)), .0006), ("plate_text", P.frame((0, 1, 0), (-.02, 0, 1), (2.3895, 0, .5045)), .0006)):
         add(label, P.moved(P.flat(P.extrude(P.text_shape("EX90 EVS", .079, "DIN Condensed", "bold", .10), depth)), frame))
-    emblem = P.frame((0, 1, 0), (-.05, 0, 1), (2.345, 0, .808))
-    disc = P.lathe([(.082, -.02), (.082, .004), (.079, .007), (.0001, .008)], 48)
-    ring = P.lathe([(.086, -.02), (.086, .006), (.083, .009), (.080, .006)], 48)
+    # The badge sits upright on the nose, with its slash running up to the left as you face it.
+    def nose_at(y, z):
+        lo, hi = 1.5, 2.6
+        for _ in range(40):
+            mid = (lo + hi) / 2
+            lo, hi = (mid, hi) if body(np.array([mid]), np.array([y]), np.array([z]))[0] < 0 else (lo, mid)
+        return lo
+
     stand = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, 1, 0, 0], [0, 0, 0, 1]], float)
-    add("gloss", P.moved(disc, emblem @ stand)), add("chrome", P.moved(ring, emblem @ stand))
+    emblem = P.frame((0, 1, 0), (nose_at(0, .84) - nose_at(0, .75), 0, .09), (nose_at(0, .796), 0, .796)) @ stand
+    add("gloss", P.moved(P.lathe([(.064, -.02), (.064, .006), (.061, .009), (.0001, .010)], 48), emblem))
+    add("chrome", P.moved(P.lathe([(.071, -.02), (.071, .009), (.068, .012), (.064, .010), (.064, .004)], 48), emblem))
+    add("chrome", P.moved(P.flat(P.extrude(P.text_shape("VOLVO", .017, "Rockwell", "bold", .25), .002)), emblem @ np.linalg.inv(stand) @ np.array([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, .0095], [0, 0, 0, 1]])))
+    slash = np.array([(nose_at(y, z) + .001, y, z) for y, z in zip(np.linspace(-.262, .205, 14), np.linspace(.712, .880, 14))])
+    for part in (slash[:6], slash[8:]):
+        add("chrome", P.tube(part, .0055, 8))
     # Wiper: a pivot low on the right of the window with its arm lying along the bottom edge.
     arm = P.extrude(P.Polygon([(-.05, -.020), (.02, -.024), (.44, -.004), (.44, .012), (.02, .024), (-.05, .022)]), .022)
     add("trim", P.moved(P.flat(arm), P.frame((0, -1, -.03), (.50, 0, 1), (-2.507, .02, 1.292))))
