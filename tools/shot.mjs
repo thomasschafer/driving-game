@@ -1,5 +1,5 @@
 // Screenshots of the running game from fixed viewpoints: node tools/shot.mjs OUTDIR [view,view...] [WIDTHxHEIGHT]
-// Needs `npm run dev`. Also prints console errors and the average frame time.
+// Needs `npm run dev`, or another server with PORT set. Also prints console errors and the average frame time.
 import { chromium } from 'playwright';
 
 // Metres along the main road from Bridge Road; negative faces back the way.
@@ -15,7 +15,7 @@ for (const name of list.split(',')) {
   const [road, place] = name.includes(':') ? name.split(':') : ['', name];
   const at = VIEWS[place] ?? Number(place);
   if (!Number.isFinite(at)) throw new Error(`Unknown view ${name}`);
-  await page.goto(`http://localhost:5173/?still&ratio=1${road ? `&road=${road}` : ''}&s=${at}`);
+  await page.goto(`http://localhost:${process.env.PORT ?? 5173}/?still&ratio=1${road ? `&road=${road}` : ''}&s=${at}`);
   await page.waitForFunction(() => Number(document.documentElement.dataset.frames) > 40 || !document.getElementById('message').hidden && !/Loading/.test(document.getElementById('message').textContent), null, { timeout: 90000 });
   await page.waitForFunction(() => document.documentElement.dataset.complete === 'yes', null, { timeout: 90000 });
   await page.waitForTimeout(700);
