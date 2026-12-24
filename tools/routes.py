@@ -49,13 +49,21 @@ class Network:
 
 
 def lines(world):
-    """{section: centre line}. Sections are separate files, streamed in as needed; each starts where another ends."""
+    """
+    {section: centre line}. Sections are separate files, streamed in as needed. Together they make a figure of eight: the
+    town's one-way circuit (town, flambard), joined by link to the way out to Farncombe and back (wey, farncombe, nightingale).
+    """
     town, roads = route(world), Network(world)
     station, junction = (518.0, 1290.0), (255.9, 1211.9)
     wey = roads.path(town.coords[0], (320, 330), (640, 470))
     meadrow = roads.path(wey.coords[-1], station)
-    back = roads.path(junction, wey.interpolate(330).coords[0])
-    return {"town": town, "wey": wey, "farncombe": meadrow, "nightingale": back}
+    corner = meadrow.coords[int(np.argmin([np.hypot(x - 450, y - 1170) for x, y in meadrow.coords]))]
+    back = roads.path(corner, junction, wey.interpolate(330).coords[0])
+    # From the end of the High Street, along Flambard Way, and up Wharf Street to where it started.
+    flambard = roads.path(town.coords[-1], (-260, -145), (217, -22), (161, 19))
+    # Flambard Way carries on past Wharf Street to Bridge Road.
+    link = roads.path((217, -22), (355, 143), (307, 191))
+    return {"town": town, "flambard": flambard, "link": link, "wey": wey, "farncombe": meadrow, "nightingale": back}
 
 
 def everything(sections):

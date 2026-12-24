@@ -6,7 +6,7 @@ import { describe, report } from './report';
 declare const __ASSET_SIZES__: Record<string, number>;
 
 /** Parts of the street that load once the player is driving, in this order. */
-export const LATER = ['wey', 'nightingale', 'farncombe'] as const;
+export const LATER = ['flambard', 'link', 'wey', 'nightingale', 'farncombe'] as const;
 
 const AT_ONCE = 5;
 MeshoptDecoder.useWorkers(2);
