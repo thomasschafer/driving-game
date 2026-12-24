@@ -9,10 +9,12 @@ export interface GroundMeta {
   readonly rows: number;
   readonly zMin: number;
   readonly zScale: number;
+  /** Pavements stand this far above the road, on a finer grid from the same corner. */
+  readonly kerb: { readonly height: number; readonly cell: number; readonly cols: number; readonly rows: number };
   /** Wall segments as [x1, y1, x2, y2]. */
   readonly walls: readonly (readonly [number, number, number, number])[];
-  /** The main road, as [x, y] points from Bridge Road to Church Street. */
-  readonly route: readonly (readonly [number, number])[];
+  /** The driven roads' centre lines, as [x, y] points. */
+  readonly routes: Readonly<Record<string, readonly (readonly [number, number])[]>>;
   readonly spawn: { readonly x: number; readonly y: number; readonly heading: number };
 }
 
@@ -21,9 +23,13 @@ const BUCKET = 8;
 export class Ground {
   private readonly buckets = new Map<number, (readonly [number, number, number, number])[]>();
 
-  constructor(readonly meta: GroundMeta, private readonly heights: Uint16Array) {
+  /** `raised` has a 1 for each cell of pavement. */
+  constructor(readonly meta: GroundMeta, private readonly heights: Uint16Array, private readonly raised: Uint8Array) {
     if (heights.length !== meta.cols * meta.rows) {
       throw new Error(`Ground heights have ${heights.length} cells, expected ${meta.cols * meta.rows}`);
+    }
+    if (raised.length !== meta.kerb.cols * meta.kerb.rows) {
+      throw new Error(`The kerb map has ${raised.length} cells, expected ${meta.kerb.cols * meta.kerb.rows}`);
     }
     for (const wall of meta.walls) {
       const [x1, y1, x2, y2] = wall;
@@ -39,21 +45,15 @@ export class Ground {
   }
 
   static async load(assets: Assets): Promise<Ground> {
-    const [meta, heights] = await Promise.all([assets.json<GroundMeta>('ground.json'), assets.bytes('ground.bin')]);
-    return new Ground(meta, new Uint16Array(heights));
+    const [meta, heights, raised] = await Promise.all([assets.json<GroundMeta>('ground.json'), assets.bytes('ground.bin'), assets.mask('kerb.png')]);
+    return new Ground(meta, new Uint16Array(heights), raised);
   }
 
-  /** Height above sea level, bilinearly interpolated and clamped at the edges. */
+  /** Height above sea level, clamped at the edges. */
   height(x: number, y: number): number {
-    const { x0, y0, cell, cols, rows, zMin, zScale } = this.meta;
-    const u = Math.min(Math.max((x - x0) / cell, 0), cols - 1.001);
-    const v = Math.min(Math.max((y - y0) / cell, 0), rows - 1.001);
-    const i = Math.floor(u);
-    const j = Math.floor(v);
-    const at = (c: number, r: number) => this.heights[r * cols + c]!;
-    const low = at(i, j) + (at(i + 1, j) - at(i, j)) * (u - i);
-    const high = at(i, j + 1) + (at(i + 1, j + 1) - at(i, j + 1)) * (u - i);
-    return zMin + (low + (high - low) * (v - j)) * zScale;
+    const { x0, y0, cell, cols, rows, zMin, zScale, kerb } = this.meta;
+    const ground = zMin + bilinear(this.heights, cols, rows, (x - x0) / cell, (y - y0) / cell) * zScale;
+    return ground + bilinear(this.raised, kerb.cols, kerb.rows, (x - x0) / kerb.cell, (y - y0) / kerb.cell) * kerb.height;
   }
 
   /** Walls that might touch a circle of up to one bucket's radius. */
@@ -75,4 +75,15 @@ export class Ground {
   private key(i: number, j: number): number {
     return (i + 32768) * 65536 + (j + 32768);
   }
+}
+
+function bilinear(grid: Uint16Array | Uint8Array, cols: number, rows: number, across: number, up: number): number {
+  const u = Math.min(Math.max(across, 0), cols - 1.001);
+  const v = Math.min(Math.max(up, 0), rows - 1.001);
+  const i = Math.floor(u);
+  const j = Math.floor(v);
+  const at = (c: number, r: number) => grid[r * cols + c]!;
+  const low = at(i, j) + (at(i + 1, j) - at(i, j)) * (u - i);
+  const high = at(i, j + 1) + (at(i + 1, j + 1) - at(i, j + 1)) * (u - i);
+  return low + (high - low) * (v - j);
 }

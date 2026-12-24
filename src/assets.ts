@@ -5,6 +5,9 @@ import { describe, report } from './report';
 
 declare const __ASSET_SIZES__: Record<string, number>;
 
+/** Parts of the street that load once the player is driving, in this order. */
+export const LATER = ['wey', 'nightingale', 'farncombe'] as const;
+
 const AT_ONCE = 5;
 const ATTEMPTS = 4;
 
@@ -22,10 +25,11 @@ export class Assets {
    */
   constructor(private readonly base: string, private readonly small: boolean, carModel: string, private readonly onProgress: (share: number) => void) {
     for (const [file, size] of Object.entries(__ASSET_SIZES__)) {
+      const later = LATER.some((section) => file === `street-${section}.glb`);
       const otherCar = /^ex90.*\.glb$/.test(file) && file !== carModel;
       const isSmall = file.startsWith('textures/small/');
       const otherSize = file.endsWith('.webp') && isSmall !== small;
-      if (!otherCar && !otherSize) this.total += size;
+      if (!later && !otherCar && !otherSize) this.total += size;
     }
   }
 
@@ -48,6 +52,22 @@ export class Assets {
     map.colorSpace = colour ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     map.needsUpdate = true;
     return map;
+  }
+
+  /** A black and white image as one byte per pixel, 1 where it's white, starting from the top left. */
+  async mask(file: string): Promise<Uint8Array> {
+    const bitmap = await createImageBitmap(new Blob([await this.bytes(file)], { type: 'image/png' }));
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    if (!context) throw new Error('Could not get a 2D canvas to read the kerb map');
+    context.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+    const out = new Uint8Array(data.length / 4);
+    for (let i = 0; i < out.length; i++) out[i] = data[i * 4]! > 127 ? 1 : 0;
+    return out;
   }
 
   bytes(file: string): Promise<ArrayBuffer> {

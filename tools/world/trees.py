@@ -61,6 +61,35 @@ def leaf_texture(path, size=1024, seed=5):
     Image.fromarray(np.concatenate([np.clip(rgb, 0, 255), alpha * 255], 2).astype("u1"), "RGBA").save(path, quality=90, method=6, exact=True)
 
 
+def hedge_texture(folder, size=512, seed=8):
+    """Clipped hedge, seamless and 1 m square: hedge_c.webp and hedge_n.webp."""
+    rng, k = random.Random(seed), 2
+    s = size * k
+    colour, height = Image.new("RGB", (s, s), (12, 16, 7)), Image.new("L", (s, s), 0)
+    paint, relief = ImageDraw.Draw(colour), ImageDraw.Draw(height)
+    count = 5200
+    for i in range(count):
+        depth = i / count
+        x, y, a = rng.uniform(0, s), rng.uniform(0, s), rng.uniform(0, 2 * np.pi)
+        long, wide = s * rng.uniform(.022, .036), s * rng.uniform(.010, .016)
+        along, across = np.array([np.cos(a), np.sin(a)]), np.array([-np.sin(a), np.cos(a)])
+        base = np.array(rng.choice(GREENS)) * (.28 + .75 * depth) * rng.uniform(.8, 1.2)
+        for dx in (-s, 0, s):
+            for dy in (-s, 0, s):
+                c = np.array([x + dx, y + dy])
+                if not (-long < c[0] < s + long and -long < c[1] < s + long):
+                    continue
+                for side, light in ((1, 1.1), (-1, .85)):
+                    paint.polygon([tuple(c - along * long), tuple(c + across * wide * side), tuple(c + along * long)], fill=tuple(np.clip(base * light, 0, 255).astype(int)))
+                relief.polygon([tuple(c - along * long), tuple(c + across * wide), tuple(c + along * long), tuple(c - across * wide)], fill=int(60 + 190 * depth))
+    colour.resize((size, size), Image.LANCZOS).save(folder / "hedge_c.webp", quality=88, method=6)
+    z = ndimage.gaussian_filter(np.asarray(height.resize((size, size), Image.LANCZOS)).astype(float), 1, mode="wrap") / 255 * 14
+    gx, gy = (np.roll(z, -1, 1) - np.roll(z, 1, 1)) / 2, (np.roll(z, -1, 0) - np.roll(z, 1, 0)) / 2
+    n = np.stack([-gx, gy, np.ones_like(z)], 2)
+    n /= np.linalg.norm(n, axis=2, keepdims=True)
+    Image.fromarray((n * 127.5 + 127.5).astype("u1")).save(folder / "hedge_n.webp", quality=88, method=6)
+
+
 def limb(out, a, b, ra, rb, sides=7):
     d = (b - a) / np.linalg.norm(b - a)
     x = np.cross(d, [0, 0, 1.] if abs(d[2]) < .9 else [1., 0, 0])
@@ -122,6 +151,7 @@ def build(world, line, height, root, blocked):
     import shapely
     assets = root / "public" / "assets"
     leaf_texture(assets / "textures" / "leaves.webp")
+    hedge_texture(assets / "textures")
     nodes = [dict(name=f"near{i}", parts=tree(i, 1000, .115)) for i in range(3)] + [dict(name=f"far{i}", parts=tree(10 + i, 64, .27, False)) for i in range(2)]
     raw = root / "out" / "trees_raw.glb"
     raw.parent.mkdir(exist_ok=True)

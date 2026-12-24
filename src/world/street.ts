@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import type { Assets } from '../assets';
+import { type Assets, LATER } from '../assets';
 import type { Quality } from '../quality';
 import { DETAIL_LAYER } from '../render/layers';
 import { streetMaterials } from './materials';
@@ -9,14 +9,18 @@ const VISIBLE_TO: Record<string, number> = { inside: 75, lamp: 90, sign: 130, ma
 
 export interface Street {
   readonly root: THREE.Group;
+  /** Load the rest of the drive, piece by piece. */
+  loadRest(): Promise<void>;
   /** Hide details too far from the camera to see. */
   update(camera: THREE.Vector3): void;
 }
 
 /** Load the street model and give each surface its material. */
 export async function loadStreet(assets: Assets, quality: Quality, surroundings: THREE.Texture): Promise<Street> {
-  const [{ scene }, library] = await Promise.all([assets.model('street.glb'), streetMaterials(assets, quality, surroundings)]);
+  const root = new THREE.Group();
   const fading: { mesh: THREE.Mesh; sphere: THREE.Sphere; limit: number }[] = [];
+  const [town, backdrop, library] = await Promise.all([assets.model('street-town.glb'), assets.model('street-backdrop.glb'), streetMaterials(assets, quality, surroundings)]);
+  const add = ({ scene }: { scene: THREE.Group }) => {
   scene.updateMatrixWorld(true);
   scene.traverse((o: THREE.Object3D) => {
     if (!(o instanceof THREE.Mesh)) return;
@@ -36,8 +40,15 @@ export async function loadStreet(assets: Assets, quality: Quality, surroundings:
     geometry.computeBoundingSphere();
     fading.push({ mesh: o, sphere: geometry.boundingSphere!.clone().applyMatrix4(o.matrixWorld), limit: limit * quality.detailRange });
   });
+  root.add(scene);
+  };
+  add(town);
+  add(backdrop);
   return {
-    root: scene,
+    root,
+    async loadRest() {
+      for (const section of LATER) add(await assets.model(`street-${section}.glb`));
+    },
     update(camera) {
       for (const { mesh, sphere, limit } of fading) mesh.visible = sphere.center.distanceTo(camera) - sphere.radius < limit;
     },
@@ -46,4 +57,4 @@ export async function loadStreet(assets: Assets, quality: Quality, surroundings:
 
 /** Too small to matter in reflections or shadows. */
 const DETAIL = new Set(['inside', 'lamp', 'sign', 'marking', 'shopglass', 'lantern', 'under']);
-const NO_SHADOW = new Set(['shopglass', 'lamp', 'sign', 'marking', 'under', 'field', 'asphalt', 'setts', 'grass', 'asphalt_old']);
+const NO_SHADOW = new Set(['shopglass', 'lamp', 'sign', 'marking', 'under', 'field', 'asphalt', 'setts', 'grass', 'asphalt_old', 'water']);

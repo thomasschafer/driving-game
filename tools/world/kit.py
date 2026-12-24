@@ -124,7 +124,7 @@ class Frame:
 def polygons(shape):
     """Every polygon in a shape, however deeply it's nested in collections."""
     if shape.geom_type == "Polygon":
-        return [shape]
+        return [] if shape.is_empty else [shape]
     return [p for g in getattr(shape, "geoms", []) for p in polygons(g)]
 
 

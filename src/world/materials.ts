@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { attribute, Fn, fract, mix, mx_noise_float, normalView, pmremTexture, positionViewDirection, positionWorld, step, texture, uv, vec2, vec3 } from 'three/tsl';
+import { attribute, cameraViewMatrix, Fn, fract, mix, mx_noise_float, normalView, pmremTexture, positionViewDirection, positionWorld, step, texture, time, uv, vec2, vec3 } from 'three/tsl';
 import type { Assets } from '../assets';
 import type { Quality } from '../quality';
 
@@ -139,12 +139,23 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   marking.polygonOffsetFactor = -1;
   // Paint worn away in patches.
   marking.colorNode = tint.rgb.mul(mx_noise_float(positionWorld.mul(6)).mul(0.35).add(0.8));
+  const hedge = plain(0.8);
+  const [hedgeColour, hedgeNormal] = await Promise.all([load('hedge_c', true), load('hedge_n', false)]);
+  hedge.colorNode = texture(hedgeColour, uv()).rgb.mul(tint.rgb).mul(mx_noise_float(positionWorld.mul(0.8)).mul(0.25).add(0.95));
+  hedge.normalMap = hedgeNormal;
+  // The Wey is slow and green-brown, with just enough ripple to break up what it reflects.
+  const water = new THREE.MeshPhysicalNodeMaterial({ roughness: 0.06, metalness: 0, ior: 1.33 });
+  water.colorNode = vec3(0.022, 0.030, 0.018);
+  const ripple = (scale: number, speed: number) => mx_noise_float(vec3(positionWorld.x.mul(scale), positionWorld.z.mul(scale), time.mul(speed)));
+  const slope = vec3(ripple(1.6, 0.5).add(ripple(5, 0.9).mul(0.4)), ripple(1.7, 0.45).add(ripple(4.6, 0.8).mul(0.4)), 0).mul(0.035);
+  water.normalNode = vec3(slope.x, 1, slope.y).normalize().transformDirection(cameraViewMatrix);
+
   const under = plain(0.95);
   under.colorNode = vec3(0.06, 0.058, 0.055);
   const field = plain(0.95);
   field.colorNode = mix(vec3(0.045, 0.075, 0.022), vec3(0.09, 0.12, 0.04), mx_noise_float(positionWorld.mul(0.02)).mul(0.5).add(0.5));
   const lantern = plain(0.15);
-  const all: Record<string, THREE.MeshStandardNodeMaterial> = { ...Object.fromEntries(loaded), inside, sign, solid, marking, under, field, lantern };
+  const all: Record<string, THREE.MeshStandardNodeMaterial> = { ...Object.fromEntries(loaded), inside, sign, solid, marking, under, field, lantern, hedge };
   for (const m of Object.values(all)) lit(m);
-  return { ...all, glass: lit(glass, false), shopglass: lit(shopglass, false), lamp };
+  return { ...all, glass: lit(glass, false), water: lit(water, false), shopglass: lit(shopglass, false), lamp };
 }

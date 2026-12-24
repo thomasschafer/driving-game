@@ -1,49 +1,45 @@
-"""Build the street: public/assets/street.glb, ground.bin, ground.json and textures/signs.webp."""
+"""
+Build the world: public/assets/street-*.glb, ground.bin, ground.json, kerb.png, trees.*, parked.json and textures/signs.webp.
+"""
 import json
+import random
 import subprocess
 import sys
 from pathlib import Path
 
 import numpy as np
-from rasterio.features import rasterize
 import rasterio
 import shapely
+from PIL import Image
+from rasterio.features import rasterize
 from scipy import ndimage
-from shapely import STRtree, prepare
-from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
-from shapely.ops import split, substring, unary_union
+from shapely.geometry import Polygon
+from shapely.ops import unary_union
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools" / "world")]
 import glb
+import suburb
+import trees
 from bake import bake, subdivide
 from facade import front
+from frontage import frontages, load
 from furniture import furnish
-from frontage import frontages, load, route
-from kit import Batch, Frame, flat_polygon, polygons
+from ground import FAR, KERB, Layout, Terrain, add_bridges, lay
+from kit import Batch
 from landmarks import LANDMARKS
 from mass import mass
 from parking import blockers, outline, park
+from routes import everything, lines
 from signs import atlas
 from styles import choose
-import trees
 
 ASSETS = ROOT / "public" / "assets"
 ORIGIN = (497050.0, 143850.0)
-NEAR, FAR = 70.0, 230.0       # Metres from the route that get full ground detail, and any detail.
-KERB, CELL = .085, .5
-SETTS_FROM = 205.0            # Block paving starts where the High Street does.
-WIDTHS = {"primary": 6.8, "tertiary": 6.2, "unclassified": 5.2, "residential": 5.0, "service": 3.4, "living_street": 4.5}
-
-
-class Terrain:
-    def __init__(self):
-        data = np.load(ROOT / "data" / "terrain.npz")
-        self.z, self.x0, self.y1 = ndimage.gaussian_filter(data["z"] / 100.0, 1.8), float(data["x0"]), float(data["y1"])
-
-    def __call__(self, p):
-        p = np.atleast_2d(p)
-        return ndimage.map_coordinates(self.z, [self.y1 - p[:, 1] - .5, p[:, 0] - self.x0 - .5], order=1, mode="nearest")
+HEIGHT_CELL, KERB_CELL = 2.0, .5
+WALLS_WITHIN = 60.0
+# Too small or too plain to need extra vertices for the baked light.
+PLAIN = ("plain", "inside", "lamp", "sign", "glass", "shopglass", "metal", "paint", "marking", "lantern", "under", "field", "water", "hedge")
 
 
 class Roofs:
@@ -71,81 +67,6 @@ class Roofs:
         return eaves, float(max(h[k], eaves + .3)), float(np.clip(depth[k], 2.2, 5.5))
 
 
-def ground_surfaces(batch, world, line, height):
-    region = line.buffer(FAR)
-    solid = unary_union([Polygon(b["poly"]) for b in world["buildings"] if Polygon(b["poly"]).distance(line) < FAR])
-    roads = []
-    for r in world["roads"]:
-        kind, tags = r["tags"].get("highway"), r["tags"]
-        if kind not in WIDTHS or tags.get("service") == "parking_aisle" and False:
-            continue
-        path = LineString(r["pts"])
-        if path.distance(line) > FAR:
-            continue
-        wide = WIDTHS[kind] * (.72 if tags.get("oneway") == "yes" and kind != "service" else 1)
-        roads.append(path.buffer(wide / 2, cap_style="round", join_style="round"))
-    main = line.buffer(2.65, cap_style="flat")
-    lanes = unary_union(roads + [main]).buffer(1.2).buffer(-1.2).difference(solid.buffer(.9)).buffer(-.9).buffer(1.8).buffer(-.9).simplify(.03).intersection(region)
-    town = line.buffer(14)
-    walk = unary_union([lanes.buffer(1.9), town]).difference(lanes).difference(solid.buffer(-.4)).intersection(region)
-    setts = lanes.intersection(substring(line, SETTS_FROM, line.length).buffer(9, cap_style="flat"))
-    asphalt = lanes.difference(setts)
-    channel = setts.boundary.intersection(lanes.boundary.buffer(.02)).buffer(.30).intersection(setts)
-    setts = setts.difference(channel)
-    brick = walk.intersection(substring(line, SETTS_FROM - 30, line.length).buffer(16, cap_style="flat"))
-    slabs = walk.difference(brick)
-    greens = unary_union([Polygon(a["pts"]).buffer(0) for a in world["areas"] if a["tags"].get("landuse") in ("grass", "recreation_ground", "village_green", "cemetery", "meadow", "churchyard")
-                          or a["tags"].get("leisure") in ("park", "garden", "pitch", "nature_reserve") or a["tags"].get("natural") in ("scrub", "wood", "grassland")])
-    rest = region.difference(lanes).difference(walk).difference(solid.buffer(-.4))
-    grass = unary_union([rest.intersection(greens), rest.difference(line.buffer(48))])
-    yard = rest.difference(grass)
-    lift = lambda z: (lambda p: height(p) + z)
-    x0, y0, x1, y1 = region.bounds
-    for shape, material, up, angle in ((setts, "setts", 0, .14), (channel, "concrete", 0, .14), (asphalt, "asphalt", 0, 0), (brick, "pavers", KERB, .14), (slabs, "paving", KERB, .14), (yard, "asphalt_old", .02, 0), (grass, "grass", .03, 0)):
-        tree_shapes = polygons(shape)
-        tree = STRtree(tree_shapes)
-        for s in tree_shapes:
-            prepare(s)
-        step = 3.0
-        for x in np.arange(np.floor(x0 / step) * step, x1, step):
-            for y in np.arange(np.floor(y0 / step) * step, y1, step):
-                cell = box(x, y, x + step, y + step)
-                for i in tree.query(cell, predicate="intersects"):
-                    piece = cell if tree_shapes[i].contains(cell) else tree_shapes[i].intersection(cell)
-                    if piece.area > 1e-3:
-                        flat_polygon(batch, material, piece, lift(up), (.66, .64, .60) if material == "concrete" else (1, 1, 1), angle=angle)
-    # Bare ground just underneath, which hides hairline gaps between surfaces and carries on to the edge of the data.
-    for step, inner, outer, material, drop in ((6.0, -1, FAR + 6, "under", .30), (24.0, FAR - 24, 1e9, "field", .0)):
-        for x in np.arange(-640, 1040, step):
-            for y in np.arange(-540, 1640, step):
-                gap = Point(x + step / 2, y + step / 2).distance(line)
-                if inner <= gap <= outer:
-                    flat_polygon(batch, material, box(x, y, x + step, y + step), lift(-drop))
-    # Kerbs: a stone strip along every edge between road and pavement.
-    edge = lanes.boundary.intersection(walk.buffer(.05)).intersection(line.buffer(NEAR + 40))
-    for path in getattr(edge, "geoms", [edge]):
-        if path.geom_type != "LineString" or path.length < .3:
-            continue
-        pts = np.array(path.segmentize(1.0).coords)
-        for p, q in zip(pts[:-1], pts[1:]):
-            d = q - p
-            n = np.array([-d[1], d[0]]) / max(np.linalg.norm(d), 1e-6)
-            if lanes.contains(Point((p + q) / 2 + n * .1)):
-                p, q, n = q, p, -n
-            zp, zq = height(p)[0], height(q)[0]
-            o = lambda c, z, off: np.array([*(c + n * off), z])
-            top = [o(p, zp + KERB + .012, 0), o(q, zq + KERB + .012, 0), o(q, zq + KERB + .012, .14), o(p, zp + KERB + .012, .14)]
-            face = [o(q, zq - .02, 0), o(p, zp - .02, 0), o(p, zp + KERB + .012, 0), o(q, zq + KERB + .012, 0)]
-            size, tone = np.linalg.norm(d), .8 + .25 * ((int(p[0] * 7) * 31 + int(p[1] * 7)) % 10) / 10
-            for quad, normal in ((top[::-1] if False else top, (0, 0, 1)), (face[::-1], (*-n, 0))):
-                quad = np.array(quad)
-                cross = np.cross(quad[1] - quad[0], quad[3] - quad[0])
-                if cross @ np.array(normal) < 0:
-                    quad = quad[::-1]
-                batch.add("concrete", quad, [normal] * 4, [(0, 0), (size, 0), (size, .14), (0, .14)], [[0, 1, 2], [0, 2, 3]], (tone * .95, tone * .92, tone * .86))
-    return lanes, walk, solid
-
-
 # Surfaces that are just a colour: their roughness, and what their tint is multiplied by. They're drawn as one, "solid".
 SOLID = {"paint": (.32, (1, 1, 1)), "metal": (.35, (1, 1, 1)), "plain": (.5, (1, 1, 1)), "wood": (.75, (1, 1, 1)), "lead": (.6, (.20, .21, .22)), "clay": (.85, (.36, .13, .065))}
 
@@ -163,25 +84,25 @@ def join_solids(parts):
     parts["solid"] = {k: np.concatenate([p[k] for p in joined]) for k in joined[0]}
 
 
-def blocks(part, line, size=64.0):
-    """Split a surface into square blocks, so that the game can skip what's out of view. Everything far away is one block."""
+def blocks(part, ways, size=64.0):
+    """
+    Split a surface into square blocks, so that the game can skip what's out of view, and sort them into sections by the
+    nearest driven road. Everything far away is one block of the "backdrop".
+    """
     centre = part["position"][part["index"]].mean(1)[:, :2]
     cell = np.floor(centre / size).astype(int)
-    cell[shapely.distance(shapely.points(centre), line) > 150] = 10_000
-    for key in np.unique(cell, axis=0):
-        used, index = np.unique(part["index"][(cell == key).all(1)], return_inverse=True)
-        yield {k: v[used] for k, v in part.items() if k != "index"} | {"index": index.reshape(-1, 3)}
+    names, middle = list(ways), shapely.points((cell + .5) * size)
+    gaps = np.stack([shapely.distance(middle, ways[n]) for n in names])
+    section, far = gaps.argmin(0), gaps.min(0) > FAR + size
+    cell[far], section[far] = 10_000, len(names)
+    for key in np.unique(np.column_stack([section, cell]), axis=0):
+        used, index = np.unique(part["index"][(section == key[0]) & (cell == key[1:]).all(1)], return_inverse=True)
+        yield (names + ["backdrop"])[key[0]], {k: v[used] for k, v in part.items() if k != "index"} | {"index": index.reshape(-1, 3)}
 
 
-def main():
-    world, height, roofs = load(), Terrain(), Roofs()
-    line = route(world)
-    batch, far = Batch(), Batch()
-    lanes, walk, solid = ground_surfaces(batch, world, line, height)
-    cars, bays = park(batch, line, height)
-    (ASSETS / "parked.json").write_text(json.dumps(cars, separators=(",", ":")))
-    posts = furnish(batch, line, lanes, walk, solid, height, KERB, unary_union(bays))
-    trees.build(world, line, height, ROOT, unary_union([lanes.buffer(.6), solid]))
+def shops(batch, world, height):
+    """The fronts along the High Street. Returns the ground each one's main range covers, by building."""
+    roofs = Roofs()
     fronts = [f for f in frontages(world) if f["tags"].get("building") != "roof" and f["tags"].get("amenity") != "shelter"]
     for f in fronts:
         base = float(min(height(np.array([f["a"], f["b"]])))) + KERB
@@ -208,14 +129,15 @@ def main():
         u = (b - a) / np.linalg.norm(b - a)
         back = np.array([-u[1], u[0]]) * f["deep"] * 2
         slabs.setdefault(f["id"], []).append(Polygon([a, b, b + back, a + back]))
-    built = 0
+    return slabs
+
+
+def buildings(batch, world, height, slabs, roads):
     for b in world["buildings"]:
         poly = Polygon(b["poly"])
-        gap = poly.distance(line)
         if b["id"] in LANDMARKS or not poly.is_valid:
             continue
         ground = float(height(np.array(b["poly"])).min())
-        import random
         rng = random.Random(b["id"])
         wall = rng.choices(("brick_old", "brick_red", "render", "stone"), (.4, .35, .2, .05))[0]
         tint = (.93, .90, .82) if wall == "render" else (rng.uniform(.85, 1.05),) * 3
@@ -226,52 +148,85 @@ def main():
                 if g.geom_type == "Polygon" and g.area > 4:
                     mass(batch, Polygon(g.exterior).simplify(.05), ground, eaves, ridge, b["ridge_angle"], wall, "slate" if rng.random() < .4 else "tiles", tint, seed=b["id"])
         else:
-            mass(batch, poly.simplify(.05), ground, eaves, ridge, b["ridge_angle"], wall, "slate" if rng.random() < .35 else "tiles", tint, windows=gap < 120, seed=b["id"])
-        built += 1
+            mass(batch, poly.simplify(.05), ground, eaves, ridge, b["ridge_angle"], wall, "slate" if rng.random() < .35 else "tiles", tint, windows=poly.distance(roads) < 120, seed=b["id"])
     for key, make in LANDMARKS.items():
         b = next(b for b in world["buildings"] if b["id"] == key)
         make(batch, b, float(height(np.array(b["poly"])).min()) + KERB)
 
-    # Drivable surface and collision walls.
-    x0, y0, x1, y1 = [np.floor(v) for v in line.buffer(110).bounds]
-    cols, rows = int((x1 - x0) / CELL) + 1, int((y1 - y0) / CELL) + 1
-    gx, gy = np.meshgrid(x0 + np.arange(cols) * CELL, y0 + np.arange(rows) * CELL)
-    z = height(np.column_stack([gx.ravel(), gy.ravel()])).reshape(rows, cols)
-    grid = rasterio.Affine(CELL, 0, x0 - CELL / 2, 0, CELL, y0 - CELL / 2)
-    z += KERB * rasterize([walk], out_shape=(rows, cols), transform=grid, fill=0, default_value=1)
+
+def drivable(world, layout, height, posts, cars, rails):
+    """What the physics needs: heights, where the pavement is, and everything solid."""
+    x0, y0, x1, y1 = [np.floor(v) for v in layout.everything.buffer(90).bounds]
+    cols, rows = int((x1 - x0) / HEIGHT_CELL) + 1, int((y1 - y0) / HEIGHT_CELL) + 1
+    gx, gy = np.meshgrid(x0 + np.arange(cols) * HEIGHT_CELL, y0 + np.arange(rows) * HEIGHT_CELL)
+    z = height(np.column_stack([gx.ravel(), gy.ravel()]))
     low, scale = float(z.min()), .001
     (ASSETS / "ground.bin").write_bytes(((z - low) / scale).round().astype("<u2").tobytes())
-    walls = []
+    wide, tall = int((x1 - x0) / KERB_CELL) + 1, int((y1 - y0) / KERB_CELL) + 1
+    grid = rasterio.Affine(KERB_CELL, 0, x0 - KERB_CELL / 2, 0, KERB_CELL, y0 - KERB_CELL / 2)
+    Image.fromarray(rasterize([layout.walk], out_shape=(tall, wide), transform=grid, fill=0, default_value=255).astype("u1")).convert("1").save(ASSETS / "kerb.png", optimize=True)
+
+    solid = []
+    ring = lambda points: solid.extend([[*map(lambda v: round(float(v), 2), (*p, *q))] for p, q in zip(points[:-1], points[1:])])
     for b in world["buildings"]:
-        poly = Polygon(b["poly"])
-        if poly.distance(line) < 100:
-            c = [*b["poly"], b["poly"][0]]
-            walls += [[*map(lambda v: round(v, 2), (*p, *q))] for p, q in zip(c[:-1], c[1:])]
+        if Polygon(b["poly"]).distance(layout.everything) < WALLS_WITHIN:
+            ring([*b["poly"], b["poly"][0]])
+    for line in rails:
+        ring(list(line.simplify(.05).coords))
     for x, y, r in posts:
-        walls += [[round(v, 2) for v in w] for w in ((x - r, y, x + r, y), (x, y - r, x, y + r))]
+        ring([(x - r, y), (x + r, y)]), ring([(x, y - r), (x, y + r)])
     for car in cars:
-        c = [[round(float(v), 2) for v in p] for p in outline(car)]
-        walls += [[*p, *q] for p, q in zip(c, c[1:] + c[:1])]
-    at = line.interpolate(300)
-    ahead = line.interpolate(301)
+        c = outline(car)
+        ring([*c, c[0]])
+    town = layout.town
+    at, ahead = town.interpolate(300), town.interpolate(301)
     spawn = dict(x=round(at.x, 2), y=round(at.y, 2), heading=round(float(np.arctan2(ahead.y - at.y, ahead.x - at.x)), 4))
-    (ASSETS / "ground.json").write_text(json.dumps(dict(x0=x0, y0=y0, cell=CELL, cols=cols, rows=rows, zMin=low, zScale=scale, walls=walls, spawn=spawn, route=[[round(x, 2), round(y, 2)] for x, y in line.coords]), separators=(",", ":")))
+    routes = {name: [[round(x, 2), round(y, 2)] for x, y in line.coords] for name, line in layout.lines.items()}
+    (ASSETS / "ground.json").write_text(json.dumps(dict(x0=x0, y0=y0, cell=HEIGHT_CELL, cols=cols, rows=rows, zMin=low, zScale=scale, kerb=dict(height=KERB, cell=KERB_CELL, cols=wide, rows=tall),
+                                                        walls=solid, spawn=spawn, routes=routes), separators=(",", ":")))
+
+
+def main():
+    world, height, batch = load(), Terrain(), Batch()
+    ways = lines(world)
+    roads = everything(ways)
+    add_bridges(world, roads, height)
+    layout = Layout(world, ways, height)
+    print("bridges", [round(b.path.length) for b in height.bridges])
+    rails = lay(batch, layout, height)
+    cars, bays = park(batch, layout.town, height)
+    cars += suburb.parked(world, layout, height)
+    (ASSETS / "parked.json").write_text(json.dumps(cars, separators=(",", ":")))
+    posts = furnish(batch, layout.town, layout.lanes, layout.walk, layout.solid, height, KERB, unary_union(bays))
+    posts += suburb.lights(batch, layout, height, KERB)
+    suburb.markings(batch, world, layout, height)
+    rails += suburb.edges(batch, world, layout, height, random.Random(9))
+    trees.build(world, roads, height.bare, ROOT, unary_union([layout.lanes.buffer(.6), layout.solid, layout.decks]))
+    buildings(batch, world, height, shops(batch, world, height), roads)
+    drivable(world, layout, height, posts, cars, rails)
 
     parts = batch.parts()
+
     def detail(centres):
-        gap = shapely.distance(shapely.points(centres[:, :2]), line)
+        gap = shapely.distance(shapely.points(centres[:, :2]), roads)
         return np.select([gap < 13, gap < 40], [1.8, 5.0], 25.0)
 
     for name, part in parts.items():
-        if name not in ("plain", "inside", "lamp", "sign", "glass", "shopglass", "metal", "paint", "marking", "lantern", "under", "field"):
+        if name not in PLAIN:
             subdivide(part, detail)
     bake(parts, height, blockers(cars))
     join_solids(parts)
-    print(len(fronts), "fronts,", built, "other buildings,", {k: len(v["index"]) for k, v in parts.items()}, "total", sum(len(v["index"]) for v in parts.values()))
-    raw = ROOT / "out" / "street_raw.glb"
-    raw.parent.mkdir(exist_ok=True)
-    glb.write(raw, [dict(name=f"{k}@{i}", parts={k: b}) for k, v in parts.items() for i, b in enumerate(blocks(v, line))], {k: {} for k in parts})
-    subprocess.run(["node", ROOT / "tools" / "optimise.mjs", raw, ASSETS / "street.glb"], check=True)
+    sections = {}
+    for name, part in parts.items():
+        for i, (section, block) in enumerate(blocks(part, ways)):
+            sections.setdefault(section, []).append(dict(name=f"{name}@{i}", parts={name: block}))
+    (ROOT / "out").mkdir(exist_ok=True)
+    for section, nodes in sections.items():
+        raw = ROOT / "out" / f"street_{section}_raw.glb"
+        used = {next(iter(n["parts"])): {} for n in nodes}
+        glb.write(raw, nodes, used)
+        subprocess.run(["node", ROOT / "tools" / "optimise.mjs", raw, ASSETS / f"street-{section}.glb"], check=True, stdout=subprocess.DEVNULL)
+        print(section, sum(len(p["index"]) for n in nodes for p in n["parts"].values()), "triangles")
 
 
 if __name__ == "__main__":

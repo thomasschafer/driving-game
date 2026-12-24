@@ -9,7 +9,7 @@ function flat(walls: GroundMeta['walls'] = [], slope = 0): Ground {
   const cols = 400;
   const heights = new Uint16Array(cols * cols);
   for (let r = 0; r < cols; r++) for (let c = 0; c < cols; c++) heights[r * cols + c] = 20000 + c * 5 * slope * 1000;
-  return new Ground({ x0: -1000, y0: -1000, cell: 5, cols, rows: cols, zMin: 0, zScale: 0.001, walls, route: [], spawn: { x: 0, y: 0, heading: 0 } }, heights);
+  return new Ground({ x0: -1000, y0: -1000, cell: 5, cols, rows: cols, zMin: 0, zScale: 0.001, kerb: { height: 0, cell: 1000, cols: 3, rows: 3 }, walls, routes: {}, spawn: { x: 0, y: 0, heading: 0 } }, heights, new Uint8Array(9));
 }
 
 function drive(car: Vehicle, seconds: number, controls: Partial<Controls>, until?: () => boolean): number {

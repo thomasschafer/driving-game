@@ -49,7 +49,7 @@ async function start(): Promise<void> {
   const [street, trees, parked, model] = await Promise.all([loadStreet(assets, quality, reflections.texture), loadTrees(assets, quality), loadParked(assets, quality, reflections.texture), CarModel.load(assets, quality.carModel, EX90, reflections.texture)]);
   scene.add(street.root, trees.root, parked.root, model.root);
 
-  const spawn = parseSpawn(params.get('at')) ?? alongRoute(params.get('s'), ground.meta.route) ?? ground.meta.spawn;
+  const spawn = parseSpawn(params.get('at')) ?? alongRoute(params.get('s'), ground.meta.routes[params.get('road') ?? 'town']) ?? ground.meta.spawn;
   let vehicle = new Vehicle(EX90, ground, spawn);
   let chase = new ChaseCamera(vehicle, ground);
   const sun = createSun(scene, sky, quality, () => chase.camera);
@@ -136,6 +136,8 @@ async function start(): Promise<void> {
     document.documentElement.dataset.frames = String(++frames);
   };
   renderer.setAnimationLoop(frame);
+  await street.loadRest();
+  document.documentElement.dataset.complete = 'yes';
 }
 
 /** ?at=x,y,headingInDegrees starts somewhere else, for looking at one spot. */
@@ -148,9 +150,10 @@ function parseSpawn(text: string | null): { x: number; y: number; heading: numbe
   return { x, y, heading: (degrees * Math.PI) / 180 };
 }
 
-/** ?s=metres starts that far along the main road; a negative number faces the other way. */
-function alongRoute(text: string | null, route: Ground['meta']['route']): { x: number; y: number; heading: number } | undefined {
+/** ?s=metres starts that far along the High Street, or another ?road=; a negative number faces the other way. */
+function alongRoute(text: string | null, route: readonly (readonly [number, number])[] | undefined): { x: number; y: number; heading: number } | undefined {
   if (!text) return undefined;
+  if (!route) throw new Error('No such ?road=');
   const signed = Number(text);
   if (!Number.isFinite(signed)) throw new Error(`Bad ?s= value: ${text}`);
   let left = Math.abs(signed);
