@@ -7,9 +7,9 @@ from shapely.geometry import LineString, Point
 from shapely.ops import unary_union
 
 from furniture import spin
-from ground import PAVEMENT, road_width
+from ground import KERB, PAVEMENT, road_width
 from kit import Frame, flat_polygon
-from parking import PAINTS, SIZES, frame_at
+from parking import HOME_PLATES, HOMES, SIZES, Fleet, frame_at
 
 STEEL = (.20, .215, .22)
 
@@ -124,6 +124,7 @@ def lights(batch, layout, height, kerb):
 def parked(world, layout, height):
     """Cars left along residential roads, on one side at a time, clear of junctions."""
     rng, find, cars = random.Random(5), width_at(world), []
+    fleet = Fleet(rng, HOMES, HOME_PLATES)
     others = [LineString(r["pts"]) for r in world["roads"] if r["tags"]["highway"] in ("primary", "tertiary", "unclassified", "residential", "service")]
     tree = shapely.STRtree(others)
     for name, line in layout.lines.items():
@@ -143,13 +144,18 @@ def parked(world, layout, height):
                 bend = max(turn(frame_at(line, np.clip(s + a, 1, line.length - 1))[1], d) for a in (-14, -8, 8, 14))
                 if bend > .22 or tags["highway"] == "primary" or width < 5 or not clear or layout.decks.distance(Point(p)) < 12 or rng.random() < .2:
                     continue
-                kind = rng.choices(list(SIZES), (.34, .16, .28, .16, .06))[0]
-                at = p + n * side * (width / 2 - SIZES[kind][1] / 2 - rng.uniform(.08, .22))
-                heading = np.arctan2(d[1], d[0]) + rng.choice((0, 0, np.pi)) + rng.gauss(0, .015)
-                ahead = np.array([np.cos(heading), np.sin(heading)])
-                h = [float(height(at + ahead * a)[0]) for a in (1.4, -1.4)]
-                cars.append(dict(type=kind, x=round(float(at[0]), 3), y=round(float(at[1]), 3), z=round(sum(h) / 2, 3), heading=round(float(heading), 4), pitch=round(float(np.arctan2(h[0] - h[1], 2.8)), 4),
-                                 colour=rng.choices([c for c, _ in PAINTS], [w for _, w in PAINTS])[0]))
+                kind = fleet.kind()
+                length, wide, _ = SIZES[kind]
+                heading = np.arctan2(d[1], d[0]) + rng.gauss(0, .035 if rng.random() < .15 else .012)
+                # Most people stop facing the way they were driving, on the left.
+                facing = side if rng.random() < .75 else -side
+                heading += 0 if facing > 0 else np.pi
+                # Some leave two wheels on the pavement, though not where a street light may stand.
+                over = rng.uniform(.32, .50)
+                beside = [Point(p + d * k + n * side * (width / 2 + over)) for k in (-length / 2, 0, length / 2)]
+                up = rng.random() < .2 and abs((s - 16 + 15.5) % 31 - 15.5) > length / 2 + .5 and all(layout.walk.contains(q) for q in beside)
+                at = p + n * side * (width / 2 - wide / 2 + (over if up else -rng.uniform(.06, .24)))
+                cars.append(fleet.car(kind, at, heading, height, KERB if up else 0, side * facing))
             s += rng.uniform(12, 45)
             side = -side if rng.random() < .5 else side
     return cars

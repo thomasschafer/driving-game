@@ -1,0 +1,69 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Parked cars</title>
+<style>body { margin: 0; overflow: hidden; } canvas { display: block; }</style>
+<script type="module">
+// Shows one parked car with the game's own materials, light and film, for tools/car/studio.mjs.
+import * as THREE from 'three/webgpu';
+import { Assets } from '/src/assets.ts';
+import { chooseQuality } from '/src/quality.ts';
+import { DETAIL_LAYER } from '/src/render/layers.ts';
+import { createPipeline } from '/src/render/pipeline.ts';
+import { Reflections } from '/src/render/reflections.ts';
+import { loadSky } from '/src/render/sky.ts';
+import { createSun } from '/src/render/sun.ts';
+import { loadParked } from '/src/world/parked.ts';
+
+const params = new URLSearchParams(location.search);
+const cars = JSON.parse(params.get('cars'));
+const quality = { ...chooseQuality(new URLSearchParams('quality=high')), detailRange: Number(params.get('range') ?? 1) };
+const renderer = new THREE.WebGPURenderer({ antialias: false });
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+await renderer.init();
+renderer.setSize(innerWidth, innerHeight);
+document.body.append(renderer.domElement);
+const assets = new Assets('/assets', false, 'ex90.glb', () => {});
+const glb = params.get('glb');
+const source = {
+  json: async () => cars, bytes: (f) => assets.bytes(f),
+  model: glb ? (() => { const other = new Assets(glb, false, 'ex90.glb', () => {}); return (f) => other.model(f); })() : (f) => assets.model(f),
+};
+const scene = new THREE.Scene();
+const sky = await loadSky(assets);
+scene.add(sky.dome);
+const reflections = new Reflections(renderer, scene, 256);
+const parked = await loadParked(source, quality, reflections.texture);
+scene.add(parked.root);
+const block = (w, h, d, x, z, colour) => {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardNodeMaterial({ color: colour, roughness: 0.9 }));
+  m.position.set(x, h / 2 - (h < 1 ? h : 0), z);
+  m.receiveShadow = m.castShadow = true;
+  scene.add(m);
+};
+block(300, 0.5, 300, 0, 0, 0x3b3a39);
+for (let i = -5; i <= 5; i++) block(7.5, 6 + (i * i * 7) % 5, 6, i * 8, -14, i % 2 ? 0x5e3427 : 0x8d8778), block(7.5, 5 + (i * i * 5) % 4, 6, i * 8, 16, i % 3 ? 0x7d7666 : 0x55291f);
+const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.1, 5000);
+camera.layers.enable(DETAIL_LAYER);
+const sun = createSun(scene, sky, quality, () => camera);
+const environment = new THREE.PMREMGenerator(renderer);
+const skyOnly = new THREE.Scene();
+skyOnly.add(sky.dome.clone());
+scene.environment = environment.fromScene(skyOnly, 0, 1, 5000).texture;
+let pipeline = createPipeline(renderer, scene, camera, true);
+let first = true;
+window.show = async (eye, target, fov) => {
+  camera.position.set(eye[0], eye[2], -eye[1]);
+  camera.fov = fov;
+  camera.updateProjectionMatrix();
+  camera.lookAt(target[0], target[2], -target[1]);
+  for (let i = 0; i < 24; i++) {
+    sun.update();
+    parked.update(camera.position);
+    pipeline.render();
+    if (i === 0 && first) sun.withShadowsHeld(() => reflections.refresh(new THREE.Vector3(0, 1.1, 0), [parked.root])), (first = false);
+    await new Promise(requestAnimationFrame);
+  }
+};
+window.ready = true;
+</script>
