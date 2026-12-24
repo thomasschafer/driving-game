@@ -152,16 +152,16 @@ def wheel():
 
 def mirror():
     """Left door mirror, as its own small surface."""
-    c = np.array([.735, 1.080, 1.290])
+    c = np.array([.690, 1.035, 1.238])
 
     def shell(x, y, z):
-        u, v, w = (x - c[0]) / .088, (y - c[1]) / .128, (z - c[2]) / .083
+        u, v, w = (x - c[0]) / .086, (y - c[1]) / .118, (z - c[2]) / .066
         ball = (np.abs(u) ** 2.4 + np.abs(v) ** 3.0 + np.abs(w) ** 2.8) ** (1 / 2.7) - 1
-        arm = smax(np.hypot((x - .765) / 1.6, (z - 1.225 + .10 * (y - .95)) / .8) - .022, np.maximum(.85 - y, y - 1.03), .008)
+        arm = smax(np.hypot((x - .735) / 1.9, (z - 1.168 + .06 * (y - .95)) / .7) - .020, np.maximum(.80 - y, y - 1.02), .008)
         return np.minimum(smax(ball * .085, c[0] - .052 - x, .006), arm)
 
-    s = Surface(shell, (.6, .84, 1.16), (.86, 1.235, 1.41), .008, "gloss")
-    s.paint(lambda p: np.maximum(p[:, 0] - (c[0] - .046), np.maximum(np.abs(p[:, 1] - c[1] - .004) - .105, np.abs(p[:, 2] - c[2]) - .062)), "mirror", .003)
+    s = Surface(shell, (.55, .79, 1.11), (.86, 1.19, 1.33), .008, "gloss")
+    s.paint(lambda p: np.maximum(p[:, 0] - (c[0] - .046), np.maximum(np.abs(p[:, 1] - c[1] - .004) - .096, np.abs(p[:, 2] - c[2]) - .048)), "mirror", .003)
     return s.parts()
 
 

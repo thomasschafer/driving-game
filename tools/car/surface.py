@@ -153,11 +153,13 @@ class Surface:
             chosen &= np.isin(self.label, on)
         self.label[chosen], self.depth[chosen] = label, depth
 
-    def groove(self, field, width, label, depth, on):
-        """A gap of constant width along an outline's edge."""
+    def groove(self, field, width, label, depth, on, where=None):
+        """A gap of constant width along an outline's edge, optionally only where another field is negative."""
         self.cut(lambda p: field(p) - width / 2)
         self.cut(lambda p: field(p) + width / 2)
         chosen = (np.abs(field(self.v[self.t].mean(1))) < width / 2) & np.isin(self.label, on)
+        if where is not None:
+            chosen &= self.select(where)
         self.label[chosen], self.depth[chosen] = label, depth
 
     def parts(self):

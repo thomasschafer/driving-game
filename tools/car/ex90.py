@@ -6,7 +6,7 @@ from surface import Surface, polygon_sdf, polyline_sdf, smax, smin
 
 AXLE = 2.985 / 2
 WHEEL_Z = 0.382
-ARCH = 0.437
+ARCH = 0.452
 
 
 def curve(points, smooth=False):
@@ -16,22 +16,24 @@ def curve(points, smooth=False):
     return lambda q: f(np.clip(q, lo, hi))
 
 
-# Half-width along the car, and how it changes with height below the windows.
-plan = curve([(-2.7, .925), (-2.3, .955), (-1.5, .976), (-.6, .966), (.4, .964), (1.45, .978), (1.9, .965), (2.45, .915)])
-flank = curve([(.15, -.075), (.24, -.045), (.32, -.028), (.40, -.036), (.50, -.038), (.62, -.014), (.74, -.002), (.86, .004),
-               (.98, .000), (1.08, -.012), (1.16, -.032), (1.23, -.062), (1.32, -.115), (1.45, -.21)])
-bonnet = curve([(-3, 1.318), (-2, 1.305), (-1, 1.275), (0, 1.25), (.9, 1.232), (1.2, 1.208), (1.5, 1.170), (1.8, 1.118), (2.05, 1.058), (2.25, .985), (2.36, .915), (2.5, .80)])
-nose = curve([(.15, 2.26), (.21, 2.33), (.30, 2.378), (.42, 2.392), (.55, 2.392), (.70, 2.383), (.86, 2.364), (.98, 2.33), (1.15, 2.2)])
-nose_plan = curve([(0, 0), (.3, .016), (.5, .05), (.7, .118), (.82, .19), (.92, .29), (1.0, .42)])
-tail = curve([(.15, -2.36), (.22, -2.46), (.30, -2.565), (.42, -2.632), (.52, -2.628), (.60, -2.606), (.70, -2.584), (.78, -2.570), (.93, -2.556),
-              (.985, -2.560), (1.02, -2.576), (1.10, -2.583), (1.20, -2.580), (1.232, -2.566), (1.29, -2.560), (1.33, -2.53), (1.40, -2.48)])
-tail_plan = curve([(0, 0), (.4, .018), (.6, .045), (.75, .085), (.86, .15), (.93, .235), (1.0, .37)])
+# Heights and widths are measured from photos with photos.py. First, half-width along the car and how it changes with height.
+plan = curve([(-2.7, .945), (-2.3, .966), (-1.5, .982), (-.6, .974), (.4, .970), (1.45, .982), (1.9, .968), (2.45, .925)])
+flank = curve([(.15, -.10), (.24, -.062), (.32, -.042), (.41, -.028), (.50, -.014), (.60, -.006), (.72, -.002), (.82, 0), (.91, -.012),
+               (1.0, -.032), (1.10, -.066), (1.17, -.098), (1.215, -.127), (1.26, -.168), (1.32, -.225), (1.45, -.33)])
+# The scooped lower doors: hollow above the crease at 0.6 m, which catches the light.
+scoop = curve([(.38, 0), (.50, -.004), (.575, .002), (.605, .000), (.635, -.010), (.70, -.026), (.78, -.018), (.88, -.004), (.95, 0)])
+bonnet = curve([(-3, 1.30), (.2, 1.29), (.7, 1.255), (.95, 1.212), (1.2, 1.176), (1.5, 1.130), (1.8, 1.068), (2.05, 1.002), (2.2, .955), (2.31, .905), (2.40, .82), (2.5, .70)])
+nose = curve([(.15, 2.20), (.24, 2.29), (.32, 2.365), (.40, 2.398), (.52, 2.398), (.64, 2.388), (.70, 2.372), (.80, 2.350), (.88, 2.330), (.96, 2.27), (1.1, 2.1)])
+nose_plan = curve([(0, 0), (.3, .015), (.43, .042), (.5, .066), (.6, .132), (.7, .222), (.8, .312), (.88, .378), (.93, .435), (.98, .54), (1.02, .70)])
+tail = curve([(.15, -2.36), (.24, -2.45), (.32, -2.56), (.40, -2.605), (.485, -2.620), (.56, -2.608), (.69, -2.582), (.745, -2.572), (.810, -2.574), (.835, -2.570),
+              (.858, -2.550), (.92, -2.540), (.960, -2.542), (.988, -2.558), (1.05, -2.562), (1.115, -2.570), (1.142, -2.566), (1.156, -2.550), (1.20, -2.538), (1.225, -2.532), (1.25, -2.520), (1.32, -2.48)])
+tail_plan = curve([(0, 0), (.3, .012), (.45, .033), (.6, .087), (.7, .140), (.8, .194), (.88, .246), (.93, .315), (.98, .46), (1.02, .62)])
 # Cabin.
-roof = curve([(-2.6, 1.612), (-2.3, 1.650), (-1.9, 1.688), (-1.4, 1.718), (-.8, 1.734), (-.3, 1.733), (.1, 1.708), (.4, 1.655), (.7, 1.56)])
-cabin_side = curve([(1.0, .895), (1.15, .882), (1.25, .858), (1.4, .806), (1.55, .744), (1.66, .692), (1.75, .635)])
-cabin_plan = curve([(-2.6, -.075), (-2.2, -.052), (-1.6, -.022), (-1.0, -.004), (-.3, 0), (.4, -.008), (.9, -.03), (1.3, -.06)])
-screen = curve([(1.0, 1.36), (1.13, 1.165), (1.3, .905), (1.45, .665), (1.58, .43), (1.68, .215), (1.76, .02)])
-back_glass = curve([(1.1, -2.60), (1.26, -2.535), (1.34, -2.49), (1.45, -2.422), (1.56, -2.348), (1.65, -2.285), (1.76, -2.20)])
+roof = curve([(-2.6, 1.585), (-2.44, 1.618), (-2.18, 1.664), (-1.85, 1.704), (-1.45, 1.727), (-.85, 1.737), (-.3, 1.728), (.1, 1.698), (.35, 1.655), (.7, 1.56)])
+cabin_side = curve([(1.0, .895), (1.15, .872), (1.25, .845), (1.42, .788), (1.54, .740), (1.62, .702), (1.69, .655), (1.76, .59)])
+cabin_plan = curve([(-2.6, -.095), (-2.3, -.072), (-1.9, -.048), (-1.4, -.018), (-.9, -.002), (-.4, 0), (.3, -.012), (.8, -.045), (1.2, -.09)])
+screen = curve([(1.0, 1.34), (1.12, 1.175), (1.19, 1.075), (1.35, .860), (1.45, .715), (1.54, .575), (1.62, .425), (1.69, .24), (1.75, .0)])
+back_glass = curve([(1.1, -2.62), (1.257, -2.530), (1.34, -2.480), (1.45, -2.408), (1.56, -2.328), (1.63, -2.272), (1.74, -2.18)])
 
 
 def wheel_distance(x, z):
@@ -40,34 +42,36 @@ def wheel_distance(x, z):
 
 def lower_body(x, y, z):
     a = np.abs(y)
-    lip = .016 * np.exp(-(((wheel_distance(x, z) - ARCH) / .055) ** 2)) * (z > .1)
-    side = a - (plan(x) + flank(z) + lip)
-    top = z - (bonnet(x) - .10 * a ** 2 + .035 * np.exp(-(((a - .70) / .16) ** 2)) * np.clip((x - .6) / .6, 0, 1))
+    lip = .012 * np.exp(-(((wheel_distance(x, z) - ARCH) / .05) ** 2)) * (z > .1)
+    doors = np.clip((1.02 - np.abs(x + .02)) / .28, 0, 1)
+    side = a - (plan(x) + flank(z) + lip + scoop(z) * doors * doors * (3 - 2 * doors))
+    top = z - (bonnet(x) - .085 * a ** 2 + .028 * np.exp(-(((a - .70) / .15) ** 2)) * np.clip((x - .7) / .6, 0, 1))
     front = x - (nose(z) - nose_plan(a))
-    # The lower bumper is cut away towards its corners.
-    rear = (tail(z) + tail_plan(a) + .55 * np.clip((.42 - z) / .23, 0, 1) * np.clip((a - .50) / .45, 0, 1) ** 1.5) - x
-    f = smax(side, top, .075)
-    f = smax(f, front, .045)
-    f = smax(f, rear, .04)
-    return smax(f, .19 - z, .03)
+    rear = (tail(z) + tail_plan(a)) - x
+    f = smax(side, top, .055)
+    f = smax(f, front, .04)
+    f = smax(f, rear, .03)
+    # The underside, and the rear bumper's cut-away corners.
+    f = smax(f, .262 - z, .025)
+    return smax(f, np.where(x < -1.9, (.366 + .75 * (a - .74) - z) * .8, -1), .012)
 
 
 def cabin(x, y, z):
     a = np.abs(y)
-    side = (a - (cabin_side(z) + cabin_plan(x))) * .93
-    top = z - (roof(x) - .075 * (a / .62) ** 2.4 * .62)
-    front = (x - (screen(z) - .20 * (a / .75) ** 2.2)) * .56
-    rear = ((back_glass(z) + .115 * (a / .75) ** 2.4) - x) * .84
-    f = smax(side, top, .05)
-    f = smax(f, front, .035)
-    f = smax(f, rear, .03)
-    under = roof(x) - .075 * (a / .62) ** 2.4 * .62 - .042
-    spoiler = smax(smax(z - under - .042, under - z, .012), smax(-2.455 + .10 * (a / .62) ** 2.5 - x, smax(x + 1.9, a - (cabin_side(1.655) + cabin_plan(x) + .004), .02), .02), .014)
-    return smin(f, spoiler, .01)
+    side = (a - (cabin_side(z) + cabin_plan(x))) * .92
+    crown = roof(x) - .048 * (a / .62) ** 2.6
+    front = (x - (screen(z) - .20 * (a / .75) ** 2.2)) * .62
+    rear = ((back_glass(z) + .10 * (a / .70) ** 2.4) - x) * .84
+    f = smax(side, z - crown, .045)
+    f = smax(f, front, .03)
+    f = smax(f, rear, .02)
+    under = crown - .055
+    spoiler = smax(smax(z - crown, under - z, .014), smax(-2.40 + .07 * (a / .60) ** 2.5 - x, smax(x + 1.95, a - (cabin_side(1.64) + cabin_plan(x) + .002), .02), .018), .014)
+    return smin(f, spoiler, .008)
 
 
 def body(x, y, z):
-    f = smin(lower_body(x, y, z), smax(cabin(x, y, z), 1.05 - z, .02), .035)
+    f = smin(lower_body(x, y, z), smax(cabin(x, y, z), 1.08 - z, .02), .028)
     a = np.abs(y)
     arch = smax(wheel_distance(x, z) - ARCH, .52 - a, .03)
     return smax(f, -arch, .009)
@@ -108,28 +112,33 @@ def both(points):
     return list(points) + [(x, -y) for x, y in reversed(points) if y > 0]
 
 
-WINDOWS = [(1.02, 1.205), (.90, 1.285), (.62, 1.445), (.36, 1.555), (.10, 1.628), (-.20, 1.660), (-.7, 1.664), (-1.2, 1.648),
-           (-1.65, 1.612), (-1.90, 1.572), (-2.01, 1.50), (-2.15, 1.340), (-2.135, 1.285), (-2.04, 1.262), (-1.2, 1.226), (0, 1.204)]
-FRONT_GLASS = [(.70, 1.226), (.70, 1.365), (.60, 1.425), (.35, 1.532), (.10, 1.603), (-.015, 1.622), (-.075, 1.226)]
-REAR_GLASS = [(-.155, 1.228), (-.115, 1.634), (-.7, 1.640), (-1.005, 1.630), (-1.10, 1.248)]
-QUARTER_GLASS = [(-1.165, 1.250), (-1.075, 1.627), (-1.64, 1.590), (-1.88, 1.549), (-1.98, 1.480), (-2.110, 1.340), (-2.10, 1.303), (-2.02, 1.284)]
-FRONT_DOOR = [(1.06, 1.26), (.985, 1.0), (.965, .62), (.90, .42), (.83, .335), (-.12, .335), (-.135, 1.26)]
-REAR_DOOR = [(-.12, 1.26), (-.12, .335), (-.93, .335), (-.945, .50), (-1.02, .70), (-1.15, .85), (-1.20, 1.0), (-1.155, 1.26)]
-TAILGATE = mirrored([(.70, .735), (.765, .775), (.80, .95), (.80, 1.262), (.80, 1.36), (.70, 1.60), (.63, 1.70), (.0, 1.72)])
-REAR_WINDOW = mirrored([(.73, 1.345), (.775, 1.372), (.742, 1.45), (.672, 1.605), (.645, 1.628), (.0, 1.640)])
-REAR_CLEAR = mirrored([(.55, 1.375), (.60, 1.40), (.575, 1.52), (.54, 1.565), (.50, 1.580), (.0, 1.588)])
-TAIL_LAMP = [(.775, 1.285), (1.05, 1.285), (1.05, .945), (.60, .928), (.50, .985), (.785, 1.008), (.79, 1.225)]
-TAIL_GLOW = [(.80, 1.262), (.895, 1.258), (.918, 1.225), (.912, 1.0), (.885, .966), (.80, .958), (.585, .950)]
-TAIL_GLOW_LOW = [(.76, .985), (.60, .972)]
-PLATE_RECESS = mirrored([(.665, .452), (.525, .668), (.0, .668)])
-BONNET = [(1.27, 0), (1.27, .30), (1.16, .62), (1.02, .875), (1.3, .880), (1.7, .842), (2.02, .775), (2.17, .62), (2.262, .40), (2.30, .20), (2.305, 0)]
-WINDSCREEN = [(1.20, 0), (1.17, .35), (1.03, .69), (.90, .80), (.60, .728), (.31, .668), (.32, .4), (.355, 0)]
-GLASS_ROOF = [(.345, 0), (.31, .4), (.275, .640), (-.4, .628), (-1.2, .610), (-1.72, .585), (-1.76, .4), (-1.77, 0)]
-HEADLAMP = [(.955, 1.035), (.895, 1.028), (.845, .925), (.60, .872), (.575, .845), (.62, .808), (.86, .792), (1.05, .785), (1.05, 1.035)]
-HEAD_GLOW = [(.63, .846), (.845, .872), (.905, .985)]
-HEAD_GLOW_LOW = [(.66, .823), (.93, .828)]
-RUNNING_LIGHT = [(.905, .52), (.955, .525), (.965, .73), (.93, .745), (.90, .72)]
-GRILLE = mirrored([(.60, .225), (.745, .245), (.735, .285), (.585, .485), (.535, .515), (.0, .515)])
+WINDOWS = [(.78, 1.178), (.66, 1.292), (.44, 1.418), (.20, 1.518), (-.06, 1.604), (-.28, 1.640), (-.60, 1.655), (-1.0, 1.657), (-1.35, 1.646),
+           (-1.65, 1.622), (-1.84, 1.590), (-1.92, 1.545), (-2.055, 1.385), (-2.045, 1.345), (-1.95, 1.322), (-1.63, 1.298), (-1.25, 1.262), (-.30, 1.226)]
+FRONT_GLASS = [(.545, 1.212), (.55, 1.335), (.44, 1.392), (.20, 1.492), (-.06, 1.578), (-.22, 1.608), (-.395, 1.620), (-.185, 1.240)]
+REAR_GLASS = [(-.375, 1.252), (-.565, 1.628), (-1.0, 1.630), (-1.205, 1.626), (-1.165, 1.280)]
+QUARTER_GLASS = [(-1.305, 1.292), (-1.300, 1.620), (-1.64, 1.594), (-1.82, 1.564), (-1.892, 1.530), (-2.012, 1.385), (-2.005, 1.366), (-1.94, 1.348), (-1.63, 1.322)]
+FRONT_DOOR = [(.70, 1.30), (.755, 1.16), (.855, 1.06), (.900, .88), (.900, .62), (.885, .40), (-.215, .40), (-.212, .90), (-.290, 1.16), (-.40, 1.40)]
+REAR_DOOR = [(-.385, 1.40), (-.275, 1.16), (-.197, .90), (-.200, .40), (-1.02, .40), (-1.045, .56), (-1.10, .70), (-1.20, .80), (-1.315, .865), (-1.325, .98), (-1.375, 1.18), (-1.38, 1.40)]
+REAR_BUMPER = [(-3, .935), (-2.36, .906), (-1.93, .855), (-1.70, .795), (-1.70, -.3), (-3, -.3)]
+TAILGATE = mirrored([(.578, .744), (.634, .80), (.634, 1.00), (.634, 1.20), (.600, 1.30), (.52, 1.60), (.48, 1.72), (.0, 1.74)])
+REAR_WINDOW = mirrored([(.617, 1.240), (.573, 1.459), (.545, 1.546), (.505, 1.566), (.0, 1.573)])
+REAR_CLEAR = mirrored([(.445, 1.262), (.470, 1.280), (.452, 1.42), (.430, 1.452), (.40, 1.460), (.0, 1.470)])
+PILLAR_LAMP = [(.617, 1.239), (.657, 1.239), (.600, 1.465), (.571, 1.465)]
+STRIP = mirrored([(.640, 1.147), (.640, 1.181), (.0, 1.196), ])
+TAIL_LAMP = [(1.05, 1.180), (.634, 1.180), (.634, 1.146), (.672, 1.142), (.688, 1.122), (.696, .994), (.682, .979), (.410, .961), (.460, .910), (1.05, .908)]
+TAIL_GLOW = [(.655, 1.164), (.748, 1.163), (.763, 1.146), (.781, .950), (.768, .934), (.480, .933)]
+TAIL_GLOW_INNER = [(.655, 1.138), (.718, 1.137), (.731, 1.124), (.742, .984), (.729, .971), (.55, .953)]
+PLATE_RECESS = mirrored([(.553, .528), (.428, .698), (.0, .700)])
+REFLECTOR = [(.802, .652), (.505, .673), (.480, .698), (.800, .668)]
+WINDSCREEN = [(1.115, 0), (1.09, .30), (.985, .56), (.885, .715), (.80, .775), (.56, .705), (.335, .640), (.350, .4), (.375, 0)]
+WINDSCREEN_CLEAR = [(1.045, 0), (1.02, .30), (.925, .54), (.835, .665), (.77, .705), (.55, .648), (.375, .590), (.385, .4), (.41, 0)]
+GLASS_ROOF = [(.365, 0), (.34, .4), (.315, .590), (-.4, .600), (-1.2, .585), (-1.72, .560), (-1.77, .4), (-1.78, 0)]
+HEADLAMP = [(.503, .889), (.576, .828), (.765, .828), (.790, .806), (.83, .803), (1.15, .826), (1.15, 1.02), (.905, 1.0), (.80, .963), (.772, .932)]
+HEAD_GLOW = [(.555, .864), (.765, .872)]
+RUNNING_LIGHT = [(.828, .567), (.888, .552), (.873, .757), (.816, .736)]
+GRILLE = mirrored([(.640, .372), (.665, .385), (.605, .46), (.525, .540), (.445, .600), (.0, .616)])
+bonnet_edge = curve([(.6, 1.080), (.80, 1.072), (1.29, 1.050), (1.70, 1.004), (1.78, .992), (2.03, .930), (2.22, .898), (2.33, .903), (2.5, .905)])
+cowl = curve([(0, 1.15), (.30, 1.125), (.56, 1.02), (.74, .91), (.86, .80), (1.0, .78)])
 PAINT = ("paint",)
 
 
@@ -138,52 +147,65 @@ def stripes(q, axis, pitch, width):
     return np.abs((q[:, axis] / pitch + .5) % 1 - .5) * pitch - width / 2
 
 
+def bonnet_field(p):
+    return np.maximum(bonnet_edge(p[:, 0]) - p[:, 2], cowl(np.abs(p[:, 1])) - p[:, 0])
+
+
+def headlamp(field):
+    """Front outlines that carry on round the corner to the lamp's slanted rear edge."""
+    return lambda p: np.maximum(field(p[:, [1, 2]]), (1.784 + (1.0 - p[:, 2]) * .915 - p[:, 0]) * .74)
+
+
 def build(cell):
     s = Surface(body, (-2.72, 0.0, .15), (2.5, 1.06, 1.8), cell, "paint")
-    lamps = lambda q: np.minimum(polygon_sdf(q, [(.48, .92), (1.1, .92), (1.1, 1.60), (.65, 1.60)]), polygon_sdf(q, [(.55, .50), (1.1, .50), (1.1, 1.06), (.55, 1.06)]))
-    s.refine(lambda p: np.maximum(lamps(p[:, [1, 2]]), 2.0 - np.abs(p[:, 0])), min(cell, .0065))
+    fine = min(cell, .006)
+    s.refine(lambda p: np.maximum(polygon_sdf(p[:, [1, 2]], [(.44, .86), (1.1, .86), (1.1, 1.24), (.68, 1.24), (.68, 1.55), (.6, 1.55), (.66, 1.24), (.68, 1.0), (.44, 1.0)]), p[:, 0] + 2.0), fine)
+    s.refine(lambda p: np.maximum(polygon_sdf(p[:, [1, 2]], [(.5, .52), (1.1, .52), (1.1, 1.04), (.5, 1.04)]), 1.7 - p[:, 0]), fine)
     # Wheel wells and underside.
     s.paint(lambda p: np.maximum(wheel_distance(p[:, 0], p[:, 2]) - ARCH - .004, p[:, 1] - (plan(p[:, 0]) + flank(p[:, 2]) - .004)), "trim")
-    s.paint(lambda p: p[:, 2] - .232, "trim", 0, PAINT)
-    # Sills: gloss black with a bright strip above.
-    s.paint(side(poly([(1.12, .15), (1.12, .318), (-1.12, .318), (-1.12, .15)])), "gloss", .004, PAINT)
-    s.paint(side(poly([(1.1, .318), (1.1, .336), (-1.1, .336), (-1.1, .318)])), "chrome", 0, PAINT)
+    s.paint(lambda p: p[:, 2] - .285, "trim", 0, PAINT)
+    # Sills, and the dark skirt that carries on round the back.
+    s.paint(side(poly([(1.12, .10), (1.12, .412), (-1.12, .418), (-1.12, .10)])), "gloss", .005, PAINT)
+    s.paint(lambda p: np.maximum(p[:, 2] - (.485 + .043 * np.clip((.86 - p[:, 1]) / .20, 0, 1)) * (p[:, 0] < -2.2) - (.455 + .03 * np.clip((-1.9 - p[:, 0]) / .3, 0, 1)) * (p[:, 0] >= -2.2), p[:, 0] + 1.80), "satin", .004, ("paint", "trim"))
     # Side glazing.
-    s.paint(side(poly(WINDOWS, .02)), "gloss", .004, PAINT)
+    s.paint(side(poly(WINDOWS, .018)), "gloss", .004, PAINT)
     for glass in (FRONT_GLASS, REAR_GLASS, QUARTER_GLASS):
-        s.paint(side(poly(glass, .015)), "glass" if glass is FRONT_GLASS else "glass_dark", .007, ("gloss",))
+        s.paint(side(poly(glass, .012)), "glass" if glass is FRONT_GLASS else "glass_dark", .007, ("gloss",))
     # Windscreen and glass roof.
     s.paint(above(poly(both(WINDSCREEN), .02)), "gloss", .003, PAINT)
-    inner = [(1.135, 0), (1.105, .35), (.985, .665), (.88, .725), (.60, .668), (.355, .60), (.365, .4), (.395, 0)]
-    s.paint(above(poly(both(inner), .02)), "glass", .003, ("gloss",))
+    s.paint(above(poly(both(WINDSCREEN_CLEAR), .02)), "glass", .003, ("gloss",))
     s.paint(above(poly(both(GLASS_ROOF), .02), 1.5), "gloss", .003, PAINT)
     # Back of the car, from the top down.
-    s.paint(rear(poly(REAR_WINDOW, .02)), "gloss", .003, PAINT)
-    s.paint(rear(poly(REAR_CLEAR, .03)), "glass_dark", .003, ("gloss",))
-    pillar = poly([(.735, 1.385), (.768, 1.385), (.694, 1.575), (.664, 1.575)])
-    s.paint(rear(lambda q: np.maximum(pillar(q), stripes(q, 1, .0225, .0125))), "tail_glow", .005, ("gloss",))
-    s.paint(rear(poly(mirrored([(.80, 1.236), (.80, 1.286), (.0, 1.290)]))), "gloss", .012, PAINT)
-    s.paint(rear(poly(TAIL_LAMP, .012), -2.12), "lamp_dark", .004, PAINT)
-    s.paint(rear(line(TAIL_GLOW, .024), -2.12), "tail_glow", .009, ("lamp_dark",))
-    s.paint(rear(line(TAIL_GLOW_LOW, .009), -2.12), "tail_glow", .009, ("lamp_dark",))
-    s.paint(rear(poly(PLATE_RECESS, .012)), "gloss", .016, PAINT)
-    s.paint(rear(poly([(.625, .638), (.955, .655), (.955, .678), (.60, .672)], .006)), "reflector", .003, PAINT)
-    s.paint(rear(lambda q: q[:, 1] - .43, -1.99), "gloss", .004, ("paint", "trim"))
-    s.paint(rear(lambda q: np.abs(q[:, 1] - .441 - .012 * (q[:, 0] / .9) ** 4) - .009, -2.0), "chrome", -.004, ("paint", "gloss"))
+    s.paint(rear(poly(REAR_WINDOW, .015)), "gloss", .003, PAINT)
+    s.paint(rear(poly(REAR_CLEAR, .02)), "glass_dark", .003, ("gloss",))
+    s.paint(rear(poly([(-.24, 1.556), (.24, 1.556), (.24, 1.565), (-.24, 1.565)])), "brake_glow", .003, ("gloss",))
+    s.paint(rear(poly(PILLAR_LAMP)), "lamp_dark", .003, ("paint", "gloss"))
+    s.paint(rear(lambda q: np.maximum(polygon_sdf(q, PILLAR_LAMP) + .004, np.abs((q[:, 1] - 1.239) / .0377 % 1 - .5) * .0377 - .0110)), "tail_glow", .006, ("lamp_dark",))
+    s.paint(rear(poly(STRIP)), "gloss", .012, PAINT)
+    s.paint(rear(poly(TAIL_LAMP, .006), -2.325), "lamp_dark", .003, PAINT)
+    s.paint(rear(line(TAIL_GLOW, .023), -2.34), "tail_glow", .010, ("lamp_dark",))
+    s.paint(rear(line(TAIL_GLOW_INNER, .007), -2.34), "tail_glow", .010, ("lamp_dark",))
+    s.paint(rear(poly(PLATE_RECESS, .012)), "satin", .018, PAINT)
+    s.paint(rear(poly(REFLECTOR, .006)), "reflector", .004, PAINT)
+    s.paint(rear(lambda q: np.abs(q[:, 1] - .435 - .035 * np.clip((q[:, 0] - .45) / .4, 0, 1) ** 2) - .010, -2.05), "gloss", .012, ("satin",))
     # Front of the car.
-    s.paint(front(poly(HEADLAMP, .012), 2.0), "lamp_dark", .004, PAINT)
-    s.paint(front(lambda q: np.maximum(line(HEAD_GLOW, .026)(q), -stripes(q, 0, .062, .006)), 2.02), "head_glow", .010, ("lamp_dark",))
-    s.paint(front(line(HEAD_GLOW_LOW, .012), 2.02), "head_glow", .010, ("lamp_dark",))
-    s.paint(front(poly(RUNNING_LIGHT, .012), 2.1), "lamp_dark", .008, PAINT)
-    s.paint(front(lambda q: np.maximum(polygon_sdf(q, RUNNING_LIGHT, .012) + .014, stripes(q, 1, .026, .019)), 2.02), "head_glow", .012, ("lamp_dark",))
-    s.paint(front(poly(GRILLE, .015)), "gloss", .022, ("paint", "trim"))
-    s.paint(front(lambda q: np.maximum(polygon_sdf(q, GRILLE, .015) + .03, np.maximum(stripes(q, 1, .046, .030), q[:, 1] - .43))), "trim", .05, ("gloss",))
-    s.paint(front(lambda q: q[:, 1] - .235, 1.99), "gloss", .004, ("paint", "trim"))
-    s.paint(front(lambda q: np.abs(q[:, 1] - .243 - .13 * np.clip((q[:, 0] - .72) / .28, 0, 1)) - .009, 1.98), "chrome", -.004, ("paint", "gloss"))
+    s.paint(headlamp(poly(HEADLAMP, .008)), "lamp_dark", .004, PAINT)
+    s.paint(headlamp(lambda q: np.maximum(line(HEAD_GLOW, .022)(q), -stripes(q, 0, .045, .005))), "head_glow", .010, ("lamp_dark",))
+    s.paint(headlamp(lambda q: np.maximum(polygon_sdf(q, [(.790, .838), (.862, .838), (.902, .965), (.838, .955)]), .0045 - np.abs((q[:, 1] / .027 + .5) % 1 - .5) * .027)), "head_glow", .010, ("lamp_dark",))
+    s.paint(front(poly(RUNNING_LIGHT, .012), 1.98), "lamp_dark", .008, PAINT)
+    s.paint(front(lambda q: np.maximum(polygon_sdf(q, RUNNING_LIGHT, .012) + .014, stripes(q, 1, .026, .019)), 1.98), "head_glow", .012, ("lamp_dark",))
+    s.paint(front(poly(GRILLE, .012)), "gloss", .022, ("paint", "trim"))
+    s.paint(front(lambda q: np.maximum(polygon_sdf(q, GRILLE, .012) + .025, np.maximum(stripes(q, 1, .042, .028), q[:, 1] - .52))), "trim", .05, ("gloss",))
+    s.paint(front(lambda q: q[:, 1] - .366, 1.98), "satin", .004, ("paint", "trim"))
+    s.paint(front(lambda q: np.abs(q[:, 1] - .360) - .007, 1.98), "chrome", -.003, ("paint", "satin"))
     # Shut lines, last so that they stop at glass and lamps.
     for door in (FRONT_DOOR, REAR_DOOR):
-        s.groove(side(poly(door, .02)), .0042, "gap", .014, PAINT)
-    s.groove(rear(poly(TAILGATE, .03)), .0045, "gap", .014, PAINT)
-    s.groove(above(poly(both(BONNET)), .80), .0045, "gap", .014, PAINT)
-    s.groove(side(poly([(-1.42, .915), (-1.42, 1.065), (-1.60, 1.065), (-1.60, .915)], .03)), .003, "gap", .006, PAINT)
+        s.groove(side(poly(door, .012)), .0042, "gap", .014, PAINT)
+    s.groove(lambda p: polygon_sdf(p[:, [0, 2]], REAR_BUMPER), .0032, "gap", .008, PAINT, lambda p: np.maximum(.72 - p[:, 1], p[:, 0] + 1.6))
+    s.groove(rear(poly(TAILGATE, .045)), .0045, "gap", .014, ("paint", "lamp_dark"))
+    s.groove(bonnet_field, .0045, "gap", .014, PAINT)
+    # Flush door handles and the charging flap.
+    for x in (-1.195, -.065):
+        s.groove(side(poly([(x - .108, 1.052), (x + .108, 1.052), (x + .108, 1.092), (x - .108, 1.092)], .012)), .0032, "gap", .007, PAINT)
+    s.groove(side(poly([(-1.62, .985), (-1.62, 1.125), (-1.80, 1.125), (-1.80, .985)], .03)), .003, "gap", .006, PAINT)
     return s

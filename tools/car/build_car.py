@@ -52,30 +52,26 @@ def assemble(cell):
         for part in group:
             add(label, part, label == "cloth")
 
-    add("chrome", on_surface(P.text_shape("VOLVO", .030, "Rockwell", "bold", .95), .004, -2.58, 1.112))
-    add("chrome", on_surface(P.text_shape("EX90", .030), .002, -2.56, .897, .645))
+    add("chrome", on_surface(P.text_shape("VOLVO", .030, "Rockwell", "bold", 1.15), .004, -2.56, 1.054))
+    add("chrome", on_surface(P.text_shape("EX90", .028), .002, -2.49, .889, .53))
     plate = P.extrude(P.Polygon([(-.26, -.0555), (.26, -.0555), (.26, .0555), (-.26, .0555)]), .004)
-    add("plate_rear", P.moved(P.flat(plate), P.frame((0, -1, 0), (.06, 0, 1), (-2.612, 0, .555))))
-    add("plate_front", P.moved(P.flat(plate), P.frame((0, 1, 0), (-.02, 0, 1), (2.388, 0, .400))))
-    for label, frame, depth in (("plate_text", P.frame((0, -1, 0), (.06, 0, 1), (-2.6165, 0, .5545)), .0006), ("plate_text", P.frame((0, 1, 0), (-.02, 0, 1), (2.3925, 0, .4)), .0006)):
+    add("plate_rear", P.moved(P.flat(plate), P.frame((0, -1, 0), (.06, 0, 1), (-2.588, 0, .626))))
+    add("plate_front", P.moved(P.flat(plate), P.frame((0, 1, 0), (-.02, 0, 1), (2.385, 0, .505))))
+    for label, frame, depth in (("plate_text", P.frame((0, -1, 0), (.06, 0, 1), (-2.5925, 0, .6255)), .0006), ("plate_text", P.frame((0, 1, 0), (-.02, 0, 1), (2.3895, 0, .5045)), .0006)):
         add(label, P.moved(P.flat(P.extrude(P.text_shape("EX90 EVS", .079, "DIN Condensed", "bold", .10), depth)), frame))
-    emblem = P.frame((0, 1, 0), (-.05, 0, 1), (2.372, 0, .735))
+    emblem = P.frame((0, 1, 0), (-.05, 0, 1), (2.345, 0, .808))
     disc = P.lathe([(.082, -.02), (.082, .004), (.079, .007), (.0001, .008)], 48)
     ring = P.lathe([(.086, -.02), (.086, .006), (.083, .009), (.080, .006)], 48)
     stand = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, 1, 0, 0], [0, 0, 0, 1]], float)
     add("gloss", P.moved(disc, emblem @ stand)), add("chrome", P.moved(ring, emblem @ stand))
-    for y in (.0,):
-        wiper = P.extrude(P.Polygon([(-.02, -.012), (.36, -.006), (.36, .006), (-.02, .012)]), .014)
-        add("trim", P.moved(P.flat(wiper), P.frame((0, -1, .03), (.50, 0, 1), (-2.522, y + .10, 1.375))))
+    # Wiper: a pivot low on the right of the window with its arm lying along the bottom edge.
+    arm = P.extrude(P.Polygon([(-.05, -.020), (.02, -.024), (.44, -.004), (.44, .012), (.02, .024), (-.05, .022)]), .022)
+    add("trim", P.moved(P.flat(arm), P.frame((0, -1, -.03), (.50, 0, 1), (-2.507, .02, 1.292))))
     for sign in (1, -1):
-        x = np.linspace(.12, -2.0, 50)
-        rise = np.minimum(1, np.minimum(.12 - x, x + 2.0) / .10) ** .5
-        rail = np.stack([x, sign * (.628 + ex90.cabin_plan(x)), ex90.roof(x) - .060 + .034 * rise], 1)
+        x = np.linspace(.10, -2.05, 50)
+        rise = np.minimum(1, np.minimum(.10 - x, x + 2.05) / .10) ** .5
+        rail = np.stack([x, sign * (.606 + ex90.cabin_plan(x)), ex90.roof(x) - .056 + .038 * rise], 1)
         add("gloss", P.tube(rail, .013))
-        for x, z in ((.60, .965), (-.78, .990)):
-            handle = P.box((0, 0, 0), (.205, .030, .034), .0145)
-            y = ex90.plan(np.array([x]))[0] + ex90.flank(np.array([z]))[0]
-            add("paint", P.moved(handle, P.frame((1, 0, 0), (0, 1, 0), (x - .28 if x > 0 else x, sign * (y + .003), z))))
     merged = {k: merge(v) for k, v in out.items()}
     wheel = {k: merge(v) for k, v in wheels.items()}
     return merged, wheel
