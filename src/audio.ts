@@ -1,6 +1,30 @@
 import type { Vehicle } from './car/vehicle';
 
-/** Electric car sounds, synthesised: motor whine, tyre roar, wind, tyre squeal and bumps. */
+/** Another car, as far as how it sounds goes. */
+export interface PassingCar {
+  readonly id: number;
+  readonly x: number;
+  readonly y: number;
+  readonly vx: number;
+  readonly vy: number;
+  /** Acceleration, m/s². */
+  readonly a: number;
+}
+
+/** The sound of one passing car: tyres and air, and an engine under them. */
+interface Voice {
+  car: number | undefined;
+  readonly hiss: BiquadFilterNode;
+  readonly hissLevel: GainNode;
+  readonly engine: OscillatorNode;
+  readonly engineLevel: GainNode;
+  readonly pan: StereoPannerNode;
+}
+
+const VOICES = 4;
+const HEARD_TO = 60;
+
+/** The player's electric car, synthesised as motor whine, tyre roar, wind, tyre squeal and bumps, and the cars that go past. */
 export class CarAudio {
   private context: AudioContext | undefined;
   private motor!: { osc: OscillatorNode; gain: GainNode; ratio: number }[];
@@ -9,6 +33,7 @@ export class CarAudio {
   private wind!: GainNode;
   private squeal!: GainNode;
   private noise!: AudioBuffer;
+  private voices: Voice[] = [];
 
   constructor() {
     // Browsers only allow sound after the player does something.
@@ -19,7 +44,7 @@ export class CarAudio {
     addEventListener('pointerdown', begin, { once: true });
   }
 
-  update(vehicle: Vehicle, throttle: number): void {
+  update(vehicle: Vehicle, throttle: number, others: readonly PassingCar[]): void {
     const { context } = this;
     if (!context) return;
     const now = context.currentTime;
@@ -35,6 +60,41 @@ export class CarAudio {
     set(this.squeal.gain, Math.min(Math.max(...vehicle.wheels.map((w) => w.slip)) * 0.9, 0.16));
     if (vehicle.impact > 0.6) this.thump(Math.min(vehicle.impact / 9, 1));
     vehicle.impact = 0;
+    this.passing(vehicle, others, set);
+  }
+
+  /** Gives the nearest cars a voice each, placed to the left or right and fading with distance. */
+  private passing(vehicle: Vehicle, others: readonly PassingCar[], set: (param: AudioParam, value: number) => void): void {
+    const near = others.map((car) => ({ car, distance: Math.hypot(car.x - vehicle.x, car.y - vehicle.y) })).filter((n) => n.distance < HEARD_TO).sort((a, b) => a.distance - b.distance).slice(0, VOICES);
+    for (const voice of this.voices) if (!near.some((n) => n.car.id === voice.car)) voice.car = undefined;
+    for (const { car } of near) {
+      if (this.voices.some((v) => v.car === car.id)) continue;
+      const free = this.voices.find((v) => v.car === undefined);
+      if (free) free.car = car.id;
+    }
+    const [c, s] = [Math.cos(vehicle.heading), Math.sin(vehicle.heading)];
+    for (const voice of this.voices) {
+      const found = near.find((n) => n.car.id === voice.car);
+      if (!found) {
+        set(voice.hissLevel.gain, 0);
+        set(voice.engineLevel.gain, 0);
+        continue;
+      }
+      const { car, distance } = found;
+      const [dx, dy] = [car.x - vehicle.x, car.y - vehicle.y];
+      const speed = Math.hypot(car.vx, car.vy);
+      const closing = ((vehicle.forward * c - car.vx) * dx + (vehicle.forward * s - car.vy) * dy) / Math.max(distance, 1);
+      const doppler = 1 + closing / 343;
+      // Down to nothing by the edge of hearing, so that voices come and go unnoticed.
+      const level = (1 / (1 + (distance / 6.5) ** 2)) * Math.min(1, (HEARD_TO - distance) / 15);
+      set(voice.pan.pan, Math.max(-0.85, Math.min(0.85, (dx * s - dy * c) / Math.max(distance, 4))));
+      set(voice.hiss.frequency, (520 + speed * 75) * doppler);
+      set(voice.hissLevel.gain, level * Math.min(speed / 11, 1.2) ** 1.4 * 0.30);
+      // Geared so that it revs through the same range two or three times on the way up.
+      const revs = 24 + (speed % 6) * 3.4 + speed * 1.1;
+      set(voice.engine.frequency, revs * 2 * doppler);
+      set(voice.engineLevel.gain, level * (0.05 + Math.max(0, Math.min(car.a, 1.5)) * 0.05));
+    }
   }
 
   private build(): void {
@@ -73,6 +133,31 @@ export class CarAudio {
       osc.start();
       return { osc, gain, ratio };
     });
+    this.voices = Array.from({ length: VOICES }, () => this.voice(context, master));
+  }
+
+  private voice(context: AudioContext, output: AudioNode): Voice {
+    const source = context.createBufferSource();
+    const hiss = context.createBiquadFilter();
+    const hissLevel = context.createGain();
+    const engine = context.createOscillator();
+    const muffler = context.createBiquadFilter();
+    const engineLevel = context.createGain();
+    const pan = context.createStereoPanner();
+    source.buffer = this.noise;
+    source.loop = true;
+    hiss.type = 'bandpass';
+    hiss.Q.value = 0.45;
+    engine.type = 'sawtooth';
+    muffler.type = 'lowpass';
+    muffler.frequency.value = 210;
+    hissLevel.gain.value = engineLevel.gain.value = 0;
+    source.connect(hiss).connect(hissLevel).connect(pan);
+    engine.connect(muffler).connect(engineLevel).connect(pan);
+    pan.connect(output);
+    source.start(0, Math.random() * 3);
+    engine.start();
+    return { car: undefined, hiss, hissLevel, engine, engineLevel, pan };
   }
 
   private thump(strength: number): void {
