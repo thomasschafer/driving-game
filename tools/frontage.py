@@ -52,7 +52,12 @@ def frontages(world, reach=11.0):
             left = ahead[0] * (mid - foot)[1] - ahead[1] * (mid - foot)[0] > 0
             out.append(dict(id=b["id"], edge=i, s=round(s, 1), side="L" if left else "R", width=round(float(width), 1), gap=round(float(gap), 1),
                             eaves=round(b["eaves"] - b["ground"], 1), ridge=round(b["ridge"] - b["ground"], 1), a=p.round(3).tolist(), b=q.round(3).tolist(), tags=b["tags"]))
-    return sorted(out, key=lambda f: (f["side"], f["s"]))
+    # Some buildings are mapped twice, with one outline on top of the other. Keep the front that says more about itself.
+    kept = []
+    for f in sorted(out, key=lambda f: (-len(f["tags"]), f["id"])):
+        if not any(np.hypot(*np.subtract(f["a"], g["a"])) < .3 and np.hypot(*np.subtract(f["b"], g["b"])) < .3 for g in kept):
+            kept.append(f)
+    return sorted(kept, key=lambda f: (f["side"], f["s"]))
 
 
 if __name__ == "__main__":
