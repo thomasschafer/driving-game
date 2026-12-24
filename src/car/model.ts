@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
-import { float, mix, mx_noise_float, normalView, positionLocal, positionViewDirection, pmremTexture, uniform, uv, vec2, vec3 } from 'three/tsl';
+import { float, mix, mx_noise_float, normalView, positionGeometry, positionViewDirection, pmremTexture, uniform, uv, vec2, vec3 } from 'three/tsl';
+import { dequantised } from '../render/geometry';
 import type { Assets } from '../assets';
 import { DETAIL_LAYER } from '../render/layers';
 import type { CarSpec } from './spec';
@@ -8,8 +9,22 @@ import type { Vehicle } from './vehicle';
 const CASTS_SHADOW = new Set(['paint', 'gloss', 'satin', 'tyre', 'rim_black']);
 
 /** Lamp brightness when just lit, and when braking. */
-const TAIL_LEVEL = 0.55;
-const BRAKE_LEVEL = 2.6;
+const TAIL_LEVEL = 0.2;
+const BRAKE_LEVEL = 1.5;
+
+/** Sipes and shoulder blocks round the tread, and a faint band of lettering on the sidewalls. */
+function tread<M extends THREE.MeshPhysicalNodeMaterial>(m: M): M {
+  const at = positionGeometry;
+  const radius = at.xy.length();
+  const angle = at.y.atan(at.x);
+  const across = at.z.abs();
+  const crown = radius.smoothstep(0.366, 0.373);
+  const sipe = angle.mul(72 / (2 * Math.PI)).add(across.mul(9)).fract().sub(0.5).abs().smoothstep(0.34, 0.44).mul(across.smoothstep(0.034, 0.042));
+  const letters = mx_noise_float(vec3(angle.mul(38), radius.mul(30), at.z.sign())).smoothstep(0.05, 0.12)
+    .mul(radius.sub(0.326).abs().smoothstep(0.008, 0.011).oneMinus()).mul(angle.mul(1).sin().abs().smoothstep(0.75, 0.8));
+  m.colorNode = mix(vec3(0.0085), vec3(0.0012), sipe.mul(crown)).add(vec3(0.006).mul(letters.mul(crown.oneMinus()))).add(crown.mul(0.004));
+  return m;
+}
 
 type Glow = ReturnType<typeof uniform<'float', number>>;
 
@@ -25,8 +40,8 @@ function materials(environment: THREE.Texture, brake: Glow): Record<string, THRE
   const paint = make({ metalness: 0.55, roughness: 0.36, clearcoat: 1, clearcoatRoughness: 0.025 });
   const facing = normalView.dot(positionViewDirection).abs();
   // Metallic flake: brighter face-on, deeper at the edges, with a fine sparkle.
-  const flake = mx_noise_float(positionLocal.mul(900)).mul(0.12).add(1);
-  paint.colorNode = mix(vec3(0.012, 0.024, 0.055), vec3(0.045, 0.085, 0.17), facing.pow(1.6)).mul(flake);
+  const flake = mx_noise_float(positionGeometry.mul(700)).mul(0.14).add(1);
+  paint.colorNode = mix(vec3(0.007, 0.014, 0.034), vec3(0.027, 0.052, 0.112), facing.pow(1.6)).mul(flake);
 
   const gloss = make({ color: 0x050506, roughness: 0.07, clearcoat: 1, clearcoatRoughness: 0.02 });
   const glass = (opacity: number) => make({ color: 0x07090a, roughness: 0.03, metalness: 0, transparent: true, opacity, specularIntensity: 1, ior: 1.52 });
@@ -38,11 +53,11 @@ function materials(environment: THREE.Texture, brake: Glow): Record<string, THRE
   return {
     paint, gloss, glass: glass(0.45), glass_dark: glass(0.78),
     chrome: plain(0xd4d6da, 0.13, 1), trim: plain(0x101011, 0.62), gap: plain(0x020202, 0.95), mirror: plain(0xffffff, 0.02, 1),
-    lining: plain(0x1a1a1b, 0.95), cloth: plain(0x303033, 0.85), lamp_dark: make({ color: 0x0b0809, roughness: 0.1, clearcoat: 1 }),
+    lining: plain(0x1a1a1b, 0.95), cloth: plain(0x8d8f8c, 0.8), lamp_dark: make({ color: 0x0b0809, roughness: 0.1, clearcoat: 1 }),
     satin: plain(0x0c0c0d, 0.34), brake_glow: lamp(1, 0, 0, brake.sub(TAIL_LEVEL)),
     tail_glow: lamp(1, 0, 0, brake), head_glow: lamp(1, 0.97, 0.92, 2.6), reflector: make({ color: 0x5c0406, roughness: 0.15, clearcoat: 1 }),
     plate_rear: plain(0xe3b51a, 0.4), plate_front: plain(0xe8e8e4, 0.4), plate_text: plain(0x050505, 0.5),
-    tyre: plain(0x141414, 0.78), rim_black: make({ color: 0x08080a, roughness: 0.2, clearcoat: 1 }), rim_bright: plain(0xc3c6ca, 0.25, 1), disc: plain(0x77787a, 0.4, 1),
+    tyre: tread(plain(0x171717, 0.82)), rim_black: make({ color: 0x08080a, roughness: 0.2, clearcoat: 1 }), rim_bright: plain(0xc3c6ca, 0.25, 1), disc: plain(0x77787a, 0.4, 1),
   };
 }
 
@@ -75,21 +90,30 @@ export class CarModel {
 
   static async load(assets: Assets, file: string, spec: CarSpec, environment: THREE.Texture): Promise<CarModel> {
     const { scene } = await assets.model(file);
+    scene.updateMatrixWorld(true);
     const car = new CarModel(spec);
     const library = materials(environment, car.brake);
-    scene.traverse((o) => {
-      if (!(o instanceof THREE.Mesh)) return;
-      const name = (o.material as THREE.Material).name;
-      const material = library[name];
-      if (!material) throw new Error(`No material for "${name}" in ${file}`);
-      o.material = material;
-      o.castShadow = CASTS_SHADOW.has(name);
-      o.receiveShadow = true;
-    });
-    const [body, wheel] = ['body', 'wheel'].map((n) => scene.getObjectByName(n));
-    if (!body || !wheel) throw new Error(`${file} is missing its body or wheel`);
+    /** One part of the model at its real size, so that materials can work in metres. */
+    const part = (name: string): THREE.Group => {
+      const node = scene.getObjectByName(name);
+      if (!node) throw new Error(`${file} has no ${name}`);
+      const group = new THREE.Group();
+      node.traverse((o) => {
+        if (!(o instanceof THREE.Mesh)) return;
+        const surface = (o.material as THREE.Material).name;
+        const material = library[surface];
+        if (!material) throw new Error(`No material for "${surface}" in ${file}`);
+        const mesh = new THREE.Mesh(dequantised(o.geometry as THREE.BufferGeometry, o.matrixWorld), material);
+        mesh.castShadow = CASTS_SHADOW.has(surface);
+        mesh.receiveShadow = true;
+        group.add(mesh);
+      });
+      return group;
+    };
+    const body = part('body');
+    const wheel = part('wheel');
     // The model's origin is mid-wheelbase; the physics works from the centre of mass.
-    body.position.x += spec.cgToFront - spec.wheelbase / 2;
+    body.position.x = spec.cgToFront - spec.wheelbase / 2;
     car.body.add(body);
     for (let index = 0; index < 4; index++) {
       const steer = new THREE.Group();

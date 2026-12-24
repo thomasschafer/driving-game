@@ -111,6 +111,17 @@ def soften(points, times=3):
     return p
 
 
+def curved(points, reach=.07):
+    """A closed outline with its corners turned into smooth bends that start up to `reach` from each corner."""
+    p, out = np.array(points, float), []
+    for before, at, after in zip(np.roll(p, 1, 0), p, np.roll(p, -1, 0)):
+        a, b = before - at, after - at
+        la, lb = np.linalg.norm(a), np.linalg.norm(b)
+        s, e = at + a / la * min(reach, la * .45), at + b / lb * min(reach, lb * .45)
+        out += [tuple((1 - t) ** 2 * s + 2 * t * (1 - t) * at + t * t * e) for t in np.linspace(0, 1, 6)]
+    return out
+
+
 def mirrored(points):
     """An outline that crosses the centre line, given its y >= 0 half from bottom to top."""
     return [(-y, z) for y, z in reversed(points)] + list(points)
@@ -169,6 +180,8 @@ def build(cell):
     s = Surface(body, (-2.72, 0.0, .15), (2.5, 1.06, 1.8), cell, "paint")
     fine = min(cell, .006)
     s.refine(lambda p: np.maximum(polygon_sdf(p[:, [1, 2]], [(.44, .86), (1.1, .86), (1.1, 1.24), (.68, 1.24), (.68, 1.55), (.6, 1.55), (.66, 1.24), (.68, 1.0), (.44, 1.0)]), p[:, 0] + 2.0), fine)
+    edge = poly(curved(WINDOWS))
+    s.refine(side(lambda q: np.abs(edge(q)) - .012), fine * 1.6)
     s.refine(lambda p: np.maximum(polygon_sdf(p[:, [1, 2]], [(.5, .52), (1.1, .52), (1.1, 1.04), (.5, 1.04)]), 1.7 - p[:, 0]), fine)
     # Wheel wells and underside.
     s.paint(lambda p: np.maximum(wheel_distance(p[:, 0], p[:, 2]) - ARCH - .004, p[:, 1] - (plan(p[:, 0]) + flank(p[:, 2]) - .004)), "trim")
@@ -177,9 +190,9 @@ def build(cell):
     s.paint(side(poly([(1.12, .10), (1.12, .412), (-1.12, .418), (-1.12, .10)])), "gloss", .005, PAINT)
     s.paint(lambda p: np.maximum(p[:, 2] - (.485 + .043 * np.clip((.86 - p[:, 1]) / .20, 0, 1)) * (p[:, 0] < -2.2) - (.455 + .03 * np.clip((-1.9 - p[:, 0]) / .3, 0, 1)) * (p[:, 0] >= -2.2), p[:, 0] + 1.80), "satin", .004, ("paint", "trim"))
     # Side glazing.
-    s.paint(side(poly(WINDOWS, .018)), "gloss", .004, PAINT)
+    s.paint(side(poly(curved(WINDOWS))), "gloss", .004, PAINT)
     for glass in (FRONT_GLASS, REAR_GLASS, QUARTER_GLASS):
-        s.paint(side(poly(glass, .012)), "glass" if glass is FRONT_GLASS else "glass_dark", .007, ("gloss",))
+        s.paint(side(poly(curved(glass, .05))), "glass" if glass is FRONT_GLASS else "glass_dark", .007, ("gloss",))
     # Windscreen and glass roof.
     s.paint(above(poly(both(WINDSCREEN), .02)), "gloss", .003, PAINT)
     s.paint(above(poly(both(WINDSCREEN_CLEAR), .02)), "glass", .003, ("gloss",))
