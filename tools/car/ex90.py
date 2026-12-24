@@ -44,7 +44,8 @@ def lower_body(x, y, z):
     side = a - (plan(x) + flank(z) + lip)
     top = z - (bonnet(x) - .10 * a ** 2 + .035 * np.exp(-(((a - .70) / .16) ** 2)) * np.clip((x - .6) / .6, 0, 1))
     front = x - (nose(z) - nose_plan(a))
-    rear = (tail(z) + tail_plan(a)) - x
+    # The lower bumper is cut away towards its corners.
+    rear = (tail(z) + tail_plan(a) + .55 * np.clip((.42 - z) / .23, 0, 1) * np.clip((a - .50) / .45, 0, 1) ** 1.5) - x
     f = smax(side, top, .075)
     f = smax(f, front, .045)
     f = smax(f, rear, .04)

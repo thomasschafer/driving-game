@@ -60,6 +60,7 @@ async function start(): Promise<void> {
     pipeline = createPipeline(renderer, scene, chase.camera);
     sun.rebuild();
   };
+  if (import.meta.env.DEV) Object.assign(window, { game: { scene, model, vehicle, sun, renderer } });
   const input = new Input();
   input.onReset = reset;
 
@@ -73,7 +74,10 @@ async function start(): Promise<void> {
   resize();
   chase.snap();
   model.update(vehicle, false);
-  reflections.refresh(place(), [model.root]);
+  // The shadows follow whichever camera renders first, so the main view has to.
+  sun.update();
+  pipeline.render();
+  sun.withShadowsHeld(() => reflections.refresh(place(), [model.root]));
 
   const speed = element('speed');
   element('message').hidden = true;
@@ -94,8 +98,8 @@ async function start(): Promise<void> {
     chase.update(frozen ? 0 : dt);
     model.update(vehicle, controls.brake > 0.02 && !vehicle.reversing);
     sun.update();
-    reflections.step(place(), [model.root]);
     pipeline.render();
+    sun.withShadowsHeld(() => reflections.step(place(), [model.root]));
     speed.textContent = String(Math.round(Math.abs(vehicle.forward) * MPH));
     document.documentElement.dataset.frames = String(++frames);
   };
