@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { densityFogFactor, fog, vec3 } from 'three/tsl';
 import { ChaseCamera } from './camera';
 import { CarModel } from './car/model';
 import { EX90 } from './car/spec';
@@ -10,6 +11,7 @@ import { loadSky } from './render/sky';
 import { createSun } from './render/sun';
 import { Ground } from './world/ground';
 import { loadStreet } from './world/street';
+import { loadTrees } from './world/trees';
 
 const MPH = 2.23694;
 const MAX_PIXEL_RATIO = 1.5;
@@ -30,12 +32,14 @@ async function start(): Promise<void> {
 
   const base = `${import.meta.env.BASE_URL}assets`;
   const scene = new THREE.Scene();
+  // Summer haze, which also softens the far edge of the map.
+  scene.fogNode = fog(vec3(0.62, 0.72, 0.86), densityFogFactor(0.0007));
   const [sky, ground] = await Promise.all([loadSky(base), Ground.load(base)]);
   scene.add(sky.dome);
 
   const reflections = new Reflections(renderer, scene);
-  const [street, model] = await Promise.all([loadStreet(base, renderer, reflections.texture), CarModel.load(`${base}/ex90.glb`, EX90, reflections.texture)]);
-  scene.add(street, model.root);
+  const [street, trees, model] = await Promise.all([loadStreet(base, renderer, reflections.texture), loadTrees(base), CarModel.load(`${base}/ex90.glb`, EX90, reflections.texture)]);
+  scene.add(street, trees, model.root);
 
   const params = new URLSearchParams(location.search);
   const spawn = parseSpawn(params.get('at')) ?? alongRoute(params.get('s'), ground.meta.route) ?? ground.meta.spawn;

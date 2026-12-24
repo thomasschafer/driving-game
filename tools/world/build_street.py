@@ -18,11 +18,13 @@ sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools" / "world")]
 import glb
 from bake import bake, subdivide
 from facade import front
+from furniture import furnish
 from frontage import frontages, load, route
 from kit import Batch, Frame, flat_polygon
 from landmarks import LANDMARKS
 from signs import atlas
 from styles import choose
+import trees
 
 ASSETS = ROOT / "public" / "assets"
 ORIGIN = (497050.0, 143850.0)
@@ -110,6 +112,13 @@ def ground_surfaces(batch, world, line, height):
                     piece = cell if tree_shapes[i].contains(cell) else tree_shapes[i].intersection(cell)
                     if piece.area > 1e-3:
                         flat_polygon(batch, material, piece, lift(up), (.66, .64, .60) if material == "concrete" else (1, 1, 1), angle=angle)
+    # Bare ground just underneath, which hides hairline gaps between surfaces and carries on to the edge of the data.
+    for step, inner, outer, material, drop in ((6.0, -1, FAR + 6, "under", .07), (24.0, FAR - 24, 1e9, "field", .0)):
+        for x in np.arange(-640, 1040, step):
+            for y in np.arange(-540, 1640, step):
+                gap = Point(x + step / 2, y + step / 2).distance(line)
+                if inner <= gap <= outer:
+                    flat_polygon(batch, material, box(x, y, x + step, y + step), lift(-drop))
     # Kerbs: a stone strip along every edge between road and pavement.
     edge = lanes.boundary.intersection(walk.buffer(.05)).intersection(line.buffer(NEAR + 40))
     for path in getattr(edge, "geoms", [edge]):
@@ -132,7 +141,7 @@ def ground_surfaces(batch, world, line, height):
                 if cross @ np.array(normal) < 0:
                     quad = quad[::-1]
                 batch.add("concrete", quad, [normal] * 4, [(0, 0), (size, 0), (size, .14), (0, .14)], [[0, 1, 2], [0, 2, 3]], (tone * .95, tone * .92, tone * .86))
-    return lanes, walk
+    return lanes, walk, solid
 
 
 def mass(batch, poly, ground, eaves, ridge, angle, wall, roof, tint, skip=lambda p, q: False, windows=False, seed=0):
@@ -189,7 +198,9 @@ def main():
     world, height, roofs = load(), Terrain(), Roofs()
     line = route(world)
     batch, far = Batch(), Batch()
-    lanes, walk = ground_surfaces(batch, world, line, height)
+    lanes, walk, solid = ground_surfaces(batch, world, line, height)
+    posts = furnish(batch, line, lanes, walk, solid, height, KERB)
+    trees.build(world, line, height, ROOT, unary_union([lanes.buffer(.6), solid]))
     fronts = [f for f in frontages(world) if f["tags"].get("building") != "roof" and f["tags"].get("amenity") != "shelter"]
     for f in fronts:
         base = float(min(height(np.array([f["a"], f["b"]])))) + KERB
@@ -218,7 +229,7 @@ def main():
     for b in world["buildings"]:
         poly = Polygon(b["poly"])
         gap = poly.distance(line)
-        if gap > FAR or b["id"] in LANDMARKS or not poly.is_valid:
+        if b["id"] in LANDMARKS or not poly.is_valid:
             continue
         ground = float(height(np.array(b["poly"])).min())
         import random
@@ -253,6 +264,8 @@ def main():
         if poly.distance(line) < 100:
             c = [*b["poly"], b["poly"][0]]
             walls += [[*map(lambda v: round(v, 2), (*p, *q))] for p, q in zip(c[:-1], c[1:])]
+    for x, y, r in posts:
+        walls += [[round(v, 2) for v in w] for w in ((x - r, y, x + r, y), (x, y - r, x, y + r))]
     at = line.interpolate(300)
     ahead = line.interpolate(301)
     spawn = dict(x=round(at.x, 2), y=round(at.y, 2), heading=round(float(np.arctan2(ahead.y - at.y, ahead.x - at.x)), 4))
@@ -264,7 +277,7 @@ def main():
         return np.select([gap < 13, gap < 40], [1.8, 5.0], 25.0)
 
     for name, part in parts.items():
-        if name not in ("plain", "inside", "lamp", "sign", "glass", "shopglass", "metal", "paint"):
+        if name not in ("plain", "inside", "lamp", "sign", "glass", "shopglass", "metal", "paint", "marking", "lantern", "under", "field"):
             subdivide(part, detail)
     bake(parts)
     print(len(fronts), "fronts,", built, "other buildings,", {k: len(v["index"]) for k, v in parts.items()}, "total", sum(len(v["index"]) for v in parts.values()))

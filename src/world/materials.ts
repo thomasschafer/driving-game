@@ -9,7 +9,7 @@ const OPEN_SKY = 1.5;
 
 /** Reflections only: the diffuse half of the ambient light comes from the bake. */
 class ReflectionNode extends THREE.EnvironmentNode {
-  static override get type(): string {
+  static get type(): string {
     return 'ReflectionNode';
   }
 
@@ -52,15 +52,14 @@ export async function streetMaterials(base: string, renderer: THREE.WebGPURender
   };
 
   /** A photographed surface at its real size, with slow brightness drift so repeats don't show. */
-  const scanned = async (name: string, options: { bump?: number; rough?: number; drift?: number; gain?: number; fade?: number } = {}) => {
+  const scanned = async (name: string, options: { bump?: number; rough?: number; drift?: number; gain?: number; tint?: [number, number, number] } = {}) => {
     const surface = surfaces[name];
     if (!surface) throw new Error(`No texture called "${name}"`);
     const [colour, normal, surfaceMap] = await Promise.all([load(`${name}_c`, true), load(`${name}_n`, false), load(`${name}_r`, false)]);
     const m = new THREE.MeshStandardNodeMaterial();
     const at = uv().div(vec2(...surface.size));
     const drift = mx_noise_float(positionWorld.mul(0.35)).mul(0.6).add(mx_noise_float(positionWorld.mul(1.7)).mul(0.4)).mul(options.drift ?? 0.14).add(options.gain ?? 1);
-    const photo = texture(colour, at).rgb;
-    m.colorNode = mix(photo, vec3(photo.dot(vec3(0.3, 0.6, 0.1))), options.fade ?? 0).mul(tint.rgb).mul(drift);
+    m.colorNode = texture(colour, at).rgb.mul(vec3(...(options.tint ?? [1, 1, 1]))).mul(tint.rgb).mul(drift);
     m.normalMap = normal;
     normal.repeat.set(1 / surface.size[0], 1 / surface.size[1]);
     m.normalScale.setScalar(options.bump ?? 1);
@@ -122,11 +121,21 @@ export async function streetMaterials(base: string, renderer: THREE.WebGPURender
 
   const names = ['brick_old', 'brick_red', 'brick_dark', 'stone', 'render', 'tiles', 'slate', 'setts', 'pavers', 'paving', 'asphalt', 'asphalt_old', 'grass', 'concrete'];
   const options: Record<string, Parameters<typeof scanned>[1]> = {
-    asphalt: { drift: 0.22, gain: 0.4 }, asphalt_old: { drift: 0.2, gain: 0.9 }, paving: { drift: 0.18, gain: 0.72 }, concrete: { drift: 0.2, gain: 0.8 }, setts: { drift: 0.2, gain: 1.5, bump: 1.2 }, pavers: { drift: 0.2, gain: 0.85, fade: 0.35 }, grass: { drift: 0.3, gain: 0.9 },
+    asphalt: { drift: 0.22, gain: 0.4 }, asphalt_old: { drift: 0.2, gain: 0.9 }, paving: { drift: 0.18, gain: 0.72 }, concrete: { drift: 0.2, gain: 0.8 }, setts: { drift: 0.2, gain: 1.5, bump: 1.2 }, pavers: { drift: 0.2, gain: 0.8, tint: [1, 0.86, 0.74] }, grass: { drift: 0.3, gain: 0.9 },
     render: { drift: 0.08, bump: 0.6 }, tiles: { drift: 0.25, gain: 0.9 },
   };
   const loaded = await Promise.all(names.map(async (n) => [n, await scanned(n, options[n])] as const));
-  const all: Record<string, THREE.MeshStandardNodeMaterial> = { ...Object.fromEntries(loaded), inside, sign, lead, clay, wood, metal, paint, plain: joinery };
+  const marking = plain(0.7);
+  marking.polygonOffset = true;
+  marking.polygonOffsetFactor = -1;
+  // Paint worn away in patches.
+  marking.colorNode = tint.rgb.mul(mx_noise_float(positionWorld.mul(6)).mul(0.35).add(0.8));
+  const under = plain(0.95);
+  under.colorNode = vec3(0.06, 0.058, 0.055);
+  const field = plain(0.95);
+  field.colorNode = mix(vec3(0.045, 0.075, 0.022), vec3(0.09, 0.12, 0.04), mx_noise_float(positionWorld.mul(0.02)).mul(0.5).add(0.5));
+  const lantern = plain(0.15);
+  const all: Record<string, THREE.MeshStandardNodeMaterial> = { ...Object.fromEntries(loaded), inside, sign, lead, clay, wood, metal, paint, plain: joinery, marking, under, field, lantern };
   for (const m of Object.values(all)) lit(m);
   return { ...all, glass: lit(glass, false), shopglass: lit(shopglass, false), lamp };
 }

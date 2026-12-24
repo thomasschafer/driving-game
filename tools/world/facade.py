@@ -102,7 +102,7 @@ def room(f, u0, u1, v0, v1, back, rng, tone):
             if rng.random() < .8:
                 f.box("inside", u, u + w, shelf + .03, shelf + .03 + h, deep + .02, deep + .24, goods(rng), "flrt")
             u += w + rng.uniform(.01, .12)
-    for _ in range(int((u1 - u0) * .9)):
+    for _ in range(int((u1 - u0) * .45)):
         u, w, h, d = rng.uniform(u0 + .1, u1 - .7), rng.uniform(.3, .7), rng.uniform(.35, 1.0), back - rng.uniform(.25, 1.2)
         f.box("inside", u, u + w, v0, v0 + h, d - .4, d, tuple(c * rng.uniform(.35, .9) for c in (.42, .33, .24)), "flrt")
         f.box("inside", u + .05, u + w * .7, v0 + h, v0 + h + rng.uniform(.1, .4), d - .3, d - .08, goods(rng), "flrt")
