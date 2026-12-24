@@ -9,7 +9,7 @@ from shapely.ops import unary_union
 
 from furniture import spin
 from ground import PAVEMENT
-from kit import Frame
+from kit import Frame, polygons
 from plants import hedge, shrub, tuft
 from roads import along, left, unit
 
@@ -57,7 +57,7 @@ def survey(world, layout):
     big = {i for i, b in enumerate(world["buildings"]) if b["tags"].get("amenity") or b["tags"].get("building") in ("apartments", "commercial", "industrial", "office", "hospital", "school")}
     tree = shapely.STRtree(homes)
     public = {i for i, b in enumerate(world["buildings"]) if welcomes(b["tags"])} | {int(i) for p in world["points"] if welcomes(p["tags"]) for i in tree.query(Point(p["p"]), predicate="dwithin", distance=1)}
-    plots, empty = [], []
+    plots, empty, forecourts = [], [], []
     for path in getattr(keep, "geoms", [keep]):
         if path.length < 2.5:
             continue
@@ -75,6 +75,9 @@ def survey(world, layout):
             s = [path.project(Point(c)) for c in shapely.segmentize(g.exterior, 1.5).coords if Point(c).distance(path) < gap + 5]
             if max(s) - min(s) > 1.5:
                 found.append((min(s), max(s), gap, i))
+                if i in public and gap < 9:
+                    edge = [(p + left(d) * out * r) for r, stops in ((-.1, np.arange(min(s), max(s) + 1, 1)), (gap + 1.5, np.arange(max(s) + 1, min(s), -1))) for p, d in (along(path, min(k, max(s))) for k in stops)]
+                    forecourts.append(Polygon(edge).buffer(0).union(LineString(edge).buffer(.4)))
         found.sort()
         cursor = 0.0
         for k, (a, b, gap, i) in enumerate(found):
@@ -92,12 +95,14 @@ def survey(world, layout):
             cursor = stop
         if path.length - cursor > 3:
             empty.append((path, cursor, path.length, out))
-    return plots, empty
+    return plots, empty, forecourts
 
 
 def plan(world, layout, rng):
     """Decide where drives and gates go, and drop the kerbs for them. Has to come before the ground is laid."""
-    plots, empty = survey(world, layout)
+    plots, empty, forecourts = survey(world, layout)
+    for court in polygons(unary_union(forecourts)):
+        layout.drives.append((court, "slabs" if court.area < 160 else "tarmac", 0.0))
     for plot in plots:
         wide = plot.end - plot.start
         def depth(s):
@@ -106,10 +111,6 @@ def plan(world, layout, rng):
             hit = ray.intersection(layout.solid)
             return 15.0 if hit.is_empty else hit.distance(Point(plot.at(s, .1)))
         if plot.public:
-            if plot.deep < 9:
-                s = np.linspace(plot.start, plot.end, max(2, int(wide / 3) + 1))
-                shape = Polygon([*(plot.at(k, -.1) for k in s), *(plot.at(k, plot.deep + 1.5) for k in s[::-1])]).buffer(0)
-                layout.drives.append((shape, "slabs" if plot.deep < 5 else "tarmac", 0.0))
             continue
         if plot.grand:
             if wide > 9 and rng.random() < .6:
@@ -207,13 +208,13 @@ class Fence:
                     f.box("plain", 0, w, v, v + .07, 0, .02, PICKET, "ftb")
                 if not inside:
                     for u in np.arange(.07, w, .135):
-                        f.box("plain", u - .036, u + .036, .06, tall, .02, .035, PICKET, "flr"), f.quad("plain", [(u - .036, tall, .035), (u + .036, tall, .035), (u, tall + .05, .035), (u, tall + .05, .035)], PICKET)
+                        f.rect("plain", u - .036, u + .036, .06, tall, .035, PICKET), f.quad("plain", [(u - .036, tall, .035), (u + .036, tall, .035), (u, tall + .05, .035), (u, tall + .05, .035)], PICKET)
             elif kind == "railings" and not inside:
                 f.box("metal", 0, w, 1.18, 1.21, -.012, .012, IRON, "ftb")
                 for u in np.arange(.06, w, .125):
                     f.rect("metal", u - .009, u + .009, .47, 1.32, .012, IRON)
             elif kind == "boards":
-                n = max(1, round(w / .16))
+                n = max(1, round(w / .16)) if not inside else 1
                 for i in range(n):
                     k = rng.uniform(.75, 1.15)
                     f.rect("wood", w * i / n, w * (i + 1) / n, .05, tall, .02 + (i % 2) * .014, tuple(c * k for c in TIMBER))
@@ -386,20 +387,20 @@ def verges(fence, layout, gardens, empty, here, rng):
         s = a + .3
         while s < b - 1:
             length = min(rng.uniform(9, 26), b - s)
-            kind = rng.choices(("post and rail", "hedge", "open", "boards"), (.5, .3, .2, 0) if wild else (.10, .52, .10, .28))[0]
+            kind = rng.choices(("post and rail", "hedge", "open", "boards"), (.5, .3, .2, 0) if wild else (.12, .62, .14, .12))[0]
             if kind == "hedge":
                 fence.hedge(plot, s, s + length, rng.uniform(1.3, 2.1) if not wild else rng.uniform(1.0, 1.5))
             elif kind != "open":
                 fence.build(plot, s, s + length, kind, "brick_old")
             # Rough growth at the foot of whatever's there.
-            for k in np.arange(s, s + length, .42):
+            for k in np.arange(s, s + length, .6):
                 at = plot.at(k, rng.uniform(.05, .55) if kind != "hedge" else -.08)
                 sprite, tall = rng.choices((("grass", .32), ("daisies", .24), ("parsley", .85), ("grass", .5)), (.45, .2, .17 if wild else .06, .18))[0]
                 if gardens.distance(Point(at)) < .3:
                     tuft(fence.batch, sprite, at, here(at), tall * 1.5 if sprite != "parsley" else .62, tall, rng, turn=np.arctan2(*along(path, k)[1][::-1]))
             s += length + (rng.uniform(0, 1.5) if rng.random() < .3 else 0)
         if wild:
-            for _ in range(int((b - a) * 6)):
+            for _ in range(int((b - a) * 5)):
                 at = plot.at(rng.uniform(a, b), .5 + 13 * rng.random() ** 1.6)
                 if gardens.contains(Point(at)):
                     sprite, tall = rng.choice((("grass", .30), ("daisies", .22), ("grass", .42), ("daisies", .26), ("grass", .36), ("daisies", .2), ("parsley", .55)))

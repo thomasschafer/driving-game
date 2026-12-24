@@ -231,7 +231,8 @@ def main():
     height.crown_roads(world, driven)
     rails = lay(batch, layout, height)
     cars, bays = park(batch, layout.town, height)
-    cars += suburb.parked(world, layout, height)
+    clearway = roads.keep_clear(world, layout)
+    cars += [car for car in suburb.parked(world, layout, height) if not clearway.contains(shapely.Point(car["x"], car["y"]))]
     (ASSETS / "parked.json").write_text(json.dumps(cars, separators=(",", ":")))
     posts = furnish(batch, layout.town, layout.lanes, layout.walk, layout.solid, height, KERB, unary_union(bays))
     posts += suburb.lights(batch, layout, height, KERB)

@@ -296,12 +296,14 @@ def cutouts(path, names):
     sheet.put("another train", plate((256, 128), WHITE, RED, warning, .05))
     sheet.put("to guildford", arrow_sign([("Farncombe", "left"), ("Guildford A3100", "up"), ("Town centre", "right")]))
     sheet.put("to town", arrow_sign([("Town centre", "up"), ("Farncombe", "right"), ("Milford A3100", "left")]))
+    sheet.put("to a3100", arrow_sign([("Guildford A3100", "up"), ("Town centre", "left")]))
+    sheet.put("to milford", arrow_sign([("Milford A3100", "up"), ("Station", "right")]))
     sheet.put("to station", arrow_sign([("Railway station", "left")]))
     sheet.put("fire station", plate((256, 128), WHITE, RED, lines_of(["FIRE STATION", "KEEP CLEAR"], RED, BOLD), .05))
     sheet.put("louvres", smooth((96, 96), lambda d, w, h: (d.rectangle((0, 0, w, h), fill=(34, 52, 40, 255)), [d.rectangle((w * .1, h * (.08 + i * .09), w * .9, h * (.12 + i * .09)), fill=(12, 20, 15, 255)) for i in range(10)])))
     for name in names:
         words = name.upper().replace("SAINT ", "ST. ")
-        sheet.put(f"street {name}", plate((332, 60), WHITE, BLACK, lambda d, w, h: text(d, (w * .03, h * .14, w * .97, h * .86), words, BLACK, fill=.94), .06, .05))
+        sheet.put(f"street {name}", plate((284, 52), WHITE, BLACK, lambda d, w, h: text(d, (w * .03, h * .14, w * .97, h * .86), words, BLACK, fill=.94), .06, .05))
     sheet.save(path)
 
 

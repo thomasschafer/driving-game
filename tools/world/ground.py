@@ -196,10 +196,13 @@ class Layout:
 
     def pavement(self, p):
         """How high the pavement stands above the road, allowing for dropped kerbs."""
-        p, drop = np.atleast_2d(p), 0
-        for middle, d, n, half in self.ramps:
-            along, out = np.abs((p - middle) @ d), (p - middle) @ n
-            drop = np.maximum(drop, np.clip((half + .75 - along) / .75, 0, 1) * np.clip(1.1 - out, 0, 1) * (out > -.8))
+        p = np.atleast_2d(p)
+        if not self.ramps:
+            return np.full(len(p), KERB)
+        middle, d, n, half = (np.array([r[k] for r in self.ramps]) for k in range(4))
+        reach = p[:, None] - middle
+        along, out = np.abs((reach * d).sum(2)), (reach * n).sum(2)
+        drop = (np.clip((half + .75 - along) / .75, 0, 1) * np.clip(1.1 - out, 0, 1) * (out > -.8)).max(1)
         return KERB - drop * (KERB - DROPPED)
 
     def slopes(self):
@@ -220,8 +223,8 @@ class Layout:
                (brick, "pavers", KERB, .14, True), (slabs, "paving", KERB, .14, True), (level.difference(unary_union(slopes).buffer(.001)), "footway", KERB, 0, True),
                (self.yard, "asphalt_old", .02, 0, False), (self.ballast, "ballast", .06, 0, False),
                (self.gardens.difference(unary_union([d[0] for d in self.drives])), "grass", .03, 0, False)]
-        out += [(piece.intersection(level), "footway", self.pavement, 0, True) for piece in slopes]
-        return out + [(shape.intersection(self.gardens), material, .045, angle, False) for shape, material, angle in self.drives]
+        out += [(piece.intersection(shapely.clip_by_rect(level, *piece.bounds)), "footway", self.pavement, 0, True) for piece in slopes]
+        return out + [(shape.intersection(shapely.clip_by_rect(self.gardens, *shape.bounds)), material, .045, angle, False) for shape, material, angle in self.drives if not shape.is_empty]
 
 
 def squares(bounds, step):
@@ -277,8 +280,10 @@ def kerbs(batch, layout, height):
     for path in getattr(edge, "geoms", [edge]):
         if path.geom_type != "LineString" or path.length < .3:
             continue
+        close = path.distance(layout.everything) < 14
+        path = path.simplify(.012 if close else .05)
         drops = [path.project(Point(middle + d * a)) for middle, d, _, half in layout.ramps if path.distance(Point(middle)) < .5 for a in (-half - .75, -half, half, half + .75)]
-        path = LineString([path.interpolate(s) for s in sorted({*np.linspace(0, path.length, max(2, int(path.length) + 1)), *(path.project(Point(c)) for c in path.coords), *drops})])
+        path = LineString([path.interpolate(s) for s in sorted({*np.linspace(0, path.length, max(2, int(path.length / (1 if close else 4)) + 1)), *(path.project(Point(c)) for c in path.coords), *drops})])
         pts = np.array(path.coords)
         z = height(pts)
         stand = layout.pavement(pts) + .012

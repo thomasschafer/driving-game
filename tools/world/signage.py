@@ -10,7 +10,7 @@ from furniture import spin
 from kit import Frame, flat_polygon, polygons
 from parking import BAYS, frame_at
 from plants import shrub, tuft
-from roads import RANK, Wear, along, left, level_crossings, unit
+from roads import RANK, Wear, along, left, level_crossings, signal_crossings, stops, unit
 from sprites import CUTOUT, corners
 
 GREY, STEEL, POST_RED, WHITE, DARK = (.36, .37, .38), (.20, .215, .22), (.42, .012, .014), (.72, .72, .69), (.02, .021, .023)
@@ -340,10 +340,45 @@ def islands(street, gives, rng):
         street.take(tip, .16)
 
 
+def light_head(batch, at, z, towards, go=True):
+    """Three lights in a black case on a white-edged board."""
+    f = face(batch, at, towards, z)
+    f.box("plain", -.23, .23, 0, 1.06, .05, .08, (.66, .66, .64), "flrtb"), f.box("plain", -.19, .19, .04, 1.02, .08, .20, (.010, .010, .011), "flrtb")
+    face(batch, at, -np.asarray(towards), z).rect("plain", -.23, .23, 0, 1.06, -.05, (.012, .012, .013))
+    lit = "green" if go else "red"
+    for name, v, dark, bright in (("red", .85, (.10, .008, .008), (.55, .02, .01)), ("amber", .53, (.12, .05, .006), None), ("green", .21, (.006, .07, .045), (.01, .42, .24))):
+        circle = [(np.cos(a) * .10, v + np.sin(a) * .10) for a in np.linspace(0, 2 * np.pi, 13)[:-1]]
+        f.polygon("lamp" if name == lit else "paint", circle, .204, bright if name == lit else dark)
+        f.box("plain", -.12, .12, v + .10, v + .115, .20, .33, (.010, .010, .011), "ftlrb")
+
+
+def traffic_lights(street, world):
+    """Lights on both sides of the road at every stop line, and push buttons at the crossings."""
+    layout = street.layout
+    for wait in stops(world, layout):
+        middle = np.array(wait.line.interpolate(.5, normalized=True).coords[0])
+        for side in (1, -1):
+            at = street.beside(middle + wait.forward * .9, left(wait.forward) * side, .1, 11)
+            if at is not None:
+                z = street.ground(at)
+                pole(street.batch, at, z, 3.35, .057, DARK), light_head(street.batch, at, z + 2.25, -wait.forward)
+                street.take(at, .08)
+    for at, d, chord in signal_crossings(world, layout):
+        for end, side in ((chord.coords[0], -1), (chord.coords[-1], 1)):
+            spot = street.beside(np.array(end) + d * 1.4 - left(d) * side * 1.5, left(d) * side, .1)
+            if spot is not None:
+                z = street.ground(spot)
+                pole(street.batch, spot, z, 1.35, .05, DARK)
+                f = face(street.batch, spot, left(d) * side, z)
+                f.box("plain", -.09, .09, .95, 1.27, .03, .13, (.58, .42, .03)), f.rect("plain", -.06, .06, 1.10, 1.22, .134, (.01, .01, .01)), f.rect("paint", -.025, .025, 1.0, 1.05, .134, (.5, .5, .5))
+                street.take(spot, .08)
+
+
 def warnings(street, lines):
     """Signs ahead of the roundabouts and the railway, speed limits, and the way to the station."""
     for name, s, sign, signs in (("wey", 268, 1, [("roundabout", .75)]), ("wey", 244, 1, [("to guildford", 1.5)]), ("wey", 118, -1, [("roundabout", .75)]), ("wey", 142, -1, [("to town", 1.5)]),
                                  ("wey", 430, -1, [("roundabout", .75)]), ("wey", 84, 1, [("30", .5)]), ("wey", 398, 1, [("30", .45)]), ("nightingale", 822, 1, [("roundabout", .75)]), ("nightingale", 800, -1, [("30", .45)]),
+                                 ("link", 236, 1, [("roundabout", .75)]), ("link", 180, 1, [("to a3100", 1.5)]), ("flambard", 160, 1, [("30", .45)]), ("flambard", 600, -1, [("30", .45)]), ("flambard", 130, -1, [("to milford", 1.5)]),
                                  ("farncombe", 790, 1, [("level crossing", .75)]), ("farncombe", 905, -1, [("level crossing", .75)]), ("farncombe", 730, 1, [("to station", 1.1)]), ("wey", 186, 1, [("fire station", .7)]), ("wey", 214, -1, [("fire station", .7)])):
         for shift in (0, 4, -4, 8, -8, 12):
             p, d = along(lines[name], s + shift * sign, 2)
@@ -432,7 +467,7 @@ def station(street, world, lines):
     line = lines["farncombe"]
     p, d = along(line, line.length - 6, 2)
     towards_station = unit(np.array(Polygon(b["poly"]).centroid.coords[0]) - p)
-    at = street.beside(p, towards_station, .1, 14)
+    at = next((q for out in np.arange(4, 20, .5) for side in (0, 2, -2, 4, -4, 6, -6) if street.clear(q := p + towards_station * out + left(towards_station) * side, 1.0)), None)
     if at is None:
         print("no room for the station sign")
         return
@@ -456,8 +491,9 @@ def track(batch, layout, height):
             spots = [along(path, s) for s in stops]
             for (p, d), (q, e) in zip(spots[:-1], spots[1:]):
                 crossing = street_.distance(Point((p + q) / 2)) < 1.4
+                shine = (.16, .15, .14) if crossing else (.42, .38, .34)
                 zp, zq = (float((height if crossing else height.bare)([a])[0]) + (.014 if crossing else .20) for a in (p, q))
-                for off, wide, tint in ((.7525, .036, tint_ := (.16, .15, .14) if crossing else (.42, .38, .34)), (-.7525, .036, tint_), *(() if crossing else ((1.18, .045, (.30, .20, .14)),))):
+                for off, wide, tint in ((.7525, .036, shine), (-.7525, .036, shine), *(() if crossing else ((1.18, .045, (.30, .20, .14)),))):
                     a, b = p + left(d) * off, q + left(e) * off
                     for k in ((1, -1) if not crossing else ()):
                         x, y = a + left(d) * k * wide, b + left(e) * k * wide
@@ -476,7 +512,7 @@ def track(batch, layout, height):
 def erect(batch, world, layout, height, kerb, gives, taken):
     """Put up everything. Returns new collision circles as (x, y, radius)."""
     rng, street = random.Random(31), Street(batch, layout, height, kerb, taken)
-    level_crossing(street, layout.lines)
+    level_crossing(street, layout.lines), traffic_lights(street, world)
     bus_stops(street, world, layout.lines), post_boxes(street, world), warnings(street, layout.lines)
     junction_signs(street, gives, world), islands(street, gives, rng), station(street, world, layout.lines)
     parking_plates(street, layout.town), telegraph(street, world, layout.lines, rng), cabinets(street, layout.lines, rng)
@@ -486,4 +522,4 @@ def erect(batch, world, layout, height, kerb, gives, taken):
 
 def plates(world, everything):
     """The names of the streets that can be seen from the driven roads."""
-    return sorted({r["tags"]["name"] for r in world["roads"] if r["tags"].get("name") and r["tags"]["highway"] in RANK and LineString(r["pts"]).distance(everything) < 30})
+    return sorted({r["tags"]["name"] for r in world["roads"] if r["tags"].get("name") and r["tags"]["highway"] in RANK and LineString(r["pts"]).distance(everything) < 15})

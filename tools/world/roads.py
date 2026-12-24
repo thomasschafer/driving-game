@@ -50,21 +50,78 @@ def along(line, s, reach=.5):
     return np.array(line.interpolate(s).coords[0]), unit(q - p)
 
 
-def junctions(world, layout):
-    """Every place near the driven roads where one road gives way to another."""
-    roads = [r for r in world["roads"] if r["tags"]["highway"] in WIDTHS and LineString(r["pts"]).distance(layout.everything) < REACH]
+def arms_by_node(world, layout):
+    """Every way to leave each point on the roads: {point: [(road, 1 if along its direction or -1, line leading away)]}."""
     meets = {}
-    for r in roads:
+    for r in world["roads"]:
+        if r["tags"]["highway"] not in WIDTHS or LineString(r["pts"]).distance(layout.everything) > REACH:
+            continue
         for i, p in enumerate(r["pts"]):
             for sign in (1, -1):
                 path = r["pts"][i:] if sign > 0 else r["pts"][i::-1]
                 if len(path) > 1:
                     meets.setdefault(tuple(p), []).append((r, sign, LineString(path)))
-    found = []
-    for node, arms in meets.items():
-        if len(arms) < 3:
+    return meets
+
+
+@dataclass
+class Stop:
+    """A line where traffic heading `forward` waits at a red light."""
+    at: np.ndarray
+    forward: np.ndarray
+    line: LineString
+
+
+def stops(world, layout):
+    """Stop lines at the traffic lights, and at light-controlled crossings on the driven roads."""
+    meets, found = arms_by_node(world, layout), []
+    def add(at, forward, road):
+        side, half = left(forward), road_width(road) / 2 + .8
+        line = LineString([at - side * (half if road["tags"].get("oneway") == "yes" else -.05), at + side * half]).intersection(layout.lanes)
+        if line.geom_type == "LineString" and line.length > 1.5 and all(np.hypot(*(at - s.at)) > 14 or s.forward @ forward < .5 for s in found):
+            found.append(Stop(at, forward, line))
+    for p in world["points"]:
+        if p["tags"].get("highway") != "traffic_signals" or layout.everything.distance(Point(p["p"])) > 30:
             continue
+        node = np.array(p["p"])
+        for road, sign, path in meets.get(tuple(p["p"]), ()):
+            one_way = road["tags"].get("oneway") == "yes"
+            if p["tags"].get("traffic_signals:direction") == "forward":
+                if sign > 0:
+                    add(node, along(path, 0)[1], road)
+            elif not (one_way and sign > 0) and path.length > 11:
+                at, out = along(path, 10)
+                add(at, -out, road)
+    for at, d, chord in signal_crossings(world, layout):
+        road = min((r for r in world["roads"] if r["tags"]["highway"] in WIDTHS and RANK[r["tags"]["highway"]] > 1), key=lambda r: LineString(r["pts"]).distance(Point(at)))
+        for sign in (1, -1) if road["tags"].get("oneway") != "yes" else (1,):
+            add(at - d * sign * 3.0, d * sign, road)
+    return found
+
+
+def signal_crossings(world, layout):
+    """Crossings with lights on the driven roads, as (middle, direction of the road, line from kerb to kerb)."""
+    out = []
+    for p in world["points"]:
+        tags, at = p["tags"], Point(p["p"])
+        line = min(layout.lines.values(), key=lambda l: l.distance(at))
+        if tags.get("highway") != "crossing" or line.distance(at) > 1 or not (tags.get("crossing") == "traffic_signals" or tags.get("crossing:signals") == "yes"):
+            continue
+        middle, d = along(line, line.project(at), 2)
+        chord = LineString([middle - left(d) * 12, middle + left(d) * 12]).intersection(layout.lanes)
+        out.append((middle, d, min(getattr(chord, "geoms", [chord]), key=lambda g: g.distance(Point(middle)))))
+    return out
+
+
+def junctions(world, layout):
+    """Every place near the driven roads where one road gives way to another."""
+    found = []
+    lights = [np.array(p["p"]) for p in world["points"] if p["tags"].get("highway") == "traffic_signals"]
+    for node, arms in arms_by_node(world, layout).items():
         node = np.array(node)
+        gaps = sorted(np.hypot(*(node - p)) for p in lights)
+        if len(arms) < 3 or gaps[0] < 3 or gaps[1] < 48:
+            continue
         way = [unit(np.array(path.interpolate(min(7, path.length)).coords[0]) - node) for _, _, path in arms]
         ring = [r["tags"].get("junction") == "roundabout" for r, *_ in arms]
         def claim(i, j):
@@ -160,8 +217,8 @@ def spans(road, gives):
 def markings(batch, world, layout, height, gives):
     """Give-way lines, centre lines that lengthen near junctions, crossings, words and yellow lines."""
     paint = Paint(batch, height, layout)
-    crossings = [(np.array(p["p"]), p["tags"]) for p in world["points"] if p["tags"].get("highway") == "crossing" and layout.everything.distance(Point(p["p"])) < REACH]
-    clear = unary_union([Point(p).buffer(3) for p, t in crossings if marked(t)] + [c.buffer(9) for c in level_crossings(layout)])
+    crossings, waits = signal_crossings(world, layout), stops(world, layout)
+    clear = unary_union([Point(at).buffer(19) for at, *_ in crossings] + [c.buffer(9) for c in level_crossings(layout)])
     for g in gives:
         if not g.painted:
             continue
@@ -190,36 +247,44 @@ def markings(batch, world, layout, height, gives):
             if not mark.intersects(clear):
                 paint.bar(mark, .1)
             s += 6
-    for p, tags in crossings:
-        if marked(tags):
-            crossing(paint, layout, p, "signals" if "signals" in str(tags) else "zebra")
+    for wait in waits:
+        paint.bar(wait.line, .2)
+    for at, d, chord in crossings:
+        rainbow = any(p["tags"].get("surface:colour") == "rainbow" and np.hypot(*(at - p["p"])) < 2 for p in world["points"])
+        crossing(paint, layout, at, d, chord, waits, rainbow)
     corner_lines(paint, layout, gives)
     lettering(paint, layout)
 
 
-def marked(tags):
-    return tags.get("crossing") != "unmarked" and tags.get("crossing:markings") != "no"
+RAINBOW = ((.52, .02, .03), (.62, .20, .02), (.62, .48, .03), (.03, .28, .07), (.02, .08, .40), (.20, .03, .28))
 
 
-def crossing(paint, layout, at, kind):
-    line = min(layout.lines.values(), key=lambda l: l.distance(Point(at)))
-    if line.distance(Point(at)) > 3:
-        return
-    p, d = along(line, line.project(Point(at)))
-    chord = max(getattr(LineString([p - left(d) * 12, p + left(d) * 12]).intersection(layout.lanes), "geoms", [LineString([p - left(d) * 12, p + left(d) * 12]).intersection(layout.lanes)]), key=lambda g: -g.distance(Point(p)))
-    if kind == "zebra":
-        for s in np.arange(.55, chord.length, 1.1):
-            q = np.array(chord.interpolate(s).coords[0])
-            paint.bar(LineString([q - d * 1.3, q + d * 1.3]), .55)
+def crossing(paint, layout, at, d, chord, waits, rainbow):
+    """Rows of studs from kerb to kerb, with zigzags on the way in and out."""
     for sign in (1, -1):
-        side = LineString([np.array(c) + d * sign * (2.4 if kind == "zebra" else 1.6) for c in chord.coords])
-        paint.dashes(side, .5, .5, .2 if kind == "zebra" else .1)
+        paint.dashes(LineString([np.array(c) + d * sign * 1.5 for c in chord.coords]), .12, .32, .12)
+    if rainbow:
+        for i, colour in enumerate(RAINBOW):
+            paint.bar(LineString([np.array(c) + d * (i - 2.5) * .42 for c in chord.coords]), .42, colour)
+    line = min(layout.lines.values(), key=lambda l: l.distance(Point(at)))
+    s, half = line.project(Point(at)), chord.length / 2
+    for sign in (1, -1):
+        if any(3.5 < abs((w.at - at) @ d) < 30 and np.hypot(*(w.at - at)) < 30 for w in waits):
+            continue
+        for off in (half - .55, 0, -half + .55):
+            pts = []
+            for k in range(8):
+                p, e = along(line, s + sign * (3.6 + k * 2), 1)
+                pts.append(p + left(e) * (off + (.13 if k % 2 else -.13)))
+            zigzag = LineString(pts)
+            if layout.lanes.contains(zigzag):
+                paint.bar(zigzag, .1)
 
 
 def corner_lines(paint, layout, gives):
     """Double yellow lines along the main road, and round the corners of junctions."""
     bends = unary_union([Point(g.node).buffer(13) for g in gives if g.painted and RANK[g.major["tags"]["highway"]] >= 3])
-    zone = unary_union([bends, layout.lines["wey"].buffer(8)]).difference(layout.town.buffer(8)).intersection(layout.everything.buffer(20)).difference(layout.islands.buffer(1))
+    zone = unary_union([bends, *(layout.lines[n].buffer(9) for n in ("wey", "flambard", "link"))]).difference(layout.town.buffer(8)).intersection(layout.everything.buffer(20)).difference(layout.islands.buffer(1))
     for inset in (.30, .48):
         edge = layout.lanes.buffer(-inset).boundary.intersection(zone)
         merged = linemerge(edge) if edge.geom_type == "MultiLineString" else edge
@@ -237,6 +302,11 @@ def level_crossings(layout):
             hit = rail.intersection(line)
             out += [p for p in getattr(hit, "geoms", [hit]) if p.geom_type == "Point" and decks.distance(p) > 1]
     return out
+
+
+def keep_clear(world, layout):
+    """Where nobody may park: on the railway, by crossings with lights, and at stop lines."""
+    return unary_union([p.buffer(16) for p in level_crossings(layout)] + [Point(at).buffer(19) for at, *_ in signal_crossings(world, layout)] + [s.line.buffer(12) for s in stops(world, layout)])
 
 
 def lettering(paint, layout):
