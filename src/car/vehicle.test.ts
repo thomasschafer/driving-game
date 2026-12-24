@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Ground, type GroundMeta } from '../world/ground';
+import type { MovingObstacle } from './obstacle';
 import { EX90 } from './spec';
 import { type Controls, Vehicle } from './vehicle';
 
@@ -86,6 +87,70 @@ describe('EX90 dynamics', () => {
     expect(car.x + 2.5).toBeLessThan(30.3);
     expect(car.x).toBeGreaterThan(24);
     expect(car.impact).toBeGreaterThan(8);
+  });
+
+  /** A 1.4 t car that slides without friction. */
+  const other = (x: number, y: number, vx = 0, mass = 1400) => {
+    const car = {
+      x, y, heading: 0, halfLength: 2.1, halfWidth: 0.9, vx, vy: 0, spin: 0, mass, inertia: mass === Infinity ? Infinity : 2400,
+      hit(ix: number, iy: number, px: number, py: number) {
+        car.vx += ix / car.mass;
+        car.vy += iy / car.mass;
+        car.spin += ((px - car.x) * iy - (py - car.y) * ix) / car.inertia;
+      },
+    };
+    return car satisfies MovingObstacle;
+  };
+  /** Drives into another car, moving it along as the traffic does. */
+  const ram = (speed: number, into: ReturnType<typeof other>, seconds = 1) => {
+    const car = new Vehicle(EX90, flat(), start);
+    car.forward = speed;
+    car.obstacles = [into];
+    drive(car, seconds, {}, () => {
+      into.x += into.vx / 60;
+      into.y += into.vy / 60;
+      into.heading += into.spin / 60;
+      return false;
+    });
+    return car;
+  };
+
+  it('shares its momentum with a car that it runs into', () => {
+    const into = other(6, 0);
+    const car = ram(12, into);
+    expect(into.vx).toBeGreaterThan(6);
+    expect(into.vx).toBeLessThan(11);
+    expect(car.forward).toBeGreaterThan(5);
+    expect(car.forward).toBeLessThan(into.vx);
+    expect(car.impact).toBeGreaterThan(10);
+    expect(into.x - car.x).toBeGreaterThan(2.5 + 2.1 - 0.1);
+  });
+
+  it('spins a car that it catches on the corner, and is turned itself', () => {
+    const into = other(6, 1.3);
+    const car = ram(12, into, 0.8);
+    expect(Math.abs(into.spin)).toBeGreaterThan(0.2);
+    expect(into.vy).toBeGreaterThan(0);
+    expect(car.y).toBeLessThan(0);
+  });
+
+  it('barely notices a car going the same way at nearly the same speed', () => {
+    const into = other(5.5, 0, 11);
+    const car = ram(12, into);
+    expect(car.impact).toBeLessThan(1.2);
+    expect(car.forward).toBeGreaterThan(10);
+  });
+
+  it('is pushed along by a car that runs into it from behind', () => {
+    const into = other(-6, 0, 8);
+    const car = ram(0, into);
+    expect(car.forward).toBeGreaterThan(1);
+    expect(into.vx).toBeLessThan(6);
+  });
+
+  it('is stopped by a car that is wedged against something', () => {
+    const car = ram(10, other(6, 0, 0, Infinity));
+    expect(car.x).toBeLessThan(6 - 2.1 - 2.4);
   });
 
   it('rests level at its design height', () => {

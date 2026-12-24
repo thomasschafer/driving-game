@@ -35,7 +35,7 @@ const SPACE = GAP + 0.6;
 const LINE = 0.5;
 /** What's left behind something that doesn't look like moving, so as to have room to steer round it. */
 const WIDE_BERTH = 7;
-const REVERSE_SPEED = 1.5;
+const REVERSE_SPEED = 2.2;
 /** Nobody waits between two crossings that are closer than this. */
 const WAITING_ROOM = 2;
 /** After this many seconds, others let it go first. */
@@ -441,7 +441,7 @@ export class Traffic {
     for (const { car: other, from } of this.approaching[id]![theirs]) {
       if (other === car || other.mode.kind !== 'driving') continue;
       const stopped = other.v < 0.4;
-      if (stopped && other.barred !== 'full' && other.waiting > LONG_WAIT && other.waiting < GIVEN_UP && other.waiting > car.waiting && other.free < 3 && ![...car.held].some((c) => c.zone === other.barred)) return false;
+      if (stopped && other.barred !== 'full' && other.waiting > LONG_WAIT && other.waiting < GIVEN_UP && other.waiting > car.waiting && other.free < 3 && !this.obstructs(car, other)) return false;
       if (givesWay && !stopped && !hurry && timeTo(from, other.v, other.v) < clear + 0.8) return false;
     }
     const from = this.playerAt.get(zone.sides[theirs]);
@@ -451,6 +451,11 @@ export class Traffic {
     const arrives = speed > 0.6 ? from / speed : Infinity;
     const courtesy = zone.rule === 'either' || givesWay ? clear + 1.5 : Math.min(clear + 1, 3);
     return arrives > courtesy;
+  }
+
+  /** Whether one car is standing somewhere that another needs, in which case waiting for it would do no good. */
+  private obstructs(car: TrafficCar, other: TrafficCar): boolean {
+    return other.ahead.some(({ crossing: { zone, side } }) => this.holders[zone]![side === 0 ? 1 : 0].has(car));
   }
 
   // ---- Driving
@@ -760,6 +765,12 @@ export class Traffic {
     if (list.includes(car)) list.splice(list.indexOf(car), 1);
   }
 
+  /** Whether anybody on the other path is using a zone. */
+  private taken({ zone, side }: Crossing): boolean {
+    const theirs = this.roads.zones[zone]!.sides[side === 0 ? 1 : 0];
+    return this.cars.some((c) => c.path.id === theirs.path && c.s > theirs.start - 1 && c.s < theirs.end + 1) || this.holders[zone]![side === 0 ? 1 : 0].size > 0;
+  }
+
   /** Adds a car somewhere out of sight, or anywhere at the `beginning`, before the player has seen anything. */
   private spawn(beginning: boolean): void {
     const { random, shapes } = this.options;
@@ -772,12 +783,13 @@ export class Traffic {
       const seen = (s: number) => this.visible(this.roads.spotAt(path.id, s).post);
       if (!beginning && (seen(spot.s) || seen(spot.s + 6) || seen(spot.s - 4))) continue;
       if (this.endInSight(path)) continue;
-      if (path.crossings.some((c) => spot.s > c.start - 45 && spot.s < c.end + 1)) continue;
+      // Not where it would have to stop at once, nor among anybody coming the other way.
+      if (path.crossings.some((c) => spot.s > c.start - 45 && spot.s < c.end + 1 && (spot.s < c.start + 1 || c.end > path.length - 5 || this.taken(c)))) continue;
       path.at(spot.s, p);
       const distance = Math.hypot(p.x - this.player.x, p.y - this.player.y);
       if (distance < (beginning ? 25 : NEAREST) || distance > FURTHEST - 40) continue;
       if (this.cars.some((c) => Math.hypot(c.x - p.x, c.y - p.y) < 28)) continue;
-      const score = random() * path.weight ** 0.7 * (distance < 260 ? 1 : 0.35);
+      const score = random() * path.weight ** 0.4 * (distance < 230 ? 1 : 0.2);
       if (score > (best?.score ?? 0)) best = { path, s: spot.s, score };
     }
     if (!best) return;

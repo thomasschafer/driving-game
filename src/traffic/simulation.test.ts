@@ -165,17 +165,25 @@ describe('traffic', () => {
     for (const car of traffic.cars) expect(car.waiting, `car ${car.id} on ${car.path.id} at ${car.s}`).toBeLessThan(60);
   });
 
-  it('backs up for a player coming the other way through a narrow part', () => {
+  it('backs out of a narrow part for a player who comes at it head on', () => {
     const { path, c } = narrow;
-    const place = c.start + 45;
-    const player = parked(path.id, place, -1);
+    let player = parked(path.id, (c.start + c.end) / 2);
+    player = { ...player, x: player.x + 200 };
     const traffic = new Traffic(roads, ground, { count: 26, shapes, random: seeded(8) }, player);
-    let backed: TrafficCar | undefined;
-    for (let t = 0; t < 400 && !backed; t += DT) {
+    let met: TrafficCar | undefined;
+    for (let t = 0; t < 400 && !met; t += DT) {
       traffic.update(DT, player, player);
-      backed = traffic.cars.find((car) => car.mode.kind === 'reversing' && car.v < -0.5);
+      met = traffic.cars.find((car) => car.path === path && car.v > 2 && car.s > c.start + 12 && car.s < c.end - 45);
     }
-    expect(backed).toBeDefined();
+    if (!met) throw new Error('Nobody came');
+    player = parked(path.id, met.s + 30, -1);
+    let out = false;
+    for (let t = 0; t < 120 && !out; t += DT) {
+      traffic.update(DT, player, player);
+      expect(touching(met, player)).toBe(false);
+      out = met.path !== path || met.s < c.start;
+    }
+    expect(out).toBe(true);
   });
 
   it('is knocked aside by the player, and then carries on', () => {
@@ -185,7 +193,7 @@ describe('traffic', () => {
     // Put the car just ahead of a player who is going much faster.
     const place = roads.path(car.path.id).at(car.s - 8, point());
     const player = new Vehicle(EX90, ground, { x: place.x, y: place.y, heading: place.angle });
-    player.forward = 16;
+    player.forward = 22;
     let hit = 0;
     let moved = 0;
     const before = { x: car.x, y: car.y };

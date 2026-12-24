@@ -288,9 +288,9 @@ export class Vehicle {
     this.forward += (impulse * nf) / s.mass;
     this.lateral += (impulse * nl) / s.mass;
     this.yawRate += (impulse * arm) / s.inertia.yaw;
-    other?.hit(-impulse * nx, -impulse * ny, tx, ty);
-    const scrape = Math.max(0, 1 + 0.12 * approach * STEP * 60);
-    this.forward *= scrape;
+    if (other) other.hit(-impulse * nx, -impulse * ny, tx, ty);
+    // Walls also scrape some speed off.
+    else this.forward *= Math.max(0, 1 + 0.12 * approach * STEP * 60);
     this.impact = Math.max(this.impact, -approach);
   }
 }
