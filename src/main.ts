@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { densityFogFactor, fog, vec3 } from 'three/tsl';
+import { CarAudio } from './audio';
 import { ChaseCamera } from './camera';
 import { CarModel } from './car/model';
 import { EX90 } from './car/spec';
@@ -64,8 +65,9 @@ async function start(): Promise<void> {
     pipeline = createPipeline(renderer, scene, chase.camera);
     sun.rebuild();
   };
-  if (import.meta.env.DEV) Object.assign(window, { game: { scene, model, vehicle, sun, renderer } });
+  if (import.meta.env.DEV) Object.assign(window, { game: { scene, model, sun, renderer, get vehicle() { return vehicle; } } });
   const input = new Input();
+  const audio = new CarAudio();
   input.onReset = reset;
 
   const resize = () => {
@@ -99,6 +101,7 @@ async function start(): Promise<void> {
     last = now;
     const controls = input.read(dt);
     if (!frozen) vehicle.update(dt, controls);
+    audio.update(vehicle, controls.throttle);
     chase.update(frozen ? 0 : dt);
     model.update(vehicle, controls.brake > 0.02 && !vehicle.reversing);
     sun.update();

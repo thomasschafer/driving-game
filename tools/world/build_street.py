@@ -20,7 +20,7 @@ from bake import bake, subdivide
 from facade import front
 from furniture import furnish
 from frontage import frontages, load, route
-from kit import Batch, Frame, flat_polygon
+from kit import Batch, Frame, flat_polygon, polygons
 from landmarks import LANDMARKS
 from signs import atlas
 from styles import choose
@@ -100,7 +100,7 @@ def ground_surfaces(batch, world, line, height):
     lift = lambda z: (lambda p: height(p) + z)
     x0, y0, x1, y1 = region.bounds
     for shape, material, up, angle in ((setts, "setts", 0, .14), (channel, "concrete", 0, .14), (asphalt, "asphalt", 0, 0), (brick, "pavers", KERB, .14), (slabs, "paving", KERB, .14), (yard, "asphalt_old", .02, 0), (grass, "grass", .03, 0)):
-        tree_shapes = list(getattr(shape, "geoms", [shape]))
+        tree_shapes = polygons(shape)
         tree = STRtree(tree_shapes)
         for s in tree_shapes:
             prepare(s)
@@ -132,8 +132,8 @@ def ground_surfaces(batch, world, line, height):
                 p, q, n = q, p, -n
             zp, zq = height(p)[0], height(q)[0]
             o = lambda c, z, off: np.array([*(c + n * off), z])
-            top = [o(p, zp + KERB + .004, 0), o(q, zq + KERB + .004, 0), o(q, zq + KERB + .004, .14), o(p, zp + KERB + .004, .14)]
-            face = [o(q, zq - .02, 0), o(p, zp - .02, 0), o(p, zp + KERB + .004, 0), o(q, zq + KERB + .004, 0)]
+            top = [o(p, zp + KERB + .012, 0), o(q, zq + KERB + .012, 0), o(q, zq + KERB + .012, .14), o(p, zp + KERB + .012, .14)]
+            face = [o(q, zq - .02, 0), o(p, zp - .02, 0), o(p, zp + KERB + .012, 0), o(q, zq + KERB + .012, 0)]
             size, tone = np.linalg.norm(d), .8 + .25 * ((int(p[0] * 7) * 31 + int(p[1] * 7)) % 10) / 10
             for quad, normal in ((top[::-1] if False else top, (0, 0, 1)), (face[::-1], (*-n, 0))):
                 quad = np.array(quad)

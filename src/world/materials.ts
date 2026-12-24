@@ -121,7 +121,7 @@ export async function streetMaterials(base: string, renderer: THREE.WebGPURender
 
   const names = ['brick_old', 'brick_red', 'brick_dark', 'stone', 'render', 'tiles', 'slate', 'setts', 'pavers', 'paving', 'asphalt', 'asphalt_old', 'grass', 'concrete'];
   const options: Record<string, Parameters<typeof scanned>[1]> = {
-    asphalt: { drift: 0.22, gain: 0.4 }, asphalt_old: { drift: 0.2, gain: 0.9 }, paving: { drift: 0.18, gain: 0.72 }, concrete: { drift: 0.2, gain: 0.8 }, setts: { drift: 0.2, gain: 1.5, bump: 1.2 }, pavers: { drift: 0.2, gain: 0.8, tint: [1, 0.86, 0.74] }, grass: { drift: 0.3, gain: 0.9 },
+    asphalt: { drift: 0.22, gain: 0.4 }, asphalt_old: { drift: 0.2, gain: 0.9 }, paving: { drift: 0.18, gain: 0.72 }, concrete: { drift: 0.2, gain: 0.8 }, setts: { drift: 0.2, gain: 1.5, bump: 1.2 }, pavers: { drift: 0.2, gain: 0.8, tint: [0.80, 0.80, 0.72] }, grass: { drift: 0.3, gain: 0.9 },
     render: { drift: 0.08, bump: 0.6 }, tiles: { drift: 0.25, gain: 0.9 },
   };
   const loaded = await Promise.all(names.map(async (n) => [n, await scanned(n, options[n])] as const));

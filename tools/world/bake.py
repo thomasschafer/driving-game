@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
+from scipy.spatial import cKDTree
 
 ASSETS = Path(__file__).resolve().parents[2] / "public" / "assets"
 BAKE_SCALE = 5.0
@@ -90,6 +91,7 @@ def _trace(job):
     through, light = np.ones((len(who), 3)), np.zeros((len(who), 3))
     alive = np.arange(len(who))
     strata = np.tile(np.arange(RAYS), n)
+    buried = np.zeros(n)
     for bounce in range(BOUNCES + 1):
         d = cosine(facing, rng, strata if bounce == 0 else None)
         hit = scene.run(origin.astype("f4"), d.astype("f4"), output=1)
@@ -100,6 +102,9 @@ def _trace(job):
             break
         on = ~miss
         g = _state["normal"][prim[on]]
+        if bounce == 0:
+            behind = (g * d[on]).sum(1) > 0
+            np.add.at(buried, who[np.nonzero(on)[0][behind]], 1 / RAYS)
         g = np.where((g * d[on]).sum(1, keepdims=True) > 0, -g, g)
         p = origin[on] + d[on] * far[on, None] + g * .004
         through, alive = through[on] * _state["albedo"][prim[on]], alive[on]
@@ -110,7 +115,7 @@ def _trace(job):
             clear = lit[blocked < 0]
             light[alive[clear]] += through[clear] * sky.power / np.pi * cos[clear, None]
         origin, facing = p, g
-    return np.pi * light.reshape(n, RAYS, 3).mean(1)
+    return np.column_stack([np.pi * light.reshape(n, RAYS, 3).mean(1), buried])
 
 
 def bake(parts, blockers=None):
@@ -146,6 +151,11 @@ def bake(parts, blockers=None):
     jobs = [(points[i:i + 2500], normals[i:i + 2500], i) for i in order]
     with mp.get_context("spawn").Pool(8, _setup, (triangles, albedo, normal)) as pool:
         light = np.concatenate(pool.map(_trace, jobs, chunksize=2))
+    # Samples that mostly see the backs of surfaces start inside something solid, so borrow from the nearest good neighbour.
+    bad, light = light[:, 3] > .2, light[:, :3]
+    where = np.column_stack([points, normals * .5])
+    light[bad] = light[~bad][cKDTree(where[~bad]).query(where[bad], workers=-1)[1]]
+    print("replaced", f"{bad.mean():.1%}", "of samples")
     for k, (start, inverse) in spans.items():
         e = light[start + inverse]
         parts[k]["light"] = np.column_stack([np.sqrt(np.clip(e / BAKE_SCALE, 0, 1)), np.ones(len(e))]).astype("f4")

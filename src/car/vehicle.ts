@@ -207,7 +207,7 @@ export class Vehicle {
       return { front, along, across, travel };
     });
     let force = -s.mass * G;
-    let pitching = s.cgHeight * s.mass * ax;
+    let pitching = s.cgHeight * (1 - s.suspension.antiDive) * s.mass * ax;
     let rolling = s.cgHeight * s.mass * ay;
     corner.forEach((c, i) => {
       const wheel = this.wheels[i]!;

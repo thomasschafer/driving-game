@@ -121,10 +121,17 @@ class Frame:
         self.batch.add(material, p, np.repeat(self.w[None], len(p), 0), c, t, tint, extra)
 
 
+def polygons(shape):
+    """Every polygon in a shape, however deeply it's nested in collections."""
+    if shape.geom_type == "Polygon":
+        return [shape]
+    return [p for g in getattr(shape, "geoms", []) for p in polygons(g)]
+
+
 def flat_polygon(batch, material, shape, height, tint=(1, 1, 1), extra=1.0, lift=0.0, angle=0.0):
     """Lay a (possibly holed) polygon on a surface: height(xy) gives z for each vertex and normals follow it."""
-    for g in getattr(shape, "geoms", [shape]):
-        if g.geom_type != "Polygon" or g.area < 1e-4:
+    for g in polygons(shape):
+        if g.area < 1e-4:
             continue
         rings = [np.array(r.coords)[:-1, :2] for r in (g.exterior, *g.interiors)]
         c = np.concatenate(rings)
