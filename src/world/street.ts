@@ -5,7 +5,7 @@ import { DETAIL_LAYER } from '../render/layers';
 import { streetMaterials } from './materials';
 
 /** Metres beyond which small things aren't worth drawing. */
-const VISIBLE_TO: Record<string, number> = { inside: 75, lamp: 90, sign: 130, metal: 150, wood: 160, marking: 160, plain: 210, shopglass: 220 };
+const VISIBLE_TO: Record<string, number> = { inside: 75, lamp: 90, sign: 130, marking: 160, solid: 260, shopglass: 220 };
 
 export interface Street {
   readonly root: THREE.Group;
@@ -28,7 +28,7 @@ export async function loadStreet(assets: Assets, quality: Quality, surroundings:
     material.shadowSide = THREE.DoubleSide;
     o.castShadow = !NO_SHADOW.has(name);
     o.receiveShadow = true;
-    if (DETAIL.has(name) || (!quality.effects && name === 'plain')) o.layers.set(DETAIL_LAYER);
+    if (DETAIL.has(name) || (!quality.effects && name === 'solid')) o.layers.set(DETAIL_LAYER);
     o.matrixAutoUpdate = false;
     const limit = VISIBLE_TO[name];
     if (limit === undefined) return;
@@ -45,5 +45,5 @@ export async function loadStreet(assets: Assets, quality: Quality, surroundings:
 }
 
 /** Too small to matter in reflections or shadows. */
-const DETAIL = new Set(['inside', 'lamp', 'sign', 'marking', 'wood', 'shopglass', 'lantern', 'under']);
+const DETAIL = new Set(['inside', 'lamp', 'sign', 'marking', 'shopglass', 'lantern', 'under']);
 const NO_SHADOW = new Set(['shopglass', 'lamp', 'sign', 'marking', 'under', 'field', 'asphalt', 'setts', 'grass', 'asphalt_old']);

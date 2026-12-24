@@ -6,7 +6,11 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true, args:
 for (const [name, viewport] of [['landscape', { width: 914, height: 411 }], ['portrait', { width: 411, height: 800 }]]) {
   const context = await browser.newContext({ viewport, deviceScaleFactor: 2.6, isMobile: true, hasTouch: true });
   const page = await context.newPage();
-  page.on('console', (m) => m.type() === 'error' && console.log('error', m.text().slice(0, 400)));
+  page.on('console', (m) => {
+    if (m.type() !== 'error') return;
+    console.log('error', m.text().slice(0, 400));
+    process.exitCode = 1;
+  });
   let bytes = 0;
   page.on('response', (r) => (bytes += Number(r.headers()['content-length'] ?? 0)));
   await page.goto(url);

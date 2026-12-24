@@ -195,7 +195,24 @@ def mass(batch, poly, ground, eaves, ridge, angle, wall, roof, tint, skip=lambda
                     f.box("plain", u - .5, u + .5, v + .62, v + .67, .024, .04, (.84, .83, .79), "ftb")
 
 
-def blocks(part, line, size=56.0):
+# Surfaces that are just a colour: their roughness, and what their tint is multiplied by. They're drawn as one, "solid".
+SOLID = {"paint": (.32, (1, 1, 1)), "metal": (.35, (1, 1, 1)), "plain": (.5, (1, 1, 1)), "wood": (.75, (1, 1, 1)), "lead": (.6, (.20, .21, .22)), "clay": (.85, (.36, .13, .065))}
+
+
+def join_solids(parts):
+    joined, base = [], 0
+    for name, (rough, colour) in SOLID.items():
+        part = parts.pop(name, None)
+        if part is None:
+            continue
+        part["colour"] = np.column_stack([part["colour"][:, :3] * colour, np.full(len(part["colour"]), rough)]).astype("f4")
+        part["index"] = part["index"] + base
+        base += len(part["position"])
+        joined.append(part)
+    parts["solid"] = {k: np.concatenate([p[k] for p in joined]) for k in joined[0]}
+
+
+def blocks(part, line, size=64.0):
     """Split a surface into square blocks, so that the game can skip what's out of view. Everything far away is one block."""
     centre = part["position"][part["index"]].mean(1)[:, :2]
     cell = np.floor(centre / size).astype(int)
@@ -296,6 +313,7 @@ def main():
         if name not in ("plain", "inside", "lamp", "sign", "glass", "shopglass", "metal", "paint", "marking", "lantern", "under", "field"):
             subdivide(part, detail)
     bake(parts, blockers(cars))
+    join_solids(parts)
     print(len(fronts), "fronts,", built, "other buildings,", {k: len(v["index"]) for k, v in parts.items()}, "total", sum(len(v["index"]) for v in parts.values()))
     raw = ROOT / "out" / "street_raw.glb"
     raw.parent.mkdir(exist_ok=True)

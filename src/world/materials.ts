@@ -107,16 +107,10 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   sign.colorNode = tint.rgb;
   sign.opacityNode = texture(signs, uv()).a;
 
-  const lead = plain(0.6);
-  lead.colorNode = vec3(0.20, 0.21, 0.22).mul(mx_noise_float(positionWorld.mul(2)).mul(0.2).add(1));
-  const clay = plain(0.85);
-  clay.colorNode = vec3(0.36, 0.13, 0.065).mul(tint.rgb).mul(mx_noise_float(positionWorld.mul(9)).mul(0.25).add(1));
-  const wood = plain(0.75);
-  wood.colorNode = tint.rgb.mul(mx_noise_float(positionWorld.mul(vec3(14, 14, 2))).mul(0.35).add(1));
-  const metal = plain(0.35);
-  const paint = plain(0.32);
-  const joinery = plain(0.5);
-  joinery.colorNode = tint.rgb.mul(mx_noise_float(positionWorld.mul(3)).mul(0.06).add(0.97));
+  // Painted joinery, ironwork, timber, lead and clay pots: a colour, with the roughness in the vertex alpha.
+  const solid = plain(0.5);
+  solid.roughnessNode = tint.a;
+  solid.colorNode = tint.rgb.mul(mx_noise_float(positionWorld.mul(3)).mul(0.08).add(mx_noise_float(positionWorld.mul(14)).mul(tint.a.mul(0.3))).add(0.97));
 
   const names = ['brick_old', 'brick_red', 'brick_dark', 'stone', 'render', 'tiles', 'slate', 'setts', 'pavers', 'paving', 'asphalt', 'asphalt_old', 'grass', 'concrete'];
   const options: Record<string, Parameters<typeof scanned>[1]> = {
@@ -134,7 +128,7 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   const field = plain(0.95);
   field.colorNode = mix(vec3(0.045, 0.075, 0.022), vec3(0.09, 0.12, 0.04), mx_noise_float(positionWorld.mul(0.02)).mul(0.5).add(0.5));
   const lantern = plain(0.15);
-  const all: Record<string, THREE.MeshStandardNodeMaterial> = { ...Object.fromEntries(loaded), inside, sign, lead, clay, wood, metal, paint, plain: joinery, marking, under, field, lantern };
+  const all: Record<string, THREE.MeshStandardNodeMaterial> = { ...Object.fromEntries(loaded), inside, sign, solid, marking, under, field, lantern };
   for (const m of Object.values(all)) lit(m);
   return { ...all, glass: lit(glass, false), shopglass: lit(shopglass, false), lamp };
 }

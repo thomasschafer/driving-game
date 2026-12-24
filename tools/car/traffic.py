@@ -155,10 +155,17 @@ def wheel(r):
     return {"tyre": [tyre], "gap": [dish], "alloy": [*face, P.lathe([(rim + .004, w - .012), (rim, w - .004), (rim - .012, w - .004), (rim - .014, w - .02)], 28), P.lathe([(.045, w - .03), (.04, w - .018), (.0001, w - .018)], 12)]}
 
 
+def distant(parts):
+    dark = [parts[k] for k in ("trim", "tyre", "gap", "head_lamp") if k in parts]
+    base = np.cumsum([0] + [len(p["position"]) for p in dark[:-1]])
+    merged = dict(position=np.concatenate([p["position"] for p in dark]), normal=np.concatenate([p["normal"] for p in dark]), index=np.concatenate([p["index"] + b for p, b in zip(dark, base)]))
+    return {"paint": parts["paint"], "glass": parts["glass"], "tail_lamp": parts["tail_lamp"], "plate_rear": parts["plate_rear"], "tyre": merged}
+
+
 if __name__ == "__main__":
     nodes = [dict(name=name, parts=build(t, .026)) for name, t in TYPES.items()]
     # Again for a distance, without what can't be seen from there.
-    nodes += [dict(name=f"{n['name']}_far", parts={k: v for k, v in n["parts"].items() if k not in ("gap", "lining", "gloss")}) for n in nodes]
+    nodes += [dict(name=f"{n['name']}_far", parts=distant(n["parts"])) for n in nodes]
     labels = sorted({k for n in nodes for k in n["parts"]})
     raw = ROOT / "out" / "parked_raw.glb"
     glb.write(raw, nodes, {k: {} for k in labels})
