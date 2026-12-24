@@ -4,6 +4,10 @@ import type { Assets } from '../assets';
 import type { CarSpec } from './spec';
 import type { Vehicle } from './vehicle';
 
+/** Lamp brightness when just lit, and when braking. */
+const TAIL_LEVEL = 0.55;
+const BRAKE_LEVEL = 2.6;
+
 type Glow = ReturnType<typeof uniform<'float', number>>;
 
 function materials(environment: THREE.Texture, brake: Glow): Record<string, THREE.Material> {
@@ -23,16 +27,17 @@ function materials(environment: THREE.Texture, brake: Glow): Record<string, THRE
 
   const gloss = make({ color: 0x050506, roughness: 0.07, clearcoat: 1, clearcoatRoughness: 0.02 });
   const glass = (opacity: number) => make({ color: 0x07090a, roughness: 0.03, metalness: 0, transparent: true, opacity, specularIntensity: 1, ior: 1.52 });
-  const lamp = (r: number, g: number, b: number, glow: Glow | number) => {
+  const lamp = (r: number, g: number, b: number, glow: THREE.Node<'float'> | number) => {
     const m = make({ color: new THREE.Color(r * 0.5, g * 0.5, b * 0.5), roughness: 0.25, clearcoat: 1 });
     m.emissiveNode = vec3(r, g, b).mul(typeof glow === 'number' ? float(glow) : glow);
     return m;
   };
   return {
-    paint, gloss, glass: glass(0.45), glass_dark: glass(0.9),
+    paint, gloss, glass: glass(0.45), glass_dark: glass(0.78),
     chrome: plain(0xd4d6da, 0.13, 1), trim: plain(0x101011, 0.62), gap: plain(0x020202, 0.95), mirror: plain(0xffffff, 0.02, 1),
     lining: plain(0x1a1a1b, 0.95), cloth: plain(0x303033, 0.85), lamp_dark: make({ color: 0x0b0809, roughness: 0.1, clearcoat: 1 }),
-    tail_glow: lamp(1, 0.012, 0.008, brake), head_glow: lamp(1, 0.97, 0.92, 2.6), reflector: make({ color: 0x5c0406, roughness: 0.15, clearcoat: 1 }),
+    satin: plain(0x0c0c0d, 0.34), brake_glow: lamp(1, 0, 0, brake.sub(TAIL_LEVEL)),
+    tail_glow: lamp(1, 0, 0, brake), head_glow: lamp(1, 0.97, 0.92, 2.6), reflector: make({ color: 0x5c0406, roughness: 0.15, clearcoat: 1 }),
     plate_rear: plain(0xe3b51a, 0.4), plate_front: plain(0xe8e8e4, 0.4), plate_text: plain(0x050505, 0.5),
     tyre: plain(0x141414, 0.78), rim_black: make({ color: 0x08080a, roughness: 0.2, clearcoat: 1 }), rim_bright: plain(0xc3c6ca, 0.25, 1), disc: plain(0x77787a, 0.4, 1),
   };
@@ -43,7 +48,7 @@ export class CarModel {
   readonly root = new THREE.Group();
   private readonly body = new THREE.Group();
   private readonly wheels: { steer: THREE.Group; spin: THREE.Object3D; index: number }[] = [];
-  private readonly brake = uniform(1.4);
+  private readonly brake = uniform(TAIL_LEVEL);
 
   private constructor(private readonly spec: CarSpec) {
     this.root.add(this.body);
@@ -85,7 +90,7 @@ export class CarModel {
     this.root.position.set(vehicle.x, vehicle.z, -vehicle.y);
     this.root.rotation.y = vehicle.heading;
     this.body.rotation.set(-vehicle.roll, 0, vehicle.pitch);
-    this.brake.value += ((braking ? 6 : 1.4) - this.brake.value) * 0.35;
+    this.brake.value += ((braking ? BRAKE_LEVEL : TAIL_LEVEL) - this.brake.value) * 0.35;
     for (const { steer, spin, index } of this.wheels) {
       const front = index < 2;
       const side = index % 2 === 0 ? 1 : -1;

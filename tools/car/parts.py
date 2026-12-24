@@ -10,7 +10,10 @@ from surface import Surface, smax
 
 
 def lathe(profile, segments, crease=30):
-    """Spin (radius, y) points round the y axis. Corners sharper than `crease` degrees get split normals."""
+    """
+    Spin (radius, y) points round the y axis. Corners sharper than `crease` degrees get split normals. The surface faces
+    outwards where y rises along the profile, and inwards where it falls.
+    """
     p = np.array(profile, float)
     d = np.diff(p, axis=0)
     n = np.stack([d[:, 1], -d[:, 0]], 1) / np.linalg.norm(d, axis=1, keepdims=True)
@@ -115,7 +118,7 @@ def tyre(radius=.382, rim=.268, width=.275):
     for centre in (.078, .028, -.028, -.078):
         for dy, dr in ((.0055, 0), (.0045, -.007), (-.0045, -.007), (-.0055, 0)):
             tread.append((radius + dr - .0045 * (abs(centre) / .1) ** 2, centre + dy))
-    return lathe(side + tread + [(r, -y) for r, y in reversed(side)], 96)
+    return lathe((side + tread + [(r, -y) for r, y in reversed(side)])[::-1], 96)
 
 
 def wheel():
@@ -125,6 +128,7 @@ def wheel():
     out["rim_black"] = [
         lathe([(.254, outer - .012), (.247, outer - .030), (.243, .0), (.246, -.10), (.262, -.118)], 96),
         lathe([(.235, .012), (.10, .020), (.05, .03)], 48),
+        lathe([(.0001, -.085), (.12, -.085), (.262, -.112)], 48),
         lathe([(.052, .052), (.052, .080), (.046, .088), (.0001, .090)], 48),
     ]
     out["rim_bright"] = [lathe([(.270, outer - .012), (.268, outer - .004), (.2645, outer), (.258, outer), (.254, outer - .004), (.254, outer - .012)], 96)]

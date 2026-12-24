@@ -194,6 +194,16 @@ def mass(batch, poly, ground, eaves, ridge, angle, wall, roof, tint, skip=lambda
                     f.box("plain", u - .5, u + .5, v + .62, v + .67, .024, .04, (.84, .83, .79), "ftb")
 
 
+def blocks(part, line, size=56.0):
+    """Split a surface into square blocks, so that the game can skip what's out of view. Everything far away is one block."""
+    centre = part["position"][part["index"]].mean(1)[:, :2]
+    cell = np.floor(centre / size).astype(int)
+    cell[shapely.distance(shapely.points(centre), line) > 150] = 10_000
+    for key in np.unique(cell, axis=0):
+        used, index = np.unique(part["index"][(cell == key).all(1)], return_inverse=True)
+        yield {k: v[used] for k, v in part.items() if k != "index"} | {"index": index.reshape(-1, 3)}
+
+
 def main():
     world, height, roofs = load(), Terrain(), Roofs()
     line = route(world)
@@ -283,7 +293,7 @@ def main():
     print(len(fronts), "fronts,", built, "other buildings,", {k: len(v["index"]) for k, v in parts.items()}, "total", sum(len(v["index"]) for v in parts.values()))
     raw = ROOT / "out" / "street_raw.glb"
     raw.parent.mkdir(exist_ok=True)
-    glb.write(raw, [dict(name=k, parts={k: v}) for k, v in parts.items()], {k: {} for k in parts})
+    glb.write(raw, [dict(name=f"{k}@{i}", parts={k: b}) for k, v in parts.items() for i, b in enumerate(blocks(v, line))], {k: {} for k in parts})
     subprocess.run(["node", ROOT / "tools" / "optimise.mjs", raw, ASSETS / "street.glb"], check=True)
 
 
