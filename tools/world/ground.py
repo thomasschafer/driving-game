@@ -21,7 +21,7 @@ GREEN_USES = ("grass", "recreation_ground", "village_green", "cemetery", "meadow
 
 
 class Bridge:
-    """A road deck between two banks, straight in height."""
+    """A road deck between two banks."""
 
     def __init__(self, path, width, terrain, approach=9.0):
         d0 = np.subtract(path.coords[0], path.coords[1])
@@ -31,12 +31,17 @@ class Bridge:
         self.path = LineString([a, *path.coords, b])
         self.half = width / 2 + PAVEMENT + .15
         self.shape = self.path.buffer(self.half, cap_style="flat")
-        self.z0, self.z1 = terrain.bare([a])[0], terrain.bare([b])[0]
+        z0, z1 = terrain.bare([a])[0], terrain.bare([b])[0]
+        # Straight from bank to bank with a slight hump, but never below the embankments that lead up to it.
+        self.along = np.linspace(0, self.path.length, 60)
+        t = self.along / self.path.length
+        deck = z0 + (z1 - z0) * t + .22 * np.sin(np.pi * t)
+        banks = terrain.bare([self.path.interpolate(s).coords[0] for s in self.along])
+        self.level = ndimage.gaussian_filter1d(np.maximum(deck, banks), 1.5, mode="nearest")
+        self.level[[0, -1]] = z0, z1
 
     def height(self, p):
-        s = shapely.line_locate_point(self.path, shapely.points(p)) / self.path.length
-        # A slight hump, as most old bridges have.
-        return self.z0 + (self.z1 - self.z0) * s + .22 * np.sin(np.pi * s)
+        return np.interp(shapely.line_locate_point(self.path, shapely.points(p)), self.along, self.level)
 
     def beside(self, offset):
         """Points along the deck, `offset` metres to its left."""
@@ -179,7 +184,7 @@ def lay(batch, layout, terrain):
     # Bare ground just underneath, which hides hairline gaps between surfaces and carries on to the edge of the data.
     for step, inner, outer, material, drop in ((6.0, -1, FAR + 6, "under", .30), (24.0, FAR - 24, 1e9, "field", .0)):
         for cell in squares((terrain.x0, terrain.y1 - terrain.z.shape[0], terrain.x0 + terrain.z.shape[1] - 1, terrain.y1), step):
-            if inner <= cell.centroid.distance(layout.everything) <= outer:
+            if inner <= cell.centroid.distance(layout.everything) <= outer and not (material == "under" and cell.intersects(layout.decks)):
                 flat_polygon(batch, material, cell, lambda p: terrain.bare(p) - drop)
     kerbs(batch, layout, terrain)
     rails = []
