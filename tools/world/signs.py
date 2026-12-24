@@ -45,6 +45,14 @@ OVERRIDES = {
     403735925: ("Card Factory", 2),
     403694898: ("Arthouse", 6),
     403703569: ("Piazza Firenze", 5),
+    403701187: ("THE SUN", 1),
+    403694864: ("Godalming Museum", 6),
+    403735979: ("BURNS & WEBBER", 5),
+    403735967: ("Warren & Powell-Richards", 5),
+    403735934: ("Gascoigne-Pees", 5),
+    403735947: ("WHITLEY JEWELLERS", 5),
+    403701176: ("Calico", 6),
+    403382401: ("BETFRED", 2),
 }
 
 EXTRA_PARTS = {

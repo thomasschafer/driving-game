@@ -221,7 +221,8 @@ def surround(f, u0, u1, v0, v1, style):
     if style.window in ("bow", "oriel", "arched"):
         return
     if style.lintel in ("arch", "keystone"):
-        f.quad(style.wall, [(u0 - .02, v1, .005), (u1 + .02, v1, .005), (u1 + .12, v1 + .23, .005), (u0 - .12, v1 + .23, .005)], (1.10, .72, .56),
+        arch_mat = "brick_red" if style.wall == "stone" else style.wall
+        f.quad(arch_mat, [(u0 - .02, v1, .005), (u1 + .02, v1, .005), (u1 + .12, v1 + .23, .005), (u0 - .12, v1 + .23, .005)], (1.10, .72, .56),
                [(0, u0), (0, u1), (.23, u1 + .1), (.23, u0 - .1)])
     if style.lintel == "keystone":
         c = (u0 + u1) / 2
@@ -233,7 +234,7 @@ def surround(f, u0, u1, v0, v1, style):
         f.box("plain", u0 - .10, u1 + .10, v1, v1 + .15, 0, .04, style.trim, "flrtb")
         f.box("plain", c - .09, c + .09, v1 + .12, v1 + .24, 0, .045, style.trim, "flrt")
     elif style.lintel == "cornice":
-        col = STONE_LIGHT if (style.wall == "stone" or style.cornice == "balustrade") else style.trim
+        col = STONE_LIGHT if (style.wall in ("stone", "ashlar") or style.cornice == "balustrade") else style.trim
         # Classical architrave jambs + projecting cornice hood.
         f.box("plain", u0 - .14, u0, v0 - .06, v1 + .14, 0, .045, col, "flr")
         f.box("plain", u1, u1 + .14, v0 - .06, v1 + .14, 0, .045, col, "flr")
@@ -380,7 +381,7 @@ def shopfront(f, u0, u1, height, shop, rng, sign):
 def _cornice_trim(f, width, v, style):
     """Architectural cornice or eaves brackets along the top of the wall."""
     if style.cornice == "dentil":
-        col = style.trim if style.wall != "stone" else STONE_LIGHT
+        col = style.trim if style.wall not in ("stone", "ashlar") else STONE_LIGHT
         f.box("plain", -.03, width + .03, v - .12, v, 0, .08, col, "flrtb")
         f.box("plain", -.05, width + .05, v, v + .11, 0, .20, col, "flrtb")
         step = .34
@@ -738,10 +739,11 @@ def _wall_panels(f, holes, v0, v1, style):
             f.box("brick_red", cx - pw / 2 - .06, cx - pw / 2, v0 + .12, v1 - .12, 0, .04, (1.02, .68, .52), "flr")
             f.box("brick_red", cx + pw / 2, cx + pw / 2 + .06, v0 + .12, v1 - .12, 0, .04, (1.02, .68, .52), "flr")
     elif style.panels == "pilasters":
-        col = STONE_LIGHT if (style.wall == "stone" or style.cornice == "balustrade") else style.trim
+        mat = "ashlar" if style.wall == "ashlar" else "plain"
+        col = style.tint if mat == "ashlar" else (STONE_LIGHT if (style.wall == "stone" or style.cornice == "balustrade") else style.trim)
         for a, b in gaps:
             cx = (a + b) / 2
-            f.box("plain", cx - .14, cx + .14, v0, v1, 0, .06, col, "flr")
+            f.box(mat, cx - .14, cx + .14, v0, v1, 0, .06, col, "flr")
 
 
 def _porch_and_balcony(f, cx, w, height, trim):
@@ -833,18 +835,21 @@ def _coach_arch(f, arch_rect, cfg, wall_mat, wall_tint, rng):
         f.box("metal", lu - .11, lu + .11, lv - .24, lv - .18, .27, .47, BLACK, "flrb")
 
 
-def _ground_bank(f, width, height, bays, cfg, sign, rng):
+def _ground_bank(f, width, height, bays, cfg, sign, rng, style=None):
     """Classical stone-pilastered bank ground floor with black granite plinth & right entrance."""
+    use_ashlar = style is not None and style.wall == "ashlar"
+    stone_mat = "ashlar" if use_ashlar else "plain"
+    stone_col = style.tint if use_ashlar else STONE_LIGHT
     col = STONE_LIGHT
     plinth = .78
     f.box("paint", 0, width, 0, plinth, -.02, .08, BLACK, "flrt")
     # Entablature frieze with engraved lettering.
     frieze_v0, frieze_v1 = height - .56, height
     f.box("plain", -.04, width + .04, frieze_v0 - .10, frieze_v0, 0, .10, col, "flrtb")
-    f.box("plain", -.02, width + .02, frieze_v0, frieze_v1, 0, .06, col, "fb")
+    f.box(stone_mat, -.02, width + .02, frieze_v0, frieze_v1, 0, .06, stone_col, "fb")
     f.box("plain", -.08, width + .08, frieze_v1, frieze_v1 + .16, 0, .20, col, "flrtb")
     if sign:
-        _draw_sign_quad(f, sign, width / 2, (frieze_v0 + frieze_v1) / 2, .068, width - .6, .34, (.12, .11, .09))
+        _draw_sign_quad(f, sign, width / 2, (frieze_v0 + frieze_v1) / 2, .068, width - .6, .36, (.04, .035, .03))
     # Stone pilasters dividing bays; rightmost bay is the panelled bank entrance.
     n = max(3, bays)
     bay_w = width / n
@@ -852,7 +857,7 @@ def _ground_bank(f, width, height, bays, cfg, sign, rng):
     for i in range(n + 1):
         u = i * bay_w
         a, b = max(0, u - .20), min(width, u + .20)
-        f.box("plain", a, b, plinth, frieze_v0 - .10, -.04, .09, col, "flr")
+        f.box(stone_mat, a, b, plinth, frieze_v0 - .10, -.04, .09, stone_col, "flr")
         f.box("plain", a - .03, b + .03, plinth, plinth + .16, -.04, .12, col, "flrt")
         f.box("plain", a - .03, b + .03, frieze_v0 - .26, frieze_v0 - .10, -.04, .12, col, "flrb")
     for i in range(n):
@@ -1129,7 +1134,7 @@ def front(batch, a, b, ground, eaves, ridge, deep, style, sign, seed, ends=(True
             f.box("paint", 0, pl_u1, 0, .38, 0, .025, BLACK, "ft")
 
     if is_bank:
-        _ground_bank(f, width, shop_height, bays, style.ground_piers, sign, rng)
+        _ground_bank(f, width, shop_height, bays, style.ground_piers, sign, rng, style)
     elif has_full_shop:
         shopfront(f, .06, width - .06, shop_height, style.shop, rng, sign)
         f.box(style.wall, 0, .06, 0, shop_height, -.3, 0, style.tint, "fr")
