@@ -58,6 +58,12 @@ export class Ground {
     return ground + bilinear(this.raised, kerb.cols, kerb.rows, (x - x0) / kerb.cell, (y - y0) / kerb.cell) * kerb.height;
   }
 
+  /** Whether a point is up on the pavement. */
+  paved(x: number, y: number): boolean {
+    const { x0, y0, kerb } = this.meta;
+    return bilinear(this.raised, kerb.cols, kerb.rows, (x - x0) / kerb.cell, (y - y0) / kerb.cell) > 0.5;
+  }
+
   /** Walls that might touch a circle of up to one bucket's radius. */
   *wallsNear(x: number, y: number): Generator<readonly [number, number, number, number]> {
     const ci = Math.floor(x / BUCKET);

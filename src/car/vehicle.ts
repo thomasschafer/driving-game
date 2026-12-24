@@ -1,4 +1,5 @@
 import type { Ground } from '../world/ground';
+import type { MovingObstacle } from './obstacle';
 import type { CarSpec } from './spec';
 
 const G = 9.81;
@@ -50,6 +51,8 @@ export class Vehicle {
   accel = 0;
   /** Set to the speed of the last impact, for sound. */
   impact = 0;
+  /** Other cars near enough to run into. */
+  obstacles: readonly MovingObstacle[] = [];
   readonly wheels: WheelState[] = WHEELS.map(() => ({ travel: 0, velocity: 0, load: 0, spin: 0, slip: 0 }));
 
   private vz = 0;
@@ -230,7 +233,7 @@ export class Vehicle {
     this.roll += this.rollRate * STEP;
   }
 
-  /** Push the car's rounded outline out of walls, losing the speed that went into them. */
+  /** Push the car's rounded outline out of walls and other cars, sharing out the momentum. */
   private collide(): void {
     const s = this.spec;
     const radius = s.width / 2;
@@ -249,24 +252,69 @@ export class Vehicle {
         const dy = py - (y1 + t * wy);
         const distance = Math.hypot(dx, dy);
         if (distance >= radius || distance < 1e-6) continue;
-        const nx = dx / distance;
-        const ny = dy / distance;
-        this.x += nx * (radius - distance);
-        this.y += ny * (radius - distance);
-        // Normal and lever arm in the car's frame.
-        const nf = nx * c + ny * n;
-        const nl = -nx * n + ny * c;
-        const approach = this.forward * nf + (this.lateral + along * this.yawRate) * nl;
-        if (approach >= 0) continue;
-        const arm = along * nl;
-        const impulse = (-1.12 * approach) / (1 / s.mass + (arm * arm) / s.inertia.yaw);
-        this.forward += (impulse * nf) / s.mass;
-        this.lateral += (impulse * nl) / s.mass;
-        this.yawRate += (impulse * arm) / s.inertia.yaw;
-        const scrape = Math.max(0, 1 + 0.12 * approach * STEP * 60);
-        this.forward *= scrape;
-        this.impact = Math.max(this.impact, -approach);
+        this.push(along, dx / distance, dy / distance, radius - distance);
+      }
+      for (const other of this.obstacles) {
+        const touch = contact(other, px, py, radius);
+        if (touch) this.push(along, touch.nx, touch.ny, touch.depth, other);
       }
     }
   }
+
+  /**
+   * One of the outline's circles, `along` the car, is `depth` inside something whose surface faces (nx, ny). Without an
+   * `other` it's a wall.
+   */
+  private push(along: number, nx: number, ny: number, depth: number, other?: MovingObstacle): void {
+    const s = this.spec;
+    const c = Math.cos(this.heading);
+    const n = Math.sin(this.heading);
+    // Where they touch, and how fast the other surface is coming.
+    const reach = s.width / 2 - depth;
+    const [tx, ty] = [this.x + along * c - nx * reach, this.y + along * n - ny * reach];
+    const [ox, oy] = other ? [tx - other.x, ty - other.y] : [0, 0];
+    const coming = other ? (other.vx - other.spin * oy) * nx + (other.vy + other.spin * ox) * ny : 0;
+    this.x += nx * depth;
+    this.y += ny * depth;
+    // Normal and lever arm in the car's frame.
+    const nf = nx * c + ny * n;
+    const nl = -nx * n + ny * c;
+    const approach = this.forward * nf + (this.lateral + along * this.yawRate) * nl - coming;
+    if (approach >= 0) return;
+    const arm = along * nl;
+    const lever = ox * ny - oy * nx;
+    const give = other ? 1 / other.mass + (lever * lever) / other.inertia : 0;
+    const impulse = (-1.12 * approach) / (1 / s.mass + (arm * arm) / s.inertia.yaw + give);
+    this.forward += (impulse * nf) / s.mass;
+    this.lateral += (impulse * nl) / s.mass;
+    this.yawRate += (impulse * arm) / s.inertia.yaw;
+    other?.hit(-impulse * nx, -impulse * ny, tx, ty);
+    const scrape = Math.max(0, 1 + 0.12 * approach * STEP * 60);
+    this.forward *= scrape;
+    this.impact = Math.max(this.impact, -approach);
+  }
+}
+
+/** Corners of other cars are rounded this much. */
+const ROUNDED = 0.3;
+
+/** How a circle overlaps a car: the way out, and how far. */
+function contact(car: MovingObstacle, x: number, y: number, radius: number): { nx: number; ny: number; depth: number } | undefined {
+  const [dx, dy] = [x - car.x, y - car.y];
+  const outer = Math.hypot(car.halfLength, car.halfWidth) + radius;
+  if (dx * dx + dy * dy > outer * outer) return undefined;
+  const [c, n] = [Math.cos(car.heading), Math.sin(car.heading)];
+  const [along, across] = [dx * c + dy * n, dy * c - dx * n];
+  const [length, width] = [car.halfLength - ROUNDED, car.halfWidth - ROUNDED];
+  let [ex, ey] = [along - Math.max(-length, Math.min(length, along)), across - Math.max(-width, Math.min(width, across))];
+  let gap = Math.hypot(ex, ey);
+  let depth = radius + ROUNDED - gap;
+  if (depth <= 0) return undefined;
+  if (gap < 1e-6) {
+    // The circle's middle is inside the car, so leave by the nearest side.
+    const [endways, sideways] = [length - Math.abs(along), width - Math.abs(across)];
+    [ex, ey, gap] = endways < sideways ? [Math.sign(along) || 1, 0, 1] : [0, Math.sign(across) || 1, 1];
+    depth += Math.min(endways, sideways);
+  }
+  return { nx: (ex * c - ey * n) / gap, ny: (ex * n + ey * c) / gap, depth };
 }
