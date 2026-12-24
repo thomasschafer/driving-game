@@ -8,8 +8,8 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true, args:
 const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
 page.on('console', (m) => m.type() === 'error' && console.log('error', m.text().slice(0, 300)));
 await page.goto(`http://localhost:${process.env.PORT ?? 5173}/?still&ratio=${process.env.RATIO ?? 1}${process.env.ROAD ? `&road=${process.env.ROAD}` : ''}${process.env.QUALITY ? `&quality=${process.env.QUALITY}` : ''}&s=${at}&eye=${eye}&target=${target}&fov=${fov}`);
-await page.waitForFunction(() => Number(document.documentElement.dataset.frames) > 50 && document.documentElement.dataset.complete === 'yes', null, { timeout: 90000 });
-await page.waitForTimeout(700);
+await page.waitForFunction(() => document.documentElement.dataset.complete === 'yes', null, { timeout: 90000 });
+await page.waitForTimeout(1500);
 await page.evaluate(() => { for (const id of ['hud', 'help', 'credits']) document.getElementById(id).style.display = 'none'; });
 await page.screenshot({ path: out });
 await browser.close();

@@ -8,7 +8,7 @@ from shapely.ops import unary_union
 
 from furniture import spin
 from kit import Frame, flat_polygon, polygons
-from parking import BAYS, frame_at
+from parking import BAYS, frame_at, outline
 from plants import shrub, tuft
 from roads import RANK, Wear, along, left, level_crossings, signal_crossings, stops, unit
 from sprites import CUTOUT, corners
@@ -48,9 +48,9 @@ def pole(batch, at, z, tall, r=.038, tint=GREY):
 class Street:
     """Finds room on the pavements and remembers what's been put there."""
 
-    def __init__(self, batch, layout, height, kerb, taken):
+    def __init__(self, batch, layout, height, kerb, taken, cars):
         self.batch, self.layout, self.height, self.kerb = batch, layout, height, kerb
-        self.free = layout.walk.difference(layout.solid.buffer(.3)).difference(layout.lanes.buffer(.3))
+        self.free = layout.walk.difference(layout.solid.buffer(.3)).difference(unary_union([layout.lanes.buffer(.3), *(Polygon(outline(car, .25)) for car in cars)]))
         shapely.prepare(self.free)
         self.posts = [tuple(p) for p in taken]
 
@@ -509,9 +509,9 @@ def track(batch, layout, height):
                     f.box("plain", 0, 2.5, -.02, .06, -.12, .12, (.30, .28, .25), "ft"), f.quad("plain", [(2.5, -.02, -.12), (0, -.02, -.12), (0, .06, -.12), (2.5, .06, -.12)], (.24, .22, .20))
 
 
-def erect(batch, world, layout, height, kerb, gives, taken):
+def erect(batch, world, layout, height, kerb, gives, taken, cars):
     """Put up everything. Returns new collision circles as (x, y, radius)."""
-    rng, street = random.Random(31), Street(batch, layout, height, kerb, taken)
+    rng, street = random.Random(31), Street(batch, layout, height, kerb, taken, cars)
     level_crossing(street, layout.lines), traffic_lights(street, world)
     bus_stops(street, world, layout.lines), post_boxes(street, world), warnings(street, layout.lines)
     junction_signs(street, gives, world), islands(street, gives, rng), station(street, world, layout.lines)

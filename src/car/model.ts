@@ -50,9 +50,10 @@ function materials(environment: THREE.Texture, brake: Glow): Record<string, THRE
     m.emissiveNode = vec3(r, g, b).mul(typeof glow === 'number' ? float(glow) : glow);
     return m;
   };
+  const rubber = make({ color: 0x0b0b0c, roughness: 0.78, specularIntensity: 0.45 });
   return {
     paint, gloss, glass: glass(0.45), glass_dark: glass(0.78),
-    chrome: plain(0xd4d6da, 0.13, 1), trim: plain(0x101011, 0.62), gap: plain(0x020202, 0.95), mirror: plain(0xffffff, 0.02, 1),
+    chrome: plain(0xd4d6da, 0.13, 1), trim: rubber, wiper: rubber, gap: plain(0x020202, 0.95), mirror: plain(0xffffff, 0.02, 1),
     lining: plain(0x1a1a1b, 0.95), cloth: plain(0x8d8f8c, 0.8), lamp_dark: make({ color: 0x0b0809, roughness: 0.1, clearcoat: 1 }),
     satin: plain(0x0c0c0d, 0.34), brake_glow: lamp(1, 0, 0, brake.sub(TAIL_LEVEL)),
     tail_glow: lamp(1, 0, 0, brake), head_glow: lamp(1, 0.97, 0.92, 2.6), reflector: make({ color: 0x5c0406, roughness: 0.15, clearcoat: 1 }),

@@ -239,7 +239,7 @@ def main():
     gives = roads.junctions(world, layout)
     roads.markings(batch, world, layout, height, gives)
     roads.surface(batch, world, layout, height, gives)
-    posts += signage.erect(batch, world, layout, height, KERB, gives, posts)
+    posts += signage.erect(batch, world, layout, height, KERB, gives, posts, cars)
     rails += plots.dress(batch, world, layout, height, *homes, rng)
     plots.riverside(batch, layout, height, rng)
     trees.build(world, driven, height.bare, ROOT, unary_union([layout.lanes.buffer(.6), layout.solid, layout.decks.buffer(5), layout.ballast.buffer(1), layout.water.buffer(-1), *(d[0] for d in layout.drives)]), layout.water)
