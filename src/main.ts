@@ -41,7 +41,7 @@ async function start(): Promise<void> {
   const assets = new Assets(`${import.meta.env.BASE_URL}assets`, quality.smallTextures, quality.carModel, showProgress);
   const scene = new THREE.Scene();
   // Summer haze, which also softens the far edge of the map.
-  scene.fogNode = fog(vec3(0.62, 0.72, 0.86), densityFogFactor(0.0007));
+  scene.fogNode = fog(vec3(0.62, 0.72, 0.86), densityFogFactor(0.00045));
   const [sky, ground] = await Promise.all([loadSky(assets), Ground.load(assets)]);
   scene.add(sky.dome);
 
@@ -131,6 +131,7 @@ async function start(): Promise<void> {
     sun.update();
     for (const part of [street, trees, parked]) part.update(chase.camera.position);
     pipeline.render();
+    pipeline.meter(dt);
     if (frames % quality.reflectionInterval === 0) sun.withShadowsHeld(() => reflections.step(place(), [model.root]));
     speed.textContent = String(Math.round(Math.abs(vehicle.forward) * MPH));
     document.documentElement.dataset.frames = String(++frames);

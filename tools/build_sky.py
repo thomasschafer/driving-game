@@ -1,7 +1,7 @@
 """Prepare the sky: split the sun out of a CC0 Poly Haven panorama (kloofendal_48d_partly_cloudy_puresky).
 
 The sun becomes a directional light in the game, so it's painted out here to avoid lighting everything twice. The rest is
-stored as gamma-encoded 8-bit colour with dither, where linear = SCALE * value ** GAMMA. Run with .venv-bpy/bin/python.
+stored from the zenith down to the horizon as gamma-encoded 8-bit colour with dither, where linear = SCALE * value ** GAMMA. Run with .venv-bpy/bin/python.
 """
 import json
 from pathlib import Path
@@ -13,7 +13,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parent.parent
 SCALE, GAMMA = 6.0, 2.6
 
-image = bpy.data.images.load(str(ROOT / "assets-src" / "hdri" / "sky.hdr"))
+image = bpy.data.images.load(str(ROOT / "assets-src" / "hdri" / "sky8k.hdr"))
 w, h = image.size
 px = np.empty(w * h * 4, "f4")
 image.pixels.foreach_get(px)
@@ -35,9 +35,10 @@ fade = np.clip(near / np.radians(6), 0, 1)[..., None]
 px = np.where(disc[..., None], np.minimum(px, glow * (1 + 2.5 * (1 - fade) ** 2)), px)
 up = t < np.pi / 2
 sky = (px * (solid * np.cos(t) * up)[..., None]).sum((0, 1))
-code = np.clip(px / SCALE, 0, 1) ** (1 / GAMMA) * 255 + np.random.default_rng(0).random(px.shape) - .5
+half = px[:h // 2]   # Only what's above the horizon.
+code = np.clip(half / SCALE, 0, 1) ** (1 / GAMMA) * 255 + np.random.default_rng(0).random(half.shape) - .5
 out = ROOT / "public" / "assets"
-Image.fromarray(np.clip(code.round(), 0, 255).astype("u1")).save(out / "sky.webp", quality=92, method=6)
+Image.fromarray(np.clip(code.round(), 0, 255).astype("u1")).save(out / "sky.webp", quality=95, method=6)
 meta = dict(scale=SCALE, gamma=GAMMA, sunElevation=float(np.pi / 2 - theta), sunU=float((c + .5) / w), sunIrradiance=sun.tolist(), skyIrradiance=sky.tolist())
 (out / "sky.json").write_text(json.dumps(meta, indent=1))
 print(meta, "clipped", float((px > SCALE).mean()))

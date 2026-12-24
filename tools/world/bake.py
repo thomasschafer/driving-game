@@ -49,7 +49,7 @@ def subdivide(part, size, limit=6):
 class Sky:
     def __init__(self):
         meta = json.loads((ASSETS / "sky.json").read_text())
-        image = np.asarray(Image.open(ASSETS / "sky.webp").convert("RGB").resize((256, 128), Image.BOX)) / 255.0
+        image = np.asarray(Image.open(ASSETS / "sky.webp").convert("RGB").resize((256, 64), Image.BOX)) / 255.0
         self.map, self.offset = image ** meta["gamma"] * meta["scale"], meta["sunU"] - SUN_BEARING / (2 * np.pi)
         flat = np.cos(meta["sunElevation"])
         self.sun = np.array([np.sin(SUN_BEARING) * flat, np.cos(SUN_BEARING) * flat, np.sin(meta["sunElevation"])])
@@ -57,8 +57,8 @@ class Sky:
 
     def __call__(self, d):
         u = (np.arctan2(d[:, 0], d[:, 1]) / (2 * np.pi) + self.offset) % 1
-        v = np.arccos(np.clip(d[:, 2], -1, 1)) / np.pi
-        light = self.map[np.minimum((np.minimum(v, .497) * 128).astype(int), 127), np.minimum((u * 256).astype(int), 255)]
+        v = np.arccos(np.clip(d[:, 2], -1, 1)) / (np.pi / 2)
+        light = self.map[np.minimum((v * 64).astype(int), 63), np.minimum((u * 256).astype(int), 255)]
         # Below the horizon there's only distant ground.
         return np.where(d[:, 2:3] < 0, light * .15, light)
 

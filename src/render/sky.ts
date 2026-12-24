@@ -31,8 +31,9 @@ export async function loadSky(assets: Assets): Promise<Sky> {
   const material = new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide, depthWrite: false, fog: false });
   const direction = positionWorldDirection;
   const u = atan(direction.x, direction.z.negate()).div(2 * Math.PI).add(meta.sunU - SUN_BEARING / (2 * Math.PI));
-  const v = direction.y.clamp(-1, 1).acos().div(Math.PI).oneMinus();
-  const encoded = texture(map, vec2(u, v.max(0.503))).level(float(0)).rgb;
+  // The image runs from straight up to the horizon.
+  const v = direction.y.clamp(-1, 1).acos().div(Math.PI / 2).oneMinus();
+  const encoded = texture(map, vec2(u, v.max(0.003))).level(float(0)).rgb;
   material.colorNode = encoded.pow(meta.gamma).mul(meta.scale);
   const dome = new THREE.Mesh(new THREE.SphereGeometry(4000, 48, 24), material);
   dome.frustumCulled = false;
