@@ -9,6 +9,7 @@ from shapely.ops import split
 from frontage import load as load_world
 import houses
 from kit import Frame
+import modern
 from routes import everything, lines as route_lines
 
 _ROUTES = None
@@ -292,6 +293,10 @@ def mass(batch, poly, ground, eaves, ridge, angle, wall, roof, tint, skip=lambda
 
     # Mid (120-230 m) and Near (<120 m): authentic Godalming colour variation and footprint-aware roofs.
     wall_tint = _vary_wall_tint(wall, tint, rng)
+    # Large modern footprints (>300 m2 or wide >15 m) get flat/shallow metal roofs, parapets & plant (never cottage chimneys/ridges).
+    if poly.area > 300.0 or half > 7.5:
+        modern.mass_modern(batch, poly, pts, ground, eaves, ridge, angle, wall, wall_tint, skip, near, rng)
+        return
     roof_tint = _vary_roof_tint(roof, rng)
     trim = rng.choice(TRIMS)
     sill_col = (.74, .70, .61) if wall != "render" else trim

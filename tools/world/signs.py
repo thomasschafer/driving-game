@@ -50,9 +50,20 @@ OVERRIDES = {
     403735979: ("BURNS & WEBBER", 5),
     403735967: ("Warren & Powell-Richards", 5),
     403735934: ("Gascoigne-Pees", 5),
-    403735947: ("WHITLEY JEWELLERS", 5),
+    403735947: ("WHITLEY'S", 5),
     403701176: ("Calico", 6),
     403382401: ("BETFRED", 2),
+    403703576: ("scullyscully", 6),
+    403735972: ("Vision Express", 3),
+    403735968: ("KENDREWS", 1),
+    403735956: ("Coffee#1", 1),
+    295058588: ("HAMPTONS INTERNATIONAL", 5),
+    403382412: ("Seymours", 5),
+    403382399: ("GAIL's", 5),
+    403382395: ("ESQUIRES", 2),
+    403701168: ("The Works", 3),
+    403703568: ("beauty secrets", 6),
+    403703566: ("The Godalming Art Shop", 5),
 }
 
 EXTRA_PARTS = {
@@ -92,6 +103,17 @@ def get_text(text, font_idx=1):
 
 def get_building_sign(key):
     return _require_registry().get("buildings", {}).get(key)
+
+
+def get_agent_sign(label):
+    return _require_registry().get("agent_boards", {}).get(label)
+
+
+def get_house_number(num_str):
+    nums = _require_registry().get("house_numbers", {})
+    if num_str in nums:
+        return nums[num_str]
+    return None
 
 
 def _make_diaper_tile():
@@ -326,6 +348,10 @@ def atlas(names, path):
     for text, f_idx in _collect_hanging_texts():
         hanging_texts[(text, f_idx)] = put(text, f_idx)
 
+    agent_boards = {lbl: put(lbl, 2) for lbl in ("FOR\nSALE", "TO\nLET", "SOLD")}
+    num_pool = [str(n) for n in range(1, 25)] + ["27", "31", "36", "42", "48", "53", "64", "72", "85", "96", "108", "124"]
+    house_numbers = {s: put(s, 1, pt_override=28) for s in num_pool}
+
     icons = {}
     for icon_name in ICONS:
         im = _draw_icon(icon_name, 84)
@@ -344,7 +370,8 @@ def atlas(names, path):
     )
 
     _REGISTRY.clear()
-    _REGISTRY.update(diaper=dict(uv=diaper_uv, tile=DIAPER_TILE_M), icons=icons, texts=hanging_texts, buildings=buildings)
+    _REGISTRY.update(diaper=dict(uv=diaper_uv, tile=DIAPER_TILE_M), icons=icons, texts=hanging_texts,
+                     buildings=buildings, agent_boards=agent_boards, house_numbers=house_numbers)
 
     white = Image.new("RGB", (SIZE, SIZE), (255, 255, 255))
     white.putalpha(image)

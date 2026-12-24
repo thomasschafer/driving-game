@@ -8,10 +8,12 @@ import shapely
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon
 from shapely.ops import split, unary_union
 
+import details
 import facade
 from facade import BLACK, CREAM, GOLD, WHITE, Style, _hanging_sign, _draw_sign_quad, front as build_front
 from frontage import frontages, load as load_world
 from kit import Frame
+import modern
 from routes import DRIVABLE, everything, lines as route_lines
 import signs as sign_atlas
 import styles as street_styles
@@ -71,11 +73,15 @@ VALID_ARCHETYPES = (
     "edwardian_semi",
     "interwar_1930s",
     "postwar_infill",
+    "modern_townhouse",
     "bungalow",
     "flats",
     "shop",
     "pub",
     "church",
+    "supermarket",
+    "modern_office",
+    "historic_club",
     "commercial",
     "station",
     "garage",
@@ -138,7 +144,7 @@ def _build_context():
         elif hw == "service":
             service_roads.append((line, name, hw))
 
-    # Index buildings within 80 m of any route so terrace/semi membership is exact up to 45 m.
+    # Index buildings within 85 m of any route so terrace/semi membership and large circuit landmarks are covered.
     all_b = []
     near_ids = set()
     for b in world["buildings"]:
@@ -146,12 +152,12 @@ def _build_context():
         if not poly.is_valid or poly.area < 4.0:
             continue
         d_route = float(poly.distance(all_routes))
-        if d_route > 80.0:
+        if d_route > 85.0:
             continue
         if not poly.exterior.is_ccw:
             poly = Polygon(poly.exterior.coords[::-1])
         all_b.append((b["id"], poly, b, d_route))
-        if d_route < 50.0:
+        if d_route < 50.0 or (poly.area > 450.0 and d_route < 78.0):
             near_ids.add(b["id"])
 
     by_id = {bid: (poly, b, d_route) for bid, poly, b, d_route in all_b}
@@ -275,18 +281,31 @@ def _classify_archetype(ctx, bid, poly, b, tags, street_name, cluster):
         return "church"
     if amenity == "pub":
         return "pub"
+    if bid == 403701192 or "Conservative Club" in name:
+        return "historic_club"
+    if amenity == "fire_station" or shop in ("car", "car_repair"):
+        return "commercial"
+    if (shop in ("supermarket", "doityourself", "trade", "alcohol")
+            or bid in (301054186, 154801264, 154801262, 1034603990, 402531509, 1016921167, 150975674, 1016921156)
+            or (btype in ("retail", "industrial", "warehouse") and area > 260)):
+        return "supermarket"
     if btype == "apartments":
+        if shop or amenity in ("cafe", "fast_food", "restaurant"):
+            return "shop"
         return "flats"
-    if amenity in ("fire_station", "social_facility", "library", "community_centre", "toilets") or btype in ("commercial", "retail", "office"):
-        return "commercial"
-    if shop in ("supermarket", "car", "car_repair", "doityourself", "trade") or (shop and area > 260):
-        return "commercial"
-    if office and not shop and area > 130:
-        return "commercial"
-    if btype == "shop" or shop or amenity in ("cafe", "fast_food", "restaurant", "pharmacy", "post_office", "veterinary"):
+    if amenity in ("social_facility", "library", "community_centre", "childcare") or btype == "office":
+        return "modern_office"
+    if office and not shop and area > 110:
+        return "modern_office"
+    if btype in ("commercial", "retail") and area > 220:
+        return "modern_office"
+    if btype == "shop" or shop or amenity in ("cafe", "fast_food", "restaurant", "pharmacy", "post_office", "veterinary", "bar", "dentist"):
         return "shop"
-    if area > 260 and btype == "yes":
-        return "commercial"
+    if area > 250 and btype == "yes":
+        return "modern_office"
+    if (ev_h >= 7.8 and (rg_h - ev_h) < 1.8 and area < 120) or (
+            cluster["dwelling_count"] >= 3 and cluster["med_eaves"] >= 8.2 and (cluster["med_ridge"] - cluster["med_eaves"]) < 1.8 and area < 130):
+        return "modern_townhouse"
     if btype == "bungalow" or (ev_h < 3.3 and rg_h < 5.9 and area > 50 and n_dwell <= 2):
         return "bungalow"
 
@@ -295,7 +314,7 @@ def _classify_archetype(ctx, bid, poly, b, tags, street_name, cluster):
     st = street_name or ""
 
     if n_dwell >= 3:
-        # Llanaway Close / Little Thatch are late-20th-century townhouses; Farncombe/Nightingale rows are Victorian terraces.
+        # Llanaway Close / Little Thatch are late-20th-century townhouses; Farncombe/Nightingale/Flambard rows are Victorian terraces.
         if st in ("Llanaway Close", "Little Thatch", "Mayen Place"):
             return "postwar_infill"
         return "victorian_terrace"
@@ -303,7 +322,9 @@ def _classify_archetype(ctx, bid, poly, b, tags, street_name, cluster):
     if n_dwell == 2:
         if st in ("Meadrow", "Hallam Road", "Llanaway Road"):
             return "interwar_1930s" if crng.random() < .78 else "edwardian_semi"
-        if st in ("Wolseley Road", "Upper Manor Road", "Tottenham Road", "Hare Lane", "Saint John's Street", "Farncombe Street", "North Street", "Station Road", "Grays Road"):
+        if st in ("Wolseley Road", "Upper Manor Road", "Tottenham Road", "Hare Lane", "Saint John's Street",
+                  "Farncombe Street", "North Street", "Station Road", "Grays Road", "Pound Lane",
+                  "Lower South Street", "Croft Road", "Upper Queen Street", "Wharf Street"):
             return "edwardian_semi" if crng.random() < .62 else ("victorian_terrace" if area < 62 else "interwar_1930s")
         if st in ("Filmer Grove", "Mayen Place", "Deanery Road", "Llanaway Close"):
             return "postwar_infill" if crng.random() < .60 else "interwar_1930s"
@@ -320,24 +341,27 @@ def _classify_archetype(ctx, bid, poly, b, tags, street_name, cluster):
         if area > 125:
             return crng.choices(("interwar_1930s", "postwar_infill", "edwardian_semi"), (.40, .35, .25))[0]
         return crng.choices(("edwardian_semi", "interwar_1930s", "victorian_terrace"), (.45, .35, .20))[0]
-    if st in ("Hare Lane", "Saint John's Street", "Farncombe Street", "North Street", "Station Road", "Wolseley Road", "Fern Road"):
-        return "victorian_terrace" if area < 68 else "edwardian_semi"
+    if st in ("Hare Lane", "Saint John's Street", "Farncombe Street", "North Street", "Station Road",
+              "Wolseley Road", "Fern Road", "Pound Lane", "Lower South Street", "Croft Road",
+              "Upper Queen Street", "Wharf Street", "Brighton Road"):
+        return "victorian_terrace" if area < 72 else "edwardian_semi"
     return crng.choices(("edwardian_semi", "interwar_1930s", "postwar_infill"), (.40, .35, .25))[0]
 
 
 def sign_names():
-    """Collect (key -> (display_text, font_idx)) for road-visible suburban shops, pubs, stations and churches."""
+    """Collect (key -> (display_text, font_idx)) for road-visible suburban shops, pubs, stations, supermarkets and offices."""
     ctx = get_context()
     out = {}
     for bid, (poly, b, d_route) in ctx["by_id"].items():
-        if d_route >= 24.0 or bid in ctx["slabs_ids"]:
+        limit = 45.0 if poly.area > 300.0 else 24.0
+        if d_route >= limit or bid in ctx["slabs_ids"]:
             continue
         tags = ctx["eff_tags"].get(bid, b["tags"])
         name = tags.get("name", "").strip()
         if not name:
             continue
-        # Only pack signage for buildings that display a fascia or noticeboard.
-        if any(k in tags for k in ("shop", "amenity", "office")) or tags.get("building") in ("shop", "train_station", "commercial", "retail", "office"):
+        # Pack signage for buildings that display a fascia or noticeboard.
+        if any(k in tags for k in ("shop", "amenity", "office")) or tags.get("building") in ("shop", "train_station", "commercial", "retail", "office") or bid == 403701192:
             label = name.replace("Farncombe railway station", "FARNCOMBE")
             if len(label) > 26:
                 label = label.split(" - ")[0].split(" Ltd")[0][:24].strip()
@@ -575,10 +599,19 @@ def _window_in_opening(f, u0, u1, v0, v1, kind, trim, sill_col, lintel_kind, wal
     # Projecting stone or painted sill.
     f.box("plain", u0 - 0.06, u1 + 0.06, v0 - 0.085, v0 + 0.005, min(back, 0.0), 0.085, sill_col, "flrtb")
 
-    # Glass pane + outer frame bars.
-    f.rect("glass", u0 + 0.03, u1 - 0.03, v0 + 0.03, v1 - 0.03, back - 0.008, (rng.uniform(0.92, 1.08),) * 3,
-           [(0, 0), (1, 0), (1, 1), (0, 1)], room_id)
+    # Glass pane + outer frame bars (with occasional open upper sash window!).
+    room_id = details.glass_alpha(rng, "residential")
+    open_sash = (recessed and kind in ("sash", "sash_plain") and v0 > 2.4 and h > 0.95 and rng.random() < 0.15)
+    open_h = rng.uniform(0.22, 0.34) if open_sash else 0.0
     fw = 0.048
+    if open_sash:
+        f.rect("inside", u0 + fw, u1 - fw, v0 + fw, v0 + fw + open_h, back - 0.035, (.012, .013, .016))
+        f.rect("glass", u0 + 0.03, u1 - 0.03, v0 + fw + open_h, v1 - 0.03, back - 0.008, (rng.uniform(0.92, 1.08),) * 3,
+               [(0, 0), (1, 0), (1, 1), (0, 1)], room_id)
+        f.box("plain", u0 + fw, u1 - fw, v0 + fw + open_h - 0.01, v0 + fw + open_h + 0.036, back - 0.008, back + 0.034, trim, "ftb")
+    else:
+        f.rect("glass", u0 + 0.03, u1 - 0.03, v0 + 0.03, v1 - 0.03, back - 0.008, (rng.uniform(0.92, 1.08),) * 3,
+               [(0, 0), (1, 0), (1, 1), (0, 1)], room_id)
     if recessed:
         f.rect("plain", u0, u0 + fw, v0, v1, back + 0.028, trim)
         f.rect("plain", u1 - fw, u1, v0, v1, back + 0.028, trim)
@@ -590,14 +623,14 @@ def _window_in_opening(f, u0, u1, v0, v1, kind, trim, sill_col, lintel_kind, wal
     bar_w = back + 0.034
     if kind == "sash":
         # Victorian 2-over-2 or 1-over-1 sliding sash.
-        mid = v0 + h * 0.50
+        mid = v0 + h * 0.50 + (open_h * 0.55 if open_sash else 0.0)
         f.box("plain", u0 + fw, u1 - fw, mid - 0.022, mid + 0.022, back, bar_w + 0.015, trim, "ftb")
         if w > 0.78:
             cu = (u0 + u1) * 0.5
-            f.rect("plain", cu - 0.015, cu + 0.015, v0 + fw, v1 - fw, bar_w, trim)
+            f.rect("plain", cu - 0.015, cu + 0.015, v0 + fw + open_h, v1 - fw, bar_w, trim)
     elif kind == "sash_plain":
         # Late Victorian / Edwardian 1-over-1 plate-glass sash.
-        mid = v0 + h * 0.50
+        mid = v0 + h * 0.50 + (open_h * 0.55 if open_sash else 0.0)
         f.box("plain", u0 + fw, u1 - fw, mid - 0.022, mid + 0.022, back, bar_w + 0.015, trim, "ftb")
     elif kind == "casement_1930s":
         # 1930s casements with high fanlight transom and vertical mullions.
@@ -647,7 +680,7 @@ def _canted_bay(f, u0, u1, v_ground, v_top, proj, wall_mat, wall_tint, roof_mat,
     side_u = min(0.50, w * 0.24)
     a, b = u0 + side_u, u1 - side_u
     facets = [((u0, 0.0), (a, proj)), ((a, proj), (b, proj)), ((b, proj), (u1, 0.0))]
-    room_id = rng.random()
+    band_alphas = [details.glass_alpha(rng, "residential"), details.glass_alpha(rng, "residential")]
 
     # Ground-floor sill & head heights, and optional 1st-floor sill & head heights (realistic British proportions).
     if two_storey:
@@ -691,7 +724,7 @@ def _canted_bay(f, u0, u1, v_ground, v_top, proj, wall_mat, wall_tint, roof_mat,
             # Stone/painted projecting sill + recessed bay glazing + timber/stone corner mullions.
             sub.box("plain", -0.02, seg_w + 0.02, wv0 - 0.08, wv0 + 0.01, -0.02, 0.075, sill_col, "ftb")
             sub.rect("glass", 0.05, seg_w - 0.05, wv0 + 0.04, wv1 - 0.04, -0.02,
-                     (rng.uniform(0.92, 1.08),) * 3, [(0, 0), (1, 0), (1, 1), (0, 1)], room_id + wi * 0.37)
+                     (rng.uniform(0.92, 1.08),) * 3, [(0, 0), (1, 0), (1, 1), (0, 1)], band_alphas[wi])
             sub.box("plain", 0, 0.065, wv0, wv1, -0.02, 0.04, trim, "flr")
             sub.box("plain", seg_w - 0.065, seg_w, wv0, wv1, -0.02, 0.04, trim, "flr")
             sub.rect("plain", 0, seg_w, wv1 - 0.055, wv1, 0.035, trim)
@@ -732,7 +765,7 @@ def _curved_bay(f, u0, u1, v_ground, v_top, proj, wall_mat, wall_tint, spandrel_
     # 5 segments along a gentle half-ellipse from left (pi) to right (0).
     angles = np.linspace(np.pi, 0.0, 6)
     ring = [(cx + rx * np.cos(t), proj * np.sin(t)) for t in angles]
-    room_id = rng.random()
+    band_alphas = [details.glass_alpha(rng, "residential"), details.glass_alpha(rng, "residential")]
 
     if two_storey:
         gf_w0, gf_w1 = v_ground + 0.72, v_ground + 2.16
@@ -772,7 +805,7 @@ def _curved_bay(f, u0, u1, v_ground, v_top, proj, wall_mat, wall_tint, spandrel_
                 continue
             sub.box("plain", -0.01, seg_w + 0.01, wv0 - 0.07, wv0 + 0.01, -0.01, 0.065, trim, "ftb")
             sub.rect("glass", 0.035, seg_w - 0.035, wv0 + 0.035, wv1 - 0.035, -0.018,
-                     (rng.uniform(0.92, 1.08),) * 3, [(0, 0), (1, 0), (1, 1), (0, 1)], room_id + wi * 0.41)
+                     (rng.uniform(0.92, 1.08),) * 3, [(0, 0), (1, 0), (1, 1), (0, 1)], band_alphas[wi])
             sub.box("plain", 0, 0.048, wv0, wv1, -0.018, 0.032, trim, "flr")
             sub.box("plain", seg_w - 0.048, seg_w, wv0, wv1, -0.018, 0.032, trim, "flr")
             transom = wv1 - min(0.32, (wv1 - wv0) * 0.27)
@@ -785,7 +818,7 @@ def _curved_bay(f, u0, u1, v_ground, v_top, proj, wall_mat, wall_tint, spandrel_
                roof_tint, [(0, 0), (0.6, 0), (0.3, 0.6), (0.3, 0.6)])
 
 
-def _front_porch(f, u0, u1, v_ground, kind, wall_mat, wall_tint, trim, door_col, roof_mat, roof_tint, rng):
+def _front_porch(f, u0, u1, v_ground, kind, wall_mat, wall_tint, trim, door_col, roof_mat, roof_tint, rng, house_num=None, with_light=False):
     """British residential front door with recessed Victorian, timber Edwardian, arched 1930s or modern canopy porch."""
     w = u1 - u0
     cx = (u0 + u1) * 0.5
@@ -839,9 +872,10 @@ def _front_porch(f, u0, u1, v_ground, kind, wall_mat, wall_tint, trim, door_col,
         proj = 0.72
         f.rect("plain", u0, u1, v0, v1 + 0.06, 0.01, trim)
         f.rect("paint", du0 + 0.04, du1 - 0.04, v0 + 0.02, v1 - 0.04, 0.025, door_col)
-        # Upper glazed door panels.
+        # Upper glazed door panels + brass letterbox.
         f.rect("glass", du0 + 0.12, du1 - 0.12, v0 + 1.05, v1 - 0.16, 0.032, (.95, .95, .95))
         f.rect("plain", cx - 0.016, cx + 0.016, v0 + 1.05, v1 - 0.16, 0.038, trim)
+        details.letterbox(f, cx, v0 + 0.88, brass=True)
         # Timber corner posts standing on low brick piers.
         pu0, pu1 = u0 - 0.14, u1 + 0.14
         for pu in (pu0 + 0.06, pu1 - 0.06):
@@ -859,9 +893,16 @@ def _front_porch(f, u0, u1, v_ground, kind, wall_mat, wall_tint, trim, door_col,
         f.rect("plain", u0, u1, v0, v1, 0.01, trim)
         f.rect("paint", du0 + 0.04, du1 - 0.04, v0 + 0.02, v1 - 0.04, 0.025, door_col)
         f.rect("glass", du0 + 0.14, du1 - 0.14, v0 + 0.92, v1 - 0.18, 0.032, (.95, .95, .95))
+        details.letterbox(f, cx, v0 + 0.78, brass=False)
         # Flat or monopitch canopy hood on neat brackets.
         f.box("plain", u0 - 0.16, u1 + 0.16, v1 + 0.02, v1 + 0.14, 0.0, proj, trim, "flrtb")
         f.quad(roof_mat, [(u0 - 0.16, v1 + 0.14, proj), (u1 + 0.16, v1 + 0.14, proj), (u1 + 0.16, v1 + 0.42, 0.0), (u0 - 0.16, v1 + 0.42, 0.0)], roof_tint)
+
+    # Crisp house-number plaque and occasional exterior wall light beside the entrance.
+    if house_num:
+        details.house_number(f, u1 + 0.16, v0 + 1.56, house_num, dark=(kind != "modern"))
+    if with_light:
+        details.wall_light(f, u0 - 0.18, v0 + 1.72, style="modern" if kind == "modern" else "lantern")
 
 
 def _garage_door(f, u0, u1, v_ground, v_top, door_col, trim):
@@ -878,17 +919,6 @@ def _garage_door(f, u0, u1, v_ground, v_top, door_col, trim):
     # Central handle.
     cx = (u0 + u1) * 0.5
     f.box("metal", cx - 0.06, cx + 0.06, v_ground + 0.92, v_ground + 0.97, -depth + 0.02, -depth + 0.07, BLACK, "flrtb")
-
-
-def _satellite_dish(f, u, v):
-    """Compact dark-grey British satellite dish mounted on a front wall (~14 tris)."""
-    col = (.07, .075, .085)
-    f.box("metal", u - 0.02, u + 0.02, v - 0.06, v + 0.06, 0.0, 0.24, col, "flrtb")
-    # 6-sided oval dish facing slightly angled across the street.
-    ang = np.linspace(0, 2 * np.pi, 7)[:-1]
-    pts = [(u + 0.22 * np.cos(t), v + 0.12 + 0.17 * np.sin(t)) for t in ang]
-    f.polygon("metal", pts, 0.26, col)
-    f.box("metal", u - 0.015, u + 0.015, v + 0.02, v + 0.05, 0.26, 0.44, col, "flrtb")
 
 
 def _front_cross_gable(f, u0, u1, eaves_v, rise, wall_mat, wall_tint, roof_mat, roof_tint, trim, gable_finish, rng):
@@ -1012,14 +1042,20 @@ def _build_roof_and_shells(batch, poly, pts, info, ground, eaves, ridge, angle, 
             # Place stack near the party-wall end (shared between neighbours in a terrace/semi).
             pos = r0 * 0.08 + r1 * 0.92 if (r1 - r0) @ axis > 0 else r0 * 0.92 + r1 * 0.08
             _chimney_stack(batch, pos, ch_dir, eaves + rise, ch_mat, ch_tint, rng, pots=4 if r_len > 4.0 else 2)
+            if rng.random() < 0.30:
+                details.tv_aerial(batch, pos, ch_dir, eaves + rise + 1.25, rng)
         elif chimney_mode == "party_left" and r_len > 1.2:
             pos = r0 * 0.92 + r1 * 0.08 if (r1 - r0) @ axis > 0 else r0 * 0.08 + r1 * 0.92
             _chimney_stack(batch, pos, ch_dir, eaves + rise, ch_mat, ch_tint, rng, pots=4 if r_len > 4.0 else 2)
+            if rng.random() < 0.30:
+                details.tv_aerial(batch, pos, ch_dir, eaves + rise + 1.25, rng)
         elif chimney_mode == "standard" and r_len > 2.4 and poly.area > 34:
             frac = 0.50 if r_len < 8.5 else 0.22
             pos = r0 * (1.0 - frac) + r1 * frac
             if poly.contains(Point(pos)):
                 _chimney_stack(batch, pos, ch_dir, eaves + rise, ch_mat, ch_tint, rng, pots=2)
+                if rng.random() < 0.28:
+                    details.tv_aerial(batch, pos, ch_dir, eaves + rise + 1.25, rng)
             if r_len >= 8.5:
                 pos2 = r0 * 0.22 + r1 * 0.78
                 if poly.contains(Point(pos2)):
@@ -1224,8 +1260,8 @@ def _build_residential(batch, bid, poly, pts, info, cluster, ground, eaves, ridg
                 f.polygon(upper_mat, [(0.0, first_v), (w, first_v), *upper_tops[::-1]], 0.015 if upper_mat == "tiles" else 0.0, upper_tint)
             else:
                 f.polygon(wall_mat, [(0.0, -0.6), (w, -0.6), *tops[::-1]], 0.0, wall_tint)
-            if (is_return or (close and w > 3.6)) and min(zp, zq) > 2.3:
-                cols = 2 if (is_return and w > 6.5) else 1
+            if (is_return or (info["d_route"] < 32.0 and w >= 3.4)) and min(zp, zq) > 2.3:
+                cols = 2 if ((is_return or w > 7.2) and w > 6.5) else 1
                 ww = 1.05 if win_kind == "wide_casement" else 0.88
                 wh = 1.15
                 for lvl in range(levels):
@@ -1236,6 +1272,13 @@ def _build_residential(batch, bid, poly, pts, info, cluster, ground, eaves, ridg
                         cu = w * (ci + 0.5) / cols
                         _window_in_opening(f, cu - ww * 0.5, cu + ww * 0.5, wv0, wv0 + wh,
                                            win_kind, trim, sill_col, "none", wall_mat, hrng, recessed=False)
+                # Small attic window in tall visible gable ends so flank gables don't read as blank triangles.
+                if is_gable and u_peak is not None and rise > 1.85 and w >= 4.2 and info["d_route"] < 30.0:
+                    gw, gh = 0.72, 0.85
+                    gv0 = rel_eaves + 0.28
+                    if gv0 + gh + 0.35 < rel_eaves + rise:
+                        _window_in_opening(f, u_peak - gw * 0.5, u_peak + gw * 0.5, gv0, gv0 + gh,
+                                           win_kind, trim, sill_col, "none", upper_mat, hrng, recessed=False)
             continue
 
         # === FRONT WALL ===
@@ -1422,144 +1465,48 @@ def _build_residential(batch, bid, poly, pts, info, cluster, ground, eaves, ridg
                 _front_cross_gable(f, g0, g1, rel_eaves, min(rise * 0.92, (g1 - g0) * 0.48),
                                    wall_mat, wall_tint, roof_mat, roof_tint, trim, gable_finish, hrng)
 
-        # Front porch & door.
+        # Front porch & door (with letterbox, house number and exterior light).
         if porch_spec:
+            num_pool = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "14", "15", "16", "18", "19", "21", "24", "27", "31", "36", "42", "48")
+            hnum = num_pool[bid % len(num_pool)] if close else None
             _front_porch(f, porch_spec[0], porch_spec[1], 0.0, porch_kind, wall_mat, wall_tint,
-                         trim, door_col, roof_mat, roof_tint, hrng)
+                         trim, door_col, roof_mat, roof_tint, hrng, house_num=hnum, with_light=(close and hrng.random() < 0.55))
 
         # Integral garage door.
         if garage_spec:
             _garage_door(f, garage_spec[0], garage_spec[1], garage_spec[2], garage_spec[3],
                          hrng.choice(GARAGE_COLS), trim)
 
-        # Rainwater downpipe & occasional small satellite dish on close terraces/semis.
+        # Party-wall rainwater downpipe, burglar alarm, satellite dish, estate agent board & roof details.
         if close and not is_gable:
-            pipe_u = 0.14 if door_on_right else w - 0.14
-            f.box("metal", pipe_u - 0.032, pipe_u + 0.032, 0.0, eave_min - 0.08, 0.02, 0.08, BLACK, "flr")
-        if close and levels >= 2 and archetype in ("victorian_terrace", "edwardian_semi", "interwar_1930s") and hrng.random() < 0.22:
+            if info["party_left"]:
+                pipe_u = 0.08
+            elif info["party_right"]:
+                pipe_u = w - 0.08
+            else:
+                pipe_u = 0.14 if door_on_right else w - 0.14
+            details.party_drainpipe(f, pipe_u, 0.0, eave_min - 0.08, hopper=(archetype in ("victorian_terrace", "edwardian_semi")))
+        if close and levels >= 2 and eave_min > 4.2 and hrng.random() < 0.42:
+            au = (0.38 if door_on_right else w - 0.38)
+            av = eave_min - 0.58
+            if not any(h[0] - 0.22 < au < h[1] + 0.22 and h[2] - 0.22 < av < h[3] + 0.22 for h in holes):
+                details.burglar_alarm(f, au, av, hrng)
+        if close and levels >= 2 and archetype in ("victorian_terrace", "edwardian_semi", "interwar_1930s", "postwar_infill") and hrng.random() < 0.18:
             du = (w - 0.55) if door_on_right else 0.55
             if not any(h[0] - 0.25 < du < h[1] + 0.25 and abs(h[3] - (first_v + 1.5)) < 0.9 for h in holes):
-                _satellite_dish(f, du, min(eave_min - 0.55, first_v + 1.55))
-
-
-def _build_flats(batch, bid, poly, pts, info, tags, ground, eaves, ridge, angle):
-    """Modern block of flats: buff/red brick + render top band, big wide glazing, balconies and glazed lobby."""
-    rng = random.Random(bid * 41 + 3)
-    close = info["d_route"] < 26.0
-    rel_eaves = max(eaves - ground, 5.4)
-    if "building:levels" in tags:
-        try:
-            lvls_tag = int(tags["building:levels"])
-            rel_eaves = max(rel_eaves, lvls_tag * 2.85)
-        except ValueError:
-            pass
-    rel_ridge = max(ridge - ground, rel_eaves + 0.5)
-    eaves = ground + rel_eaves
-    ridge = ground + rel_ridge
-    levels = max(2, min(4, round(rel_eaves / 2.85)))
-    storey = rel_eaves / levels
-
-    wall_mat = rng.choices(("brick_old", "brick_red", "render"), (.45, .40, .15))[0]
-    wall_tint = rng.choice(RENDER_TINTS) if wall_mat == "render" else rng.choice(MODERN_BRICK_TINTS)
-    top_render = (levels >= 3 and wall_mat != "render" and rng.random() < 0.55)
-    trim = DARK_GREY if rng.random() < 0.55 else UPVC_WHITE
-    roof_mat = "tiles" if rng.random() < 0.65 else "slate"
-    roof_tint = (.82, .78, .74) if roof_mat == "tiles" else (.78, .80, .84)
-    roof_kind = "flat" if rel_ridge - rel_eaves < 1.0 else ("full_hip" if len(pts) == 4 else "gable")
-
-    z_fn, axis, across, middle, half, rise, hip_data = _build_roof_and_shells(
-        batch, poly, pts, info, ground, eaves, ridge, angle, wall_mat, wall_tint,
-        roof_mat, roof_tint, trim, rng, roof_kind=roof_kind, chimney_mode="none"
-    )
-
-    front_idxs = set(info["front_idxs"])
-    return_idxs = set(info["return_idxs"])
-    primary_front = info["front_idxs"][0] if info["front_idxs"] else -1
-
-    for idx, (p, q, w, mid, out) in enumerate(info["edges"]):
-        if w < 0.08:
-            continue
-        f = Frame(batch, p, q - p, ground)
-        zp, zq = float(z_fn(p)[0]) - ground, float(z_fn(q)[0]) - ground
-        dp, dq = float(p @ across - middle), float(q @ across - middle)
-        is_gable = (hip_data is None and rise > 0.40 and dp * dq < 0)
-        tops = [(0.0, zp), (w, zq)]
-        u_peak = None
-        if is_gable:
-            u_peak = w * dp / (dp - dq)
-            tops.insert(1, (u_peak, rel_eaves + rise))
-
-        if info["party"][idx]:
-            f.polygon(wall_mat, [(0.0, -0.6), (w, -0.6), *tops[::-1]], 0.0, wall_tint)
-            continue
-
-        if rise > 0.40:
-            if hip_data is not None and abs(zp - rel_eaves) < 0.25 and abs(zq - rel_eaves) < 0.25:
-                _eaves_and_gutter(f, w, rel_eaves, rise, half, roof_mat, roof_tint, trim, has_roof_skirt=False)
-            elif not is_gable and abs(zp - rel_eaves) < 0.25 and abs(zq - rel_eaves) < 0.25:
-                _eaves_and_gutter(f, w, rel_eaves, rise, half, roof_mat, roof_tint, trim, has_roof_skirt=True)
-            elif is_gable and u_peak is not None:
-                _bargeboards(f, 0.0, zp, u_peak, rel_eaves + rise, w, zq, trim)
-        else:
-            f.box("metal", 0.0, w, rel_eaves - 0.14, rel_eaves + 0.12, -0.05, 0.08, DARK_GREY, "flrtb")
-
-        dressed = (idx in front_idxs) or (idx in return_idxs)
-        if top_render and min(zp, zq) > storey * (levels - 1) + 0.8:
-            tv = storey * (levels - 1)
-            f.rect(wall_mat, 0.0, w, -0.6, tv, 0.0, wall_tint)
-            f.polygon("render", [(0.0, tv), (w, tv), *[(u, max(v, tv)) for u, v in tops][::-1]], 0.0, (.94, .93, .89))
-        else:
-            f.polygon(wall_mat, [(0.0, -0.6), (w, -0.6), *tops[::-1]], 0.0, wall_tint)
-        # Subtle concrete floor bands on front/return faces.
-        if dressed:
-            for lvl in range(1, levels):
-                fv = lvl * storey
-                if fv < min(zp, zq) - 0.4:
-                    f.box("concrete", 0.0, w, fv - 0.08, fv + 0.08, 0.0, 0.055, (.76, .74, .70), "ftb")
-
-        if not dressed or w < 3.0:
-            continue
-
-        cols = max(1, round(w / 3.4))
-        entry_col = cols // 2 if idx == primary_front else -1
-        for lvl in range(levels):
-            v_floor = lvl * storey
-            if v_floor + 2.2 > min(zp, zq):
-                continue
-            lvl_trim = DARK_GREY if (top_render and lvl == levels - 1) else trim
-            for ci in range(cols):
-                cu = w * (ci + 0.5) / cols
-                if lvl == 0 and ci == entry_col:
-                    # Glazed communal apartment lobby entrance + cantilevered canopy.
-                    ew = min(2.15, w / cols - 0.45)
-                    u0, u1 = cu - ew * 0.5, cu + ew * 0.5
-                    f.box("metal", u0 - 0.06, u1 + 0.06, 0.0, 2.38, 0.0, 0.06, DARK_GREY, "flrt")
-                    f.rect("glass", u0, u1, 0.08, 2.32, 0.045, (.92, .95, .98), [(0, 0), (1, 0), (1, 1), (0, 1)], 0.0)
-                    f.box("metal", cu - 0.03, cu + 0.03, 0.08, 2.32, 0.045, 0.075, DARK_GREY, "flr")
-                    f.box("metal", u0 - 0.24, u1 + 0.24, 2.38, 2.52, 0.0, 0.95, DARK_GREY, "flrtb")
-                    continue
-
-                want_balcony = (lvl >= 1 and idx in front_idxs and close and (ci % 2 == 0 or cols == 1) and w / cols >= 2.8)
-                if want_balcony:
-                    bw = min(2.35, w / cols - 0.65)
-                    u0, u1 = cu - bw * 0.5, cu + bw * 0.5
-                    # Tall French-door glazing behind projecting balcony.
-                    _window_in_opening(f, u0 + 0.12, u1 - 0.12, v_floor + 0.12, v_floor + min(2.18, storey - 0.35),
-                                       "wide_casement", lvl_trim, lvl_trim, "none", wall_mat, rng, recessed=False)
-                    proj = 0.88
-                    # Concrete deck slab + dark metal balustrade + top handrail.
-                    f.box("concrete", u0 - 0.08, u1 + 0.08, v_floor - 0.06, v_floor + 0.12, 0.0, proj, (.74, .72, .68), "flrtb")
-                    rail_v = v_floor + 1.06
-                    f.box("metal", u0 - 0.04, u1 + 0.04, rail_v - 0.03, rail_v + 0.02, proj - 0.04, proj, DARK_GREY, "flrtb")
-                    for su in (u0 - 0.04, u1 + 0.04):
-                        f.box("metal", su - 0.02, su + 0.02, rail_v - 0.03, rail_v + 0.02, 0.0, proj, DARK_GREY, "flrtb")
-                        f.box("metal", su - 0.02, su + 0.02, v_floor + 0.12, rail_v, proj - 0.04, proj, DARK_GREY, "flr")
-                    f.rect("glass", u0, u1, v_floor + 0.18, rail_v - 0.06, proj - 0.02, (.35, .42, .48), [(0, 0), (1, 0), (1, 1), (0, 1)], 0.0)
-                else:
-                    ww = min(2.05, w / cols - 0.70)
-                    wh = min(1.38, storey - 0.95)
-                    _window_in_opening(f, cu - ww * 0.5, cu + ww * 0.5, v_floor + 0.82, v_floor + 0.82 + wh,
-                                       "wide_casement", lvl_trim, lvl_trim, "none", wall_mat, rng, recessed=False)
+                details.satellite_dish(f, du, min(eave_min - 0.55, first_v + 1.55))
+        if close and is_primary and w >= 4.2 and hrng.random() < 0.04:
+            bu = 0.45 if door_on_right else w - 1.15
+            details.estate_agent_board(f, bu, 1.55, hrng, kind="post")
+        if close and is_primary and not is_gable and rise > 1.7 and half > 2.3:
+            along_dir = (q - p) / max(w, 1e-6)
+            if not front_gable and hrng.random() < 0.18:
+                ep = p + along_dir * (w * hrng.uniform(0.32, 0.68))
+                details.velux_rooflight(batch, ep, along_dir, out, eaves, rise, half, hrng)
+            if hrng.random() < 0.20:
+                vp = p + along_dir * (w * hrng.uniform(0.20, 0.80)) - out * (half * 0.65)
+                if poly.contains(Point(vp)):
+                    details.roof_vent(batch, vp, eaves + rise * 0.65, hrng)
 
 
 def _build_shop(batch, bid, poly, pts, info, cluster, tags, ground, eaves, ridge, angle):
@@ -2085,15 +2032,16 @@ def _build_garage_block(batch, bid, poly, pts, info, ground, eaves, ridge, angle
 
 def build(batch, poly, ground, eaves, ridge, angle, seed):
     """
-    Build a detailed suburban/village house, shop, flat block, pub or chapel if `seed` is a near building
-    (within 45 m of a driven route). Returns True if built, False to fall back to mass().
+    Build a detailed suburban/village house, shop, flat block, supermarket, office, pub or chapel if `seed`
+    is a near building (within 45 m of a driven route, or 75 m for large footprints > 450 m2).
     """
     ctx = get_context()
     entry = ctx["by_id"].get(seed)
     if entry is None:
         return False
     orig_poly, b, d_route = entry
-    if d_route >= 45.0 or seed in ctx["slabs_ids"]:
+    max_d = 75.0 if orig_poly.area > 450.0 else 45.0
+    if d_route >= max_d or seed in ctx["slabs_ids"]:
         return False
     # Never override a clipped High Street back fragment.
     if abs(poly.area - orig_poly.area) > max(4.0, orig_poly.area * 0.25):
@@ -2122,8 +2070,16 @@ def build(batch, poly, ground, eaves, ridge, angle, seed):
         _build_church(batch, seed, sp, pts, info, tags, ground, eaves, ridge, angle)
     elif archetype == "station":
         _build_station(batch, seed, sp, pts, info, tags, ground, eaves, ridge, angle)
+    elif archetype == "supermarket":
+        modern.build_supermarket(batch, seed, sp, pts, info, tags, ground, eaves, ridge, angle)
+    elif archetype == "modern_office":
+        modern.build_modern_office(batch, seed, sp, pts, info, tags, ground, eaves, ridge, angle)
+    elif archetype == "historic_club":
+        modern.build_historic_club(batch, seed, sp, pts, info, tags, ground, eaves, ridge, angle)
+    elif archetype == "modern_townhouse":
+        modern.build_modern_townhouse(batch, seed, sp, pts, info, cluster, ground, eaves, ridge, angle)
     elif archetype == "flats":
-        _build_flats(batch, seed, sp, pts, info, tags, ground, eaves, ridge, angle)
+        modern.build_modern_flats(batch, seed, sp, pts, info, tags, ground, eaves, ridge, angle)
     elif archetype == "commercial":
         _build_commercial(batch, seed, sp, pts, info, tags, ground, eaves, ridge, angle)
     elif archetype == "garage":
