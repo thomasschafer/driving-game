@@ -40,11 +40,14 @@ const shutter = Fn(([image, velocity]: [THREE.TextureNode, THREE.TextureNode]) =
   return sum.rgb.div(sum.a);
 });
 
+/** Uniforms, so that they can be tuned while the game runs (`game.look`). */
+export const LOOK = { contrast: uniform(0.62), saturation: uniform(1.04), exposure: uniform(0.88) };
+
 /** AgX keeps highlights natural but prints flat, so add the contrast and colour a camera would. */
 const grade = Fn(([colour]: [THREE.Node<'vec3'>]) => {
-  const curved = mix(colour, colour.mul(colour).mul(colour.mul(-2).add(3)), 0.42);
+  const curved = mix(colour, colour.mul(colour).mul(colour.mul(-2).add(3)), LOOK.contrast);
   const grey = curved.dot(vec3(0.2126, 0.7152, 0.0722));
-  return mix(vec3(grey), curved, 1.12).clamp(0, 1);
+  return mix(vec3(grey), curved, LOOK.saturation).clamp(0, 1);
 });
 
 const EXPOSURE = 1.75;
@@ -99,7 +102,7 @@ export function createPipeline(renderer: THREE.WebGPURenderer, scene: THREE.Scen
   const exposure = uniform(EXPOSURE);
   const corner = screenUV.sub(0.5).length();
   const vignette = float(1).sub(corner.pow(2.4).mul(0.42));
-  const print = renderOutput(vec4(image.mul(exposure).mul(vignette), 1), THREE.AgXToneMapping, THREE.SRGBColorSpace).rgb;
+  const print = renderOutput(vec4(image.mul(exposure).mul(LOOK.exposure).mul(vignette), 1), THREE.AgXToneMapping, THREE.SRGBColorSpace).rgb;
   pipeline.outputNode = vec4(grade(print), 1);
   // A tiny copy of the picture, read back now and then to judge how bright it is.
   const target = new THREE.RenderTarget(METER.width, METER.height, { type: THREE.HalfFloatType, depthBuffer: false });

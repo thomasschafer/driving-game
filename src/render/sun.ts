@@ -5,7 +5,11 @@ import type { Quality } from '../quality';
 import type { Sky } from './sky';
 
 /** Sunlight with shadows that are sharp near the camera and coarser further away. */
+/** A little above what the bake assumes, for the hard contrast of a clear summer morning. */
+const SUN_STRENGTH = 1.15;
+
 export interface Sun {
+  readonly light: THREE.DirectionalLight;
   update(): void;
   rebuild(): void;
   /** Run something that renders the scene for another camera, without redrawing the shadows for it. */
@@ -13,7 +17,7 @@ export interface Sun {
 }
 
 export function createSun(scene: THREE.Scene, sky: Sky, quality: Quality, camera: () => THREE.PerspectiveCamera): Sun {
-  const light = new THREE.DirectionalLight(sky.sunColour, 1);
+  const light = new THREE.DirectionalLight(sky.sunColour, SUN_STRENGTH);
   light.castShadow = true;
   light.shadow.mapSize.set(quality.shadowSize, quality.shadowSize);
   light.shadow.camera.near = 1;
@@ -32,6 +36,7 @@ export function createSun(scene: THREE.Scene, sky: Sky, quality: Quality, camera
   };
   build();
   return {
+    light,
     rebuild: build,
     withShadowsHeld(render) {
       const { lights } = cascades as unknown as { lights: { shadow: THREE.LightShadow }[] };

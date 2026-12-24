@@ -9,7 +9,8 @@ import { Vehicle } from './car/vehicle';
 import { Input } from './input';
 import { AdaptiveResolution, chooseQuality, isTouch } from './quality';
 import { Minimap } from './minimap';
-import { createPipeline } from './render/pipeline';
+import { BRICK } from './world/materials';
+import { createPipeline, LOOK } from './render/pipeline';
 import { Reflections } from './render/reflections';
 import { loadSky } from './render/sky';
 import { createSun } from './render/sun';
@@ -72,7 +73,7 @@ async function start(): Promise<void> {
     pipeline = createPipeline(renderer, scene, chase.camera, quality.effects);
     sun.rebuild();
   };
-  if (import.meta.env.DEV) Object.assign(window, { game: { scene, model, sun, renderer, get vehicle() { return vehicle; } } });
+  if (import.meta.env.DEV) Object.assign(window, { game: { look: LOOK, brick: BRICK, sunlight: sun.light, scene, model, sun, renderer, get vehicle() { return vehicle; } } });
   let ratio = Math.min(devicePixelRatio, Number(params.get('ratio') ?? quality.pixelRatio));
   const adaptive = new AdaptiveResolution(ratio, (lower) => {
     ratio = lower;

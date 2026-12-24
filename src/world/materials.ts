@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { attribute, cameraPosition, cameraViewMatrix, Fn, fract, mix, mx_noise_float, normalMap, normalView, pmremTexture, positionViewDirection, positionWorld, step, texture, time, uv, vec2, vec3 } from 'three/tsl';
+import { attribute, cameraPosition, cameraViewMatrix, Fn, fract, mix, mx_noise_float, normalMap, normalView, pmremTexture, positionViewDirection, positionWorld, step, texture, time, uniform, uv, vec2, vec3 } from 'three/tsl';
 import type { Assets } from '../assets';
 import type { Quality } from '../quality';
 import { leafNormal } from '../render/geometry';
@@ -29,6 +29,9 @@ class ReflectionNode extends THREE.EnvironmentNode {
 /** Layers of the masonry textures, as in tools/world/build_street.py. The first WALLS of them weather like walls. */
 const MASONRY = ['brick_old', 'brick_red', 'brick_dark', 'stone', 'ashlar', 'render', 'tiles', 'slate', 'concrete', 'hedge'];
 const WALLS = 6;
+
+/** How deep and warm brick and clay tile print; tunable as `game.brick`. */
+export const BRICK = { depth: uniform(1.34), tint: uniform(new THREE.Color(1.1, 1.06, 0.95)), bump: uniform(1.6) };
 
 type Surfaces = Record<string, { source: string; size: [number, number] }>;
 
@@ -143,9 +146,13 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   const layer = tint.a.mul(15).round().toInt();
   const isWall = step(tint.a.mul(15), WALLS - 0.5);
   const drift = mx_noise_float(positionWorld.mul(0.35)).mul(0.6).add(mx_noise_float(positionWorld.mul(1.7)).mul(0.4)).mul(0.17).add(0.97);
-  const bare = texture(stackColour, uv()).depth(layer).rgb.mul(tint.rgb).mul(drift);
+  const photo = texture(stackColour, uv()).depth(layer).rgb;
+  // Brick is the first three layers, and clay tile the seventh.
+  const index = tint.a.mul(15);
+  const fired = step(index, 2.5).add(step(index.sub(MASONRY.indexOf('tiles')).abs(), 0.5));
+  const bare = mix(photo, photo.pow(vec3(BRICK.depth)).mul(BRICK.tint), fired).mul(tint.rgb).mul(drift);
   masonry.colorNode = mix(bare, weathered(bare), isWall);
-  masonry.normalNode = normalMap(texture(stackNormal, uv()).depth(layer));
+  masonry.normalNode = normalMap(texture(stackNormal, uv()).depth(layer), vec2(BRICK.bump));
   const arm = texture(stackSurface, uv()).depth(layer);
   masonry.roughnessNode = arm.g.clamp(0.05, 1);
   masonry.aoNode = arm.r;
