@@ -2,10 +2,13 @@
 import random
 from dataclasses import dataclass, field
 
+import mapbox_earcut as earcut
 import numpy as np
+from shapely.geometry import Polygon, box as shapely_box
 
 from interiors import room
 from kit import Frame
+import signs as sign_atlas
 
 WHITE, CREAM, BLACK = (.86, .85, .81), (.80, .74, .60), (.018, .018, .02)
 STONE_LIGHT, GOLD = (.78, .73, .62), (.92, .74, .22)
@@ -432,23 +435,182 @@ def _awning(f, u0, u1, v, cfg):
         f.box("lead", u0, u1, v - .02, v + .06, 0, .08, (.3, .31, .32), "ft")
 
 
-def _hanging_sign(f, u, v, cfg):
-    """Projecting hanging sign suspended from a black wrought-iron bracket."""
+def _draw_hanging_quad(f, u_face, face_sign, entry, cw, cv, max_w, max_h, colour):
+    """Draw a sign-atlas quad on one face (+u or -u) of a projecting hanging sign, un-mirrored from outside."""
+    length = min(max_w, max_h * entry["aspect"])
+    tall = length / entry["aspect"]
+    s0, t0, s1, t1 = entry["uv"]
+    half_w, half_h = length / 2, tall / 2
+    if face_sign > 0:
+        pts = [(u_face, cv - half_h, cw + half_w), (u_face, cv - half_h, cw - half_w),
+               (u_face, cv + half_h, cw - half_w), (u_face, cv + half_h, cw + half_w)]
+    else:
+        pts = [(u_face, cv - half_h, cw - half_w), (u_face, cv - half_h, cw + half_w),
+               (u_face, cv + half_h, cw + half_w), (u_face, cv + half_h, cw - half_w)]
+    f.quad("sign", pts, colour, [(s0, t0), (s1, t0), (s1, t1), (s0, t1)])
+
+
+def _hanging_face_poly(f, mat, u_face, face_sign, pts_wv, colour):
+    """Draw a flat (w, v) polygon facing +u (face_sign > 0) or -u (face_sign < 0) on a hanging sign."""
+    if face_sign > 0:
+        # Local x runs towards -w so (x, y) is right-handed with +u normal.
+        c = np.asarray([(-w, v) for w, v in pts_wv], float)
+    else:
+        c = np.asarray([(w, v) for w, v in pts_wv], float)
+    if Polygon(c).exterior.is_ccw is False:
+        c = c[::-1]
+        pts_wv = pts_wv[::-1]
+    t = earcut.triangulate_float64(c, np.array([len(c)], "u4")).reshape(-1, 3)
+    a, b, d = c[t[:, 0]], c[t[:, 1]], c[t[:, 2]]
+    back = (b[:, 0] - a[:, 0]) * (d[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (d[:, 0] - a[:, 0]) < 0
+    t[back] = t[back][:, [0, 2, 1]]
+    pts3 = np.array([f.at(u_face, v, w) for w, v in pts_wv], float)
+    n = f.u * (1.0 if face_sign > 0 else -1.0)
+    f.batch.add(mat, pts3, np.repeat(n[None], len(pts3), 0), c, t, colour)
+
+
+def _hanging_royal_arms(f, u_face, face_sign, cw, cv, w, h):
+    """Heraldic royal coat of arms on a pub hanging sign: crossed sceptres, blue garter, quartered shield and crown."""
+    r = min(w * 0.34, h * 0.25)
+    # Crossed gold sceptres behind the garter.
+    for sgn in (-1, 1):
+        dx, dy = sgn * r * 0.92, r * 1.18
+        nx, ny = -dy / np.hypot(dx, dy) * 0.012, dx / np.hypot(dx, dy) * 0.012
+        pts = [(cw - dx - nx, cv - dy - ny), (cw - dx + nx, cv - dy + ny),
+               (cw + dx + nx, cv + dy + ny), (cw + dx - nx, cv + dy - ny)]
+        _hanging_face_poly(f, "paint", u_face, face_sign, pts, GOLD)
+    # Light-blue oval garter ring with pale inner rim.
+    u_g = u_face + face_sign * 0.002
+    ang = np.linspace(0, 2 * np.pi, 17)[:-1]
+    _hanging_face_poly(f, "paint", u_g, face_sign, [(cw + r * 0.95 * np.cos(t), cv + r * 1.12 * np.sin(t)) for t in ang], (.10, .38, .66))
+    _hanging_face_poly(f, "paint", u_g + face_sign * 0.001, face_sign, [(cw + r * 0.68 * np.cos(t), cv + r * 0.82 * np.sin(t)) for t in ang], GOLD)
+    # Quartered blue/red shield inside the garter.
+    u_s = u_face + face_sign * 0.004
+    sw, sh = r * 0.56, r * 0.66
+    for (a, b, c, d, col) in (
+        (cw - sw, cw, cv, cv + sh, (.08, .22, .56)),
+        (cw, cw + sw, cv, cv + sh, (.62, .10, .09)),
+        (cw - sw, cw, cv - sh, cv, (.62, .10, .09)),
+        (cw, cw + sw, cv - sh, cv, (.08, .22, .56)),
+    ):
+        _hanging_face_poly(f, "paint", u_s, face_sign, [(a, c), (b, c), (b, d), (a, d)], col)
+    # Gold heraldic charges (fleurs-de-lis and lions) + crown on top via sign atlas.
+    u_c = u_face + face_sign * 0.006
+    _draw_hanging_quad(f, u_c, face_sign, sign_atlas.get_icon("garter_charges"), cw, cv, sw * 1.85, sh * 1.85, GOLD)
+    _draw_hanging_quad(f, u_c, face_sign, sign_atlas.get_icon("crown"), cw, cv + r * 1.18, r * 0.90, r * 0.68, GOLD)
+
+
+def _hanging_sign(f, u, v, cfg, fallback_sign=None):
+    """Projecting hanging sign on a wrought-iron bracket, with lettering and optional trade/heraldic emblem."""
     w, h = cfg.get("size", (.68, .72))
-    reach = w + .28
+    shape = cfg.get("shape", "rect")
+    reach = w + .32
     col = cfg.get("colour", (.04, .05, .07))
     trim = cfg.get("trim", GOLD)
-    # Horizontal iron bracket arm + diagonal brace.
-    f.box("metal", u - .02, u + .02, v + h / 2 + .06, v + h / 2 + .10, 0, reach, BLACK, "flrtb")
-    f.box("metal", u - .018, u + .018, v - .06, v + h / 2 + .10, 0, .05, BLACK, "flr")
-    if cfg.get("scroll"):
-        f.box("metal", u - .015, u + .015, v + h / 2 + .10, v + h / 2 + .34, .18, .22, BLACK, "flr")
-    # Signboard perpendicular to the wall (both faces outward along +u and -u).
+    text_col = cfg.get("text_colour", trim)
     w0, w1 = .24, .24 + w
+    cw = (w0 + w1) / 2
     v0, v1 = v - h / 2, v + h / 2
-    f.box("paint", u - .022, u + .022, v0, v1, w0, w1, col, "flrtb")
-    # Inner framed crest/emblem patch on both sides of the sign.
-    f.box("paint", u - .026, u + .026, v0 + .10, v1 - .10, w0 + .09, w1 - .09, trim, "lr")
+
+    # Wrought-iron bracket: wall plate, horizontal arm, diagonal stay and hanging rings.
+    arm_v = v1 + (.14 if shape == "inn" else .09)
+    f.box("metal", u - .022, u + .022, v - .12, arm_v + .06, 0, .035, BLACK, "flr")
+    f.box("metal", u - .018, u + .018, arm_v, arm_v + .04, 0, reach, BLACK, "flrtb")
+    # Diagonal iron brace from wall up to the outer arm.
+    for side in (-1, 1):
+        u_s = u + side * .014
+        pts = [(u_s, v + h * .10, .03), (u_s, v + h * .14, .03), (u_s, arm_v, .38), (u_s, arm_v - .04, .38)]
+        f.quad("metal", pts if side > 0 else pts[::-1], BLACK)
+    if cfg.get("scroll") or shape == "inn":
+        f.box("metal", u - .014, u + .014, arm_v + .04, arm_v + .24, .18, .22, BLACK, "flr")
+        f.box("metal", u - .014, u + .014, arm_v + .04, arm_v + .18, w1 - .14, w1 - .10, BLACK, "flr")
+        f.box("metal", u - .014, u + .014, arm_v + .16, arm_v + .20, .18, w1 - .10, BLACK, "flrtb")
+    for rw in (w0 + w * .22, w1 - w * .22):
+        f.box("metal", u - .012, u + .012, v1, arm_v, rw - .014, rw + .014, BLACK, "flr")
+
+    half_t = .022
+    if shape == "round":
+        rad = min(w, h) / 2
+        ang = np.linspace(0, 2 * np.pi, 17)[:-1]
+        ring = [(cw + rad * np.cos(t), v + rad * np.sin(t)) for t in ang]
+        rim_r = rad + .026
+        rim = [(cw + rim_r * np.cos(t), v + rim_r * np.sin(t)) for t in ang]
+        for p, q in zip(rim, rim[1:] + rim[:1]):
+            f.quad("metal", [(u - half_t, p[1], p[0]), (u + half_t, p[1], p[0]),
+                             (u + half_t, q[1], q[0]), (u - half_t, q[1], q[0])], BLACK)
+        for face_sign in (-1, 1):
+            uf = u + face_sign * half_t
+            _hanging_face_poly(f, "metal", uf, face_sign, rim, BLACK)
+            _hanging_face_poly(f, "paint", uf + face_sign * .002, face_sign, ring, col)
+    elif shape == "shaped":
+        # Rectangular board crowned by a smooth arched crest (e.g. Robert Carder Shoes).
+        arch_r = w * 0.34
+        arc = [(cw + arch_r * np.cos(t), v1 - .02 + arch_r * 0.65 * np.sin(t)) for t in np.linspace(0, np.pi, 9)]
+        outline = [(w0, v0), (w1, v0), (w1, v1 - .02), *arc, (w0, v1 - .02)]
+        f.box("paint", u - half_t, u + half_t, v0, v1 - .02, w0, w1, BLACK, "ftb")
+        for face_sign in (-1, 1):
+            uf = u + face_sign * (half_t + .001)
+            _hanging_face_poly(f, "paint", uf, face_sign, outline, col)
+    else:
+        # Rectangular board with crisp moulded frame.
+        if shape == "inn":
+            # Ornate black wrought-iron outer frame around the painted inn board.
+            pad = .045
+            f.box("metal", u - .026, u + .026, v0 - pad, v0, w0 - pad, w1 + pad, BLACK, "flrtb")
+            f.box("metal", u - .026, u + .026, v1, v1 + .11, w0 - pad, w1 + pad, BLACK, "flrtb")
+            f.box("metal", u - .026, u + .026, v0, v1, w0 - pad, w0, BLACK, "flr")
+            f.box("metal", u - .026, u + .026, v0, v1, w1, w1 + pad, BLACK, "flr")
+            # Small heraldic crown silhouette atop the inn sign frame.
+            for face_sign in (-1, 1):
+                _draw_hanging_quad(f, u + face_sign * .028, face_sign, sign_atlas.get_icon("crown"), cw, v1 + .19, .24, .16, BLACK)
+        f.box("paint", u - half_t, u + half_t, v0, v1, w0, w1, col, "flrtb")
+        # Crisp thin painted border frame around the face (never a solid filled inner block).
+        bdr = .024
+        for face_sign in (-1, 1):
+            uf = u + face_sign * (half_t + .002)
+            for a, b, c, d in ((w0 + .03, w1 - .03, v0 + .03, v0 + .03 + bdr),
+                               (w0 + .03, w1 - .03, v1 - .03 - bdr, v1 - .03),
+                               (w0 + .03, w0 + .03 + bdr, v0 + .03, v1 - .03),
+                               (w1 - .03 - bdr, w1 - .03, v0 + .03, v1 - .03)):
+                _hanging_face_poly(f, "paint", uf, face_sign, [(a, c), (b, c), (b, d), (a, d)], BLACK if shape == "inn" else trim)
+
+    # Resolve lettering entry (explicit hanging text or fallback to building's fascia name).
+    text_entry = None
+    if cfg.get("text"):
+        text_entry = sign_atlas.get_text(cfg["text"], cfg.get("font", 1))
+    elif fallback_sign is not None:
+        text_entry = fallback_sign
+    icon_name = cfg.get("icon")
+    icon_entry = sign_atlas.get_icon(icon_name) if (icon_name and icon_name != "royal_arms") else None
+
+    for face_sign in (-1, 1):
+        uf = u + face_sign * (half_t + .005)
+        if icon_name == "royal_arms":
+            _hanging_royal_arms(f, uf, face_sign, cw, v + h * .10, w, h)
+            if text_entry:
+                _draw_hanging_quad(f, uf + face_sign * .002, face_sign, text_entry, cw, v0 + h * .15, w * .82, h * .20, text_col)
+        elif icon_entry and text_entry:
+            _draw_hanging_quad(f, uf, face_sign, icon_entry, cw, v + h * .18, w * .52, h * .38, text_col)
+            _draw_hanging_quad(f, uf, face_sign, text_entry, cw, v - h * .22, w * .80, h * .30, text_col)
+        elif icon_entry:
+            _draw_hanging_quad(f, uf, face_sign, icon_entry, cw, v, w * .68, h * .68, text_col)
+        elif text_entry:
+            scale = cfg.get("text_scale", 1.0)
+            max_w = w * (.74 if shape == "round" else .80) * scale
+            max_h = h * (.46 if shape == "round" else .54) * scale
+            _draw_hanging_quad(f, uf, face_sign, text_entry, cw, v, min(max_w, w * .86), min(max_h, h * .76), text_col)
+
+    # Optional lower hanging sub-plaque (e.g. black-and-gold "HOTEL" beneath the Kings Arms sign).
+    if cfg.get("sub_text"):
+        sh = .20
+        sv1 = v0 - .10
+        sv0 = sv1 - sh
+        f.box("metal", u - .022, u + .022, sv0, sv1, w0 + .02, w1 - .02, BLACK, "flrtb")
+        for rw in (w0 + w * .22, w1 - w * .22):
+            f.box("metal", u - .010, u + .010, sv1, v0 - .04, rw - .010, rw + .010, BLACK, "flr")
+        sub_entry = sign_atlas.get_text(cfg["sub_text"], cfg.get("sub_font", 1))
+        for face_sign in (-1, 1):
+            _draw_hanging_quad(f, u + face_sign * .025, face_sign, sub_entry, cw, (sv0 + sv1) / 2, w * .82, sh * .72, cfg.get("sub_colour", GOLD))
 
 
 def _rainwater(f, u, v0, v1, hopper=True):
@@ -460,20 +622,81 @@ def _rainwater(f, u, v0, v1, hopper=True):
 
 
 def _diaper_bricks(f, width, v0, v1, openings):
-    """Flemish-bond dark vitrified headers across a warm red-brick facade."""
-    col = (.14, .15, .20)
-    dv, du = .24, .34
-    row = 0
-    v = v0 + .12
-    while v < v1 - .12:
-        offset = (du / 2) if row % 2 else 0.0
-        u = .12 + offset
-        while u < width - .16:
-            if not any(h[0] - .12 < u < h[1] + .12 and h[2] - .14 < v < h[3] + .26 for h in openings):
-                f.rect("brick_dark", u, u + .12, v, v + .068, .003, col)
-            u += du
-        v += dv
-        row += 1
+    """Flemish-bond blue-grey vitrified headers overlaid via the sign atlas in tiled wall strips."""
+    diaper = sign_atlas.get_diaper()
+    s0, t0, s1, t1 = diaper["uv"]
+    tile = diaper["tile"]
+    # Subtle slate-blue-grey close in luminance to warm red brick so the wall reads as a dense weave, not black dots.
+    col = (.105, .115, .145)
+    # Keep rubbed-brick window arches and keystones clean red brick.
+    expanded = [(h[0] - .05, h[1] + .05, h[2] - .04, h[3] + .24) for h in openings]
+    grid_u = [k * tile for k in range(1, int(width // tile) + 1) if 0 < k * tile < width]
+    grid_v = [k * tile for k in range(int(np.floor(v0 / tile)) + 1, int(np.floor(v1 / tile)) + 1) if v0 < k * tile < v1]
+    us = sorted({0.0, width, *grid_u, *(float(np.clip(x, 0.0, width)) for h in expanded for x in h[:2])})
+    vs = sorted({v0, v1, *grid_v, *(float(np.clip(y, v0, v1)) for h in expanded for y in h[2:4])})
+    for a, b in zip(us[:-1], us[1:]):
+        if b - a < 1e-3:
+            continue
+        iu = int(np.floor(((a + b) / 2) / tile))
+        u_base = iu * tile
+        su0 = s0 + (s1 - s0) * ((a - u_base) / tile)
+        su1 = s0 + (s1 - s0) * ((b - u_base) / tile)
+        start, cell_v = None, None
+        for c, d in zip(vs[:-1], vs[1:]):
+            if d - c < 1e-3:
+                continue
+            mu, mv = (a + b) / 2, (c + d) / 2
+            iv = int(np.floor(mv / tile))
+            open_ = any(h[0] < mu < h[1] and h[2] < mv < h[3] for h in expanded)
+            if (open_ or (cell_v is not None and iv != cell_v)) and start is not None:
+                v_base = cell_v * tile
+                tv0 = t0 + (t1 - t0) * ((start - v_base) / tile)
+                tv1 = t0 + (t1 - t0) * ((c - v_base) / tile)
+                f.rect("sign", a, b, start, c, .002, col, [(su0, tv0), (su1, tv0), (su1, tv1), (su0, tv1)])
+                start, cell_v = None, None
+            if not open_ and start is None:
+                start, cell_v = c, iv
+        if start is not None:
+            v_base = cell_v * tile
+            tv0 = t0 + (t1 - t0) * ((start - v_base) / tile)
+            tv1 = t0 + (t1 - t0) * ((v1 - v_base) / tile)
+            f.rect("sign", a, b, start, v1, .002, col, [(su0, tv0), (su1, tv0), (su1, tv1), (su0, tv1)])
+
+
+def _diaper_polygon(f, outline, cw_rect=None):
+    """Overlay tiled Flemish-bond headers onto a triangular pediment polygon, excluding any arched centre window."""
+    diaper = sign_atlas.get_diaper()
+    s0, t0, s1, t1 = diaper["uv"]
+    tile = diaper["tile"]
+    col = (.105, .115, .145)
+    shape = Polygon(outline)
+    if cw_rect:
+        cu0, cu1, _, cv1 = cw_rect
+        r = (cu1 - cu0) / 2 + .26
+        cx, sp = (cu0 + cu1) / 2, cv1 - (cu1 - cu0) / 2
+        arch_cut = Polygon([(cx + r * np.cos(t), sp + r * np.sin(t)) for t in np.linspace(0, np.pi, 15)] + [(cx - r, sp - 1.0), (cx + r, sp - 1.0)])
+        shape = shape.difference(arch_cut)
+    if shape.is_empty:
+        return
+    minx, miny, maxx, maxy = shape.bounds
+    for iu in range(int(np.floor(minx / tile)), int(np.floor(maxx / tile)) + 1):
+        for iv in range(int(np.floor(miny / tile)), int(np.floor(maxy / tile)) + 1):
+            u_base, v_base = iu * tile, iv * tile
+            piece = shape.intersection(shapely_box(u_base, v_base, u_base + tile, v_base + tile))
+            for g in (getattr(piece, "geoms", [piece]) if not piece.is_empty else ()):
+                if g.geom_type != "Polygon" or g.area < 1e-3:
+                    continue
+                pts = list(g.exterior.coords)[:-1]
+                if Polygon(pts).exterior.is_ccw is False:
+                    pts = pts[::-1]
+                c = np.asarray(pts, float)
+                t = earcut.triangulate_float64(c, np.array([len(c)], "u4")).reshape(-1, 3)
+                a, b, d = c[t[:, 0]], c[t[:, 1]], c[t[:, 2]]
+                back = (b[:, 0] - a[:, 0]) * (d[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (d[:, 0] - a[:, 0]) < 0
+                t[back] = t[back][:, [0, 2, 1]]
+                p = f.at(c[:, 0], c[:, 1], .002)
+                uv = np.column_stack([s0 + (s1 - s0) * ((c[:, 0] - u_base) / tile), t0 + (t1 - t0) * ((c[:, 1] - v_base) / tile)])
+                f.batch.add("sign", p, np.repeat(f.w[None], len(p), 0), uv, t, col)
 
 
 def _quoins(f, width, v0, v1, kind):
@@ -747,7 +970,7 @@ def _pediment_block(f, u0, u1, eaves, rise, style, open_bed=False, crest=False, 
         outline = [(u0, eaves), (u1, eaves), (mc, eaves + rise)]
     f.polygon(style.wall, outline, 0.0, style.tint)
     if style.diaper:
-        _diaper_bricks(f, u1, eaves, eaves + rise * .65, [(0, u0, 0, eaves + rise)] + ([cw_rect] if cw_rect else []))
+        _diaper_polygon(f, outline, cw_rect=cw_rect)
     # Raking cornice mouldings along both slopes.
     col = style.trim if style.wall == "stone" else (.55, .42, .35)
     for p, q in (((u0 - .08, eaves), (mc, eaves + rise + .04)), ((mc, eaves + rise + .04), (u1 + .08, eaves))):
@@ -926,7 +1149,7 @@ def front(batch, a, b, ground, eaves, ridge, deep, style, sign, seed, ends=(True
         hs = style.hanging_sign
         hu = hs.get("pos", .12) * width
         hv = hs.get("v", (shop_height + .55) if shop_height else 4.1)
-        _hanging_sign(f, hu, hv, hs)
+        _hanging_sign(f, hu, hv, hs, fallback_sign=sign)
 
     # Top of facade: parapet, pediment, gables, Dutch gables or eaves.
     if style.top == "parapet":

@@ -21,7 +21,7 @@ BRANDS = {  # paint, fascia, text
     "Mann Countrywide": (WHITE, (.012, .028, .15), WHITE), "Masella Coupe": (WHITE, BLACK, WHITE), "Chandlers": (CREAM, CREAM, (.02, .04, .08)),
 }
 
-KINGS_BRICK = dict(wall="brick_red", tint=(.90, .68, .58), diaper=True, floors=2, window="sash", lintel="keystone", top="parapet", string=True)
+KINGS_BRICK = dict(wall="brick_red", tint=(.90, .68, .58), diaper=True, floors=2, window="sash", lintel="keystone", top="parapet", string=True, sign_edge=9)
 ARTISAN_1663 = dict(wall="brick_old", tint=(1.04, .82, .70), floors=2, bays=2, window="leaded", size=(1.95, 1.30), lintel="none",
                     top="parapet", roof="tiles", string=True, cornice="dentil", panels="oval", hopper=True, chimneys=1)
 
@@ -30,7 +30,7 @@ KNOWN = {
     # --- Group 1: Kings Arms and eastern High Street (s = 215-345 m) ---
     403735987: dict(wall="brick_red", tint=(.94, .82, .76), floors=2, bays=3, window="sash", size=(1.05, 1.48), lintel="stone", top="eaves", roof="tiles",
                     shop=dict(paint=ROYAL_BLUE, fascia=ROYAL_BLUE, text=WHITE, sill=.48, pane=2.0, arched=True, door=.5, transom=False),
-                    hanging_sign=dict(pos=.06, v=3.7, size=(.48, .56), colour=ROYAL_BLUE, trim=(.88, .72, .08)), chimneys=1),
+                    hanging_sign=dict(pos=.06, v=3.7, size=(.48, .56), colour=ROYAL_BLUE, trim=WHITE, text="CORAL", font=2), chimneys=1),
     403694936: dict(**KINGS_BRICK, bays=4, size=(1.05, 1.52), shop=None, chimneys=1),
     403703569: dict(wall="render", tint=(.95, .94, .90), floors=1, bays=2, window="leaded", size=(1.85, 1.25), lintel="none", timber=True,
                     top="gable", gables=2, roof="tiles", chimneys=1,
@@ -39,12 +39,12 @@ KNOWN = {
                     shop=dict(paint=WHITE, fascia=WHITE, text=DARK_TEXT, sill=.46, pane=1.3, door=.85), chimneys=0),
     403703575: dict(wall="brick_old", tint=(.96, .86, .80), floors=1, bays=2, window="sash", size=(.96, 1.44), lintel="arch", top="eaves", roof="tiles", cornice="dentil", hopper=True,
                     shop=dict(paint=WHITE, fascia=(.82, .82, .78), text=(.008, .14, .035), sill=.46, pane=1.4, door=.5),
-                    hanging_sign=dict(pos=.42, v=5.4, size=(.44, .54), colour=WHITE, trim=(.01, .16, .04)), chimneys=0),
+                    hanging_sign=dict(pos=.42, v=5.4, size=(.44, .54), colour=WHITE, trim=(.01, .16, .04), text="Oxfam", font=2), chimneys=0),
     403703574: dict(wall="render", tint=(.93, .91, .84), floors=1, bays=2, window="casement", size=(1.55, 1.15), lintel="none", top="parapet", roof="tiles",
                     shop=dict(paint=(.03, .08, .09), fascia=(.04, .11, .12), text=WHITE, sill=.42, pane=1.8, door=.75), chimneys=0),
     403703573: dict(wall="brick_red", tint=(.94, .82, .76), floors=2, bays=2, window="sash", size=(1.05, 1.50), lintel="arch", top="parapet", roof="tiles", chimneys=1,
                     shop=dict(paint=RACING_GREEN, fascia=CREAM, text=RACING_GREEN, sill=.48, pane=1.5, door=.2),
-                    hanging_sign=dict(pos=.35, v=4.7, size=(.50, .75), colour=(.16, .11, .07), trim=GOLD)),
+                    hanging_sign=dict(pos=.35, v=4.7, size=(.50, .75), colour=(.16, .11, .07), trim=GOLD, text="Samaritans", font=1)),
     598645780: dict(wall="render", tint=(.95, .95, .92), floors=1, bays=1, window="leaded", size=(1.75, 1.22), lintel="none", top="gable", gables=1, roof="tiles", chimneys=0,
                     shop=dict(paint=CREAM, fascia=CREAM, text=(.02, .04, .08), sill=.44, pane=1.1, door=.5, transom=True)),
     598649097: dict(wall="render", tint=(.95, .95, .92), floors=1, bays=2, window="sash", size=(1.05, 1.45), lintel="none", top="eaves", roof="tiles", chimneys=1,
@@ -56,24 +56,24 @@ KNOWN = {
                     shop=dict(paint=WHITE, stall_colour=ROYAL_BLUE, fascia=WHITE, text=ROYAL_BLUE, sill=.48, pane=1.8, double=True, door=.5)),
     403701172: dict(wall="render", tint=(.96, .95, .92), floors=1, bays=2, window="sash", size=(.92, 1.35), lintel="none", top="eaves", roof="tiles", chimneys=1,
                     shop=dict(paint=WHITE, fascia=BLACK, text=WHITE, sill=.44, pane=1.2, splayed=True, door=.18),
-                    hanging_sign=dict(pos=.62, v=4.4, size=(.55, .55), colour=CHARCOAL, trim=WHITE)),
+                    hanging_sign=dict(pos=.62, v=4.4, size=(.55, .55), colour=CHARCOAL, trim=WHITE, text="M", font=5, text_scale=1.35)),
     403735976: dict(wall="brick_red", tint=(.96, .82, .76), floors=1, bays=2, window="sash", size=(.88, 1.50), lintel="arch", top="dutch", gables=1, roof="tiles", chimneys=0,
                     shop=dict(paint=CHARCOAL, fascia=CHARCOAL, text=CREAM, sill=.48, pane=1.4, door=.18)),
     403735977: dict(wall="brick_red", tint=(.94, .82, .76), floors=1, bays=5, window="casement", size=(1.10, 1.55), trim=RACING_GREEN, lintel="shaped",
                     top="gable", gables=3, gable_timber=True, gable_window="wide", roof="tiles", chimneys=0,
                     band=dict(wall="render", tint=(.95, .94, .90), v0=3.45, v1=5.45),
                     shop=dict(paint=WHITE, fascia=RACING_GREEN, text=(.88, .36, .05), sill=.40, pane=1.8, double=True, door=.48),
-                    hanging_sign=dict(pos=.34, v=5.6, size=(.75, .62), colour=RACING_GREEN, trim=(.88, .36, .05))),
+                    hanging_sign=dict(pos=.34, v=5.6, size=(.75, .62), colour=RACING_GREEN, trim=(.88, .36, .05), text="Robert\nDyas", font=1, scroll=True)),
     403735978: dict(wall="brick_old", tint=(.95, .84, .78), floors=1, bays=2, window="sash", size=(1.05, 1.50), lintel="arch", top="eaves", roof="slate", cornice="dentil", chimneys=1,
                     shop=dict(paint=ROYAL_BLUE, fascia=ROYAL_BLUE, text=WHITE, sill=.46, pane=1.8, door=.36)),
     403735975: dict(wall="brick_dark", tint=(.96, .86, .82), floors=1, bays=2, window="sash", size=(.95, 1.48), lintel="arch", top="eaves", roof="slate", cornice="brackets", chimneys=1,
                     shop=dict(paint=WHITE, fascia=WHITE, text=DARK_TEXT, sill=.46, pane=1.1, door=.2)),
     403735974: dict(wall="brick_dark", tint=(.96, .86, .82), floors=1, bays=2, window="sash", size=(.95, 1.48), lintel="arch", top="eaves", roof="slate", cornice="brackets", chimneys=1,
                     shop=dict(paint=BLACK, fascia=BLACK, text=CREAM, sill=.48, pane=1.1, door=.85),
-                    hanging_sign=dict(pos=.78, v=4.7, size=(.44, .56), colour=(.16, .11, .07), trim=GOLD)),
+                    hanging_sign=dict(pos=.78, v=4.7, size=(.44, .56), colour=(.16, .11, .07), trim=GOLD, text="Mefone", font=4)),
     403735973: dict(wall="brick_dark", tint=(.96, .86, .82), floors=1, bays=2, window="sash", size=(1.02, 1.52), lintel="arch", top="eaves", roof="slate", cornice="brackets", chimneys=1,
                     shop=dict(paint=WHITE, fascia=WHITE, text=(.008, .028, .16), sill=.36, pane=1.6, door=.5),
-                    hanging_sign=dict(pos=.08, v=4.4, size=(.52, .52), colour=WHITE, trim=(.01, .04, .22))),
+                    hanging_sign=dict(pos=.08, v=4.4, size=(.52, .52), colour=WHITE, trim=(.01, .04, .22), text="OPTICIANS", icon="spectacles", font=4)),
     403735972: dict(wall="brick_dark", tint=(.96, .86, .82), floors=1, bays=3, window="sash", size=(1.02, 1.50), lintel="arch", top="eaves", roof="slate", cornice="brackets",
                     arch=dict(pos=.10, width=2.1, height=3.2, round=True), shop_span=(.22, .99), chimneys=1),
     403735971: dict(wall="brick_red", tint=(.95, .84, .80), floors=1, bays=2, window="sash", size=(.95, 1.48), lintel="arch", top="eaves", roof="slate", chimneys=1,
@@ -81,7 +81,7 @@ KNOWN = {
                     awning=dict(kind="canvas", colour=RACING_GREEN, reach=1.05)),
     403735970: dict(wall="brick_red", tint=(.95, .84, .80), floors=1, bays=2, window="sash", size=(1.00, 1.50), lintel="arch", top="eaves", roof="slate", chimneys=1,
                     shop=dict(paint=WHITE, fascia=(.012, .028, .15), text=WHITE, sill=.42, pane=1.6, door=.85),
-                    hanging_sign=dict(pos=.76, v=4.3, size=(.48, .58), colour=(.012, .028, .15), trim=WHITE)),
+                    hanging_sign=dict(pos=.76, v=4.3, size=(.48, .58), colour=(.012, .028, .15), trim=WHITE, text="MANN", font=4)),
     403735969: dict(wall="brick_red", tint=(.95, .84, .80), floors=1, bays=3, window="sash", size=(1.02, 1.50), lintel="arch", top="eaves", roof="slate", chimneys=2,
                     shop=dict(paint=DEEP_RED, fascia=DEEP_RED, text=WHITE, sill=.44, pane=1.6, door=.5)),
     403735968: dict(wall="brick_red", tint=(.95, .84, .80), floors=1, bays=3, window="sash", size=(1.02, 1.50), lintel="arch", top="eaves", roof="slate", chimneys=2),
@@ -94,7 +94,7 @@ KNOWN = {
     403694910: dict(wall="brick_red", tint=(.96, .80, .72), floors=2, bays=4, window="sash", size=(1.05, 1.50), lintel="arch", top="parapet",
                     tile_hung=1, quoins="brick", roof="tiles", chimneys=1,
                     shop=dict(paint=BLACK, fascia=BLACK, text=WHITE, sill=.46, pane=1.8, door=.5),
-                    hanging_sign=dict(pos=.08, v=4.1, size=(.52, .56), colour=BLACK, trim=WHITE)),
+                    hanging_sign=dict(pos=.08, v=4.1, size=(.52, .56), colour=BLACK, trim=WHITE, text="Waterstones", icon="book", font=5)),
     403735917: dict(wall="brick_old", tint=(.96, .84, .76), floors=1, bays=1, window="sash", size=(1.45, 1.15), lintel="arch", top="parapet", roof="tiles", chimneys=0,
                     shop=dict(paint=CHARCOAL, fascia=WHITE, text=DARK_TEXT, sill=.46, pane=1.6, door=.18)),
     403735918: dict(**ARTISAN_1663,
@@ -107,7 +107,7 @@ KNOWN = {
     403735949: dict(wall="render", tint=(.80, .75, .64), floors=1, bays=4, window="sash2", size=(1.08, 1.85), lintel="cornice",
                     top="parapet", cornice="balustrade", panels="pilasters", roof="slate", shop=None, chimneys=0,
                     ground_piers=dict(kind="bank"),
-                    hanging_sign=dict(pos=.04, v=5.2, size=(.64, .78), colour=(.01, .05, .20), trim=(.01, .12, .05), scroll=True)),
+                    hanging_sign=dict(pos=.04, v=5.2, size=(.64, .78), colour=(.008, .075, .04), trim=GOLD, text="LLOYDS\nBANK", icon="shield", font=5, scroll=True)),
     403735943: dict(wall="render", tint=(.92, .90, .86), floors=1, bays=2, window="oriel", size=(1.95, 1.35), trim=CHARCOAL, lintel="none", top="eaves", roof="tiles", chimneys=1,
                     shop=dict(paint=WHITE, fascia=(.008, .10, .035), text=WHITE, sill=.42, pane=1.8, door=.5)),
     403735942: dict(wall="brick_old", tint=(.96, .80, .72), floors=2, bays=4, window="sash", size=(1.10, 1.60), lintel="arch",
@@ -119,10 +119,10 @@ KNOWN = {
                     shop=dict(paint=(.10, .07, .05), fascia=(.10, .07, .05), text=CREAM, sill=.48, pane=1.3, door=.5)),
     403735939: dict(wall="brick_old", tint=(.96, .82, .74), floors=2, bays=1, window="sash", size=(1.02, 1.48), lintel="arch", top="parapet", roof="tiles", chimneys=0,
                     shop=dict(paint=WHITE, fascia=WHITE, text=RACING_GREEN, sill=.46, pane=1.4, door=.18),
-                    hanging_sign=dict(pos=.22, v=4.1, size=(.56, .46), colour=RACING_GREEN, trim=WHITE)),
+                    hanging_sign=dict(pos=.22, v=4.1, size=(.56, .46), colour=RACING_GREEN, trim=WHITE, text="iSpy", icon="spectacles", font=2)),
     403735938: dict(wall="brick_old", tint=(.95, .82, .74), floors=1, bays=5, window="sash", size=(1.04, 1.65), lintel="arch", top="parapet", roof="slate", chimneys=0,
                     shop=dict(paint=CHARCOAL, fascia=CHARCOAL, text=WHITE, sill=.44, pane=1.5, splayed=True, double=True, door=.5, transom=True),
-                    hanging_sign=dict(pos=.86, v=4.6, size=(.68, .72), colour=CHARCOAL, trim=WHITE)),
+                    hanging_sign=dict(pos=.86, v=4.6, size=(.68, .72), colour=CHARCOAL, trim=WHITE, text="M&Co.", font=6)),
     403694911: dict(wall="brick_old", tint=(.98, .82, .74), floors=2, bays=3, window="sash", size=(1.05, 1.52), lintel="arch", top="eaves", cornice="dentil", roof="slate", chimneys=1,
                     shop=dict(paint=WHITE, fascia=(.68, .68, .70), text=(.30, .01, .10), sill=.36, pane=2.0, double=True, door=.5, transom=False)),
     1016231486: dict(wall="brick_old", tint=(.98, .82, .74), floors=2, bays=1, window="sash", size=(1.05, 1.52), lintel="arch", top="eaves", cornice="dentil", roof="slate", chimneys=0,
@@ -142,11 +142,11 @@ KNOWN = {
     403735937: dict(wall="render", tint=(.95, .94, .90), floors=1, bays=2, window="leaded", size=(1.85, 1.25), lintel="none", timber=True,
                     top="gable", gables=2, roof="tiles", chimneys=1,
                     shop=dict(paint=(.06, .045, .035), stall_colour=(.46, .42, .32), fascia=(.06, .045, .035), text=WHITE, sill=.74, pane=.95, door=.82),
-                    hanging_sign=dict(pos=.86, v=4.1, size=(.48, .48), colour=BLACK, trim=(.42, .02, .04))),
+                    hanging_sign=dict(pos=.86, v=4.1, size=(.52, .52), shape="round", colour=BLACK, trim=WHITE, text="NatWest", font=4)),
     403735935: dict(wall="brick_red", tint=(.96, .82, .74), floors=1, bays=2, window="sash2", size=(1.04, 1.52), lintel="none",
                     top="eaves", roof="slate", dormers=2, chimneys=1,
                     shop=dict(paint=CREAM, fascia=WHITE, text=(.35, .10, .04), sill=.40, pane=1.6, double=True, door=.5),
-                    hanging_sign=dict(pos=.78, v=3.7, size=(.58, .66), colour=WHITE, trim=(.35, .10, .04))),
+                    hanging_sign=dict(pos=.78, v=3.7, size=(.58, .66), colour=WHITE, trim=(.35, .10, .04), text="CAFE", icon="cup", font=1)),
 
     # --- Existing western landmarks already matched ---
     403694864: dict(wall="brick_old", floors=1, bays=4, lintel="keystone", shop=None),
@@ -161,7 +161,8 @@ KNOWN_EDGES = {
     (403694936, 6): dict(**KINGS_BRICK, bays=1, size=(1.15, 1.55), shop=None, chimneys=0,
                          arch=dict(pos=.5, width=2.85, height=3.35, round=True, piers=CREAM, pier_w=.52, crest=True, gates=True, lantern=True)),
     (403694936, 8): dict(**KINGS_BRICK, bays=4, size=(1.05, 1.55), shop=None, chimneys=1, hopper=True,
-                         hanging_sign=dict(pos=.84, v=4.15, size=(.72, .92), colour=(.05, .12, .28), trim=GOLD, scroll=True)),
+                         hanging_sign=dict(pos=.84, v=4.25, size=(.72, .96), shape="inn", colour=(.42, .28, .10), trim=GOLD,
+                                           text="KINGS ARMS\n& ROYAL HOTEL", text_colour=CREAM, font=1, icon="royal_arms", sub_text="HOTEL", scroll=True)),
     (403694936, 9): dict(**KINGS_BRICK, bays=7, size=(1.02, 1.48), chimneys=1, hopper=True,
                          pediment=dict(u0=0.0, u1=5 / 7, rise=1.65, open_bed=True, crest=True),
                          centre_window=dict(pos=2.5 / 7, width=1.42, extend=.46, porch=True, balcony=True),
@@ -183,7 +184,7 @@ KNOWN_EDGES = {
     (381832532, 18): dict(wall="brick_red", tint=(.96, .84, .78), floors=2, bays=3, window="sash", size=(1.08, 1.60), lintel="arch", top="parapet", quoins="brick", string=True, roof="slate", chimneys=1,
                           shop=dict(paint=WHITE, fascia=WHITE, text=(.02, .05, .20), sill=.44, pane=1.8, door=.45, trade="clothes"),
                           awning=dict(kind="canvas", colour=CREAM, reach=1.05),
-                          hanging_sign=dict(pos=.56, v=5.0, size=(.52, .62), colour=CREAM, trim=DARK_TEXT)),
+                          hanging_sign=dict(pos=.56, v=5.0, size=(.54, .66), shape="shaped", colour=CREAM, trim=DARK_TEXT, text="Robert\nCarder", icon="shoe", font=5, scroll=True)),
     # WHSmith (403735923): east 1663 two-Dutch-gable arcade (edge 10) vs west 3-storey red-brick WHSmith fascia (edge 8).
     (403735923, 10): dict(wall="brick_old", tint=(1.04, .82, .70), floors=1, bays=2, window="leaded", size=(2.25, 1.32), lintel="none",
                           top="dutch", gables=2, string=True, cornice="dentil", panels="arches", hopper=True, roof="tiles", chimneys=1,
@@ -194,7 +195,7 @@ KNOWN_EDGES = {
     # East corner of Moss Lane (403735922): Clarke Gammon Wellers (edge 1) + Solaris (edge 2).
     (403735922, 1): dict(wall="brick_red", tint=(.98, .82, .74), floors=2, bays=2, window="sash", size=(1.05, 1.55), lintel="arch", top="eaves", cornice="dentil", roof="tiles", chimneys=1,
                          shop=dict(paint=(.12, .07, .04), fascia=CREAM, text=(.06, .04, .02), sill=.44, pane=1.5, door=.8, trade="estate_agent"),
-                         hanging_sign=dict(pos=.42, v=4.8, size=(.48, .58), colour=CREAM, trim=(.12, .07, .04))),
+                         hanging_sign=dict(pos=.42, v=4.8, size=(.48, .58), colour=CREAM, trim=(.12, .07, .04), text="CLARKE\nGAMMON", icon="house", font=5)),
     (403735922, 2): dict(wall="brick_red", tint=(.98, .82, .74), floors=2, bays=1, window="sash", size=(1.05, 1.55), lintel="arch", top="eaves", cornice="dentil", roof="tiles", chimneys=0,
                          shop=dict(paint=ROYAL_BLUE, fascia=WHITE, text=ROYAL_BLUE, sill=.44, pane=1.5, door=.5, trade="beauty")),
     # Boots (403694894): red-brick corner annex on Moss Lane (edge 6) + main white roughcast facade (edge 4).
@@ -252,7 +253,7 @@ def choose(front):
             s.shop = merged
         else:
             setattr(s, key, value)
-    if s.top in ("gable", "dutch"):
+    if s.top in ("gable", "dutch", "parapet", "pediment") and "dormers" not in spec:
         s.dormers = 0
     if s.top != "eaves" and s.dormers:
         raise ValueError("dormers need an eaves roof")
