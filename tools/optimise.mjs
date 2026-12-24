@@ -23,8 +23,8 @@ for (const mesh of doc.getRoot().listMeshes()) {
       const positions = new Float32Array(prim.getAttribute('POSITION').getArray());
       const normals = new Float32Array(prim.getAttribute('NORMAL').getArray());
       const far = mesh.getName().endsWith('_far');
-      const limit = far ? Number(farArg) : coarse.has(prim.getMaterial()?.getName()) ? error * 12 : error;
-      const care = far ? 0.002 : 0.005; // How much a change in surface angle counts, in metres.
+      const limit = far ? Number(farArg) : coarse.has(prim.getMaterial()?.getName()) ? error * 30 : error;
+      const care = far ? 0.002 : 0.009; // How much a change in surface angle counts, in metres.
       const [kept] = MeshoptSimplifier.simplifyWithAttributes(indices, positions, 3, normals, 3, [care, care, care], null, 0, limit, ['ErrorAbsolute']);
       prim.getIndices().setArray(new Uint32Array(kept));
     }

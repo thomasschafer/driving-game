@@ -75,9 +75,17 @@ def assemble(cell):
     slash = np.array([(nose_at(y, z) + .001, y, z) for y, z in zip(np.linspace(-.262, .205, 14), np.linspace(.712, .880, 14))])
     for part in (slash[:6], slash[8:]):
         add("chrome", P.tube(part, .0055, 8))
-    # Wiper: a pivot low on the right of the window with its arm lying along the bottom edge.
-    arm = P.extrude(P.Polygon([(-.05, -.020), (.02, -.024), (.44, -.004), (.44, .012), (.02, .024), (-.05, .022)]), .022)
-    add("trim", P.moved(P.flat(arm), P.frame((0, -1, -.03), (.50, 0, 1), (-2.507, .02, 1.292))))
+    # Wiper: an arm from a pivot low on the window, curving out to a slim blade that rests on the glass.
+    def glass_at(y, z, lift):
+        lo, hi = -2.7, -1.9
+        for _ in range(40):
+            mid = (lo + hi) / 2
+            lo, hi = (lo, mid) if body(np.array([mid]), np.array([y]), np.array([z]))[0] < 0 else (mid, hi)
+        return np.array([lo - lift, y, z])
+
+    add("wiper", P.tube([glass_at(-y, 1.268 + .030 * y, .016 + .016 * np.sin(min(y / .30, 1) * np.pi)) for y in np.linspace(-.02, .30, 12)], .0085, 8))
+    add("wiper", P.tube([glass_at(-y, 1.283 + .012 * y, .009) for y in np.linspace(.04, .43, 16)], .0055, 6))
+    add("wiper", P.moved(P.box((0, 0, 0), (.040, .060, .044), .016), P.frame((1, 0, 0), (0, 1, 0), glass_at(0, 1.268, .012))))
     for sign in (1, -1):
         x = np.linspace(.10, -2.05, 50)
         rise = np.minimum(1, np.minimum(.10 - x, x + 2.05) / .10) ** .5
@@ -111,7 +119,7 @@ def main():
         raw = ROOT / "out" / "ex90_raw.glb"
         glb.write(raw, [dict(name="body", parts=pack(car)), dict(name="wheel", parts=pack(wheel))], {n: dict(pbrMetallicRoughness=dict(baseColorFactor=[.5, .5, .5, 1])) for n in names})
         (ROOT / "public" / "assets").mkdir(parents=True, exist_ok=True)
-        for name, error, coarse in (("ex90", ".0005", "lining,cloth,trim,mirror,gap"), ("ex90-lite", ".0011", "lining,cloth,trim,mirror,gap")):
+        for name, error, coarse in (("ex90", ".0003", "lining,cloth,mirror,gap,trim"), ("ex90-lite", ".0008", "lining,cloth,mirror,gap,trim")):
             subprocess.run(["node", ROOT / "tools" / "optimise.mjs", raw, ROOT / "public" / "assets" / f"{name}.glb", error, coarse], check=True)
     print({k: len(v[2]) for k, v in car.items()}, sum(len(v[2]) for v in car.values()), "wheel", sum(len(v[2]) for v in wheel.values()))
 
