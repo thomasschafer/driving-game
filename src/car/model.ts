@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
-import { float, mix, mx_noise_float, normalView, positionLocal, positionViewDirection, pmremTexture, uniform, vec3 } from 'three/tsl';
+import { float, mix, mx_noise_float, normalView, positionLocal, positionViewDirection, pmremTexture, uniform, uv, vec2, vec3 } from 'three/tsl';
 import type { Assets } from '../assets';
+import { DETAIL_LAYER } from '../render/layers';
 import type { CarSpec } from './spec';
 import type { Vehicle } from './vehicle';
 
@@ -50,10 +51,26 @@ export class CarModel {
   readonly root = new THREE.Group();
   private readonly body = new THREE.Group();
   private readonly wheels: { steer: THREE.Group; spin: THREE.Object3D; index: number }[] = [];
+  private readonly shade: THREE.Mesh;
   private readonly brake = uniform(TAIL_LEVEL);
 
   private constructor(private readonly spec: CarSpec) {
-    this.root.add(this.body);
+    this.shade = CarModel.underside(spec);
+    this.root.add(this.body, this.shade);
+    this.shade.layers.set(DETAIL_LAYER);
+  }
+
+  /** The sky is hidden from the road under the car, which the live shadows (sunlight only) don't show. */
+  private static underside(spec: CarSpec): THREE.Mesh {
+    const reach = 0.9;
+    const [length, width] = [spec.length + reach * 2, spec.width + reach * 2];
+    const material = new THREE.MeshBasicNodeMaterial({ color: 0x000000, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    const at = uv().sub(0.5).abs().mul(vec2(length, width));
+    const outside = at.sub(vec2(spec.length / 2 - 0.35, spec.width / 2 - 0.3)).max(0).length();
+    material.opacityNode = outside.div(reach + 0.3).oneMinus().max(0).pow(2.2).mul(0.86);
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(length, width).rotateX(-Math.PI / 2), material);
+    mesh.position.set(spec.cgToFront - spec.wheelbase / 2 - 0.1, 0.02, 0);
+    return mesh;
   }
 
   static async load(assets: Assets, file: string, spec: CarSpec, environment: THREE.Texture): Promise<CarModel> {
@@ -92,6 +109,10 @@ export class CarModel {
     this.root.position.set(vehicle.x, vehicle.z, -vehicle.y);
     this.root.rotation.y = vehicle.heading;
     this.body.rotation.set(-vehicle.roll, 0, vehicle.pitch);
+    // Lie flat on whatever the wheels are standing on.
+    const [fl, fr, rl, rr] = vehicle.wheels.map((w, i) => w.travel + (i < 2 ? spec.cgToFront : spec.cgToFront - spec.wheelbase) * vehicle.pitch + ((i % 2 === 0 ? 1 : -1) * spec.track * vehicle.roll) / 2) as [number, number, number, number];
+    this.shade.position.y = (fl + fr + rl + rr) / 4 + 0.02;
+    this.shade.rotation.set(-(fl + rl - fr - rr) / 2 / spec.track, 0, (fl + fr - rl - rr) / 2 / spec.wheelbase);
     this.brake.value += ((braking ? BRAKE_LEVEL : TAIL_LEVEL) - this.brake.value) * 0.35;
     for (const { steer, spin, index } of this.wheels) {
       const front = index < 2;

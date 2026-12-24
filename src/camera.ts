@@ -22,6 +22,20 @@ export class ChaseCamera {
     this.camera.layers.enable(DETAIL_LAYER);
   }
 
+  /** Hold the camera at a point relative to the car, looking at another, for inspecting things. */
+  pin(eye: readonly number[], target: readonly number[], fov: number): void {
+    const v = this.vehicle;
+    const place = ([ahead = 0, side = 0, up = 0]: readonly number[]) => new THREE.Vector3(
+      v.x + ahead * Math.cos(v.heading) - side * Math.sin(v.heading),
+      v.z + up,
+      -(v.y + ahead * Math.sin(v.heading) + side * Math.cos(v.heading)),
+    );
+    this.camera.position.copy(place(eye));
+    this.camera.lookAt(place(target));
+    this.camera.fov = fov;
+    this.camera.updateProjectionMatrix();
+  }
+
   snap(): void {
     this.yaw = this.vehicle.heading;
     this.height = this.vehicle.z;

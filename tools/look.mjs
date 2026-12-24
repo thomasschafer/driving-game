@@ -1,0 +1,14 @@
+// Look at anything from anywhere: node tools/look.mjs OUT.png METRES 'back,side,up' 'ahead,side,up' [lens in degrees] [WxH]
+// Both points are metres relative to the car: ahead is positive, side is positive to its left.
+import { chromium } from 'playwright';
+
+const [out, at, eye, target, fov = '40', size = '1512x850'] = process.argv.slice(2);
+const [width, height] = size.split('x').map(Number);
+const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
+page.on('console', (m) => m.type() === 'error' && console.log('error', m.text().slice(0, 300)));
+await page.goto(`http://localhost:5173/?still&ratio=${process.env.RATIO ?? 1}&s=${at}&eye=${eye}&target=${target}&fov=${fov}`);
+await page.waitForFunction(() => Number(document.documentElement.dataset.frames) > 50, null, { timeout: 90000 });
+await page.evaluate(() => { for (const id of ['hud', 'help', 'credits']) document.getElementById(id).style.display = 'none'; });
+await page.screenshot({ path: out });
+await browser.close();

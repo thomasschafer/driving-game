@@ -110,6 +110,8 @@ async function start(): Promise<void> {
   setTimeout(() => (help.style.opacity = '0'), 8000);
 
   const frozen = params.has('still');
+  const triple = (name: string) => (params.get(name) ?? '').split(',').map(Number);
+  const pinned = import.meta.env.DEV && params.has('eye') ? ([triple('eye'), triple('target'), Number(params.get('fov') ?? 40)] as const) : undefined;
   let last = performance.now();
   report(`ready: ${innerWidth}x${innerHeight} at ratio ${ratio}, shaders ${Math.round(last - preparing)} ms`);
   setTimeout(() => report(`after 15 s: ${(frames / 15).toFixed(0)} fps, ratio ${ratio.toFixed(2)}`), 15000);
@@ -123,7 +125,8 @@ async function start(): Promise<void> {
     if (!frozen) adaptive.frame(dt);
     if (!frozen) vehicle.update(dt, controls);
     audio.update(vehicle, controls.throttle);
-    chase.update(frozen ? 0 : dt);
+    if (pinned) chase.pin(...pinned);
+    else chase.update(frozen ? 0 : dt);
     model.update(vehicle, controls.brake > 0.02 && !vehicle.reversing);
     sun.update();
     for (const part of [street, trees, parked]) part.update(chase.camera.position);

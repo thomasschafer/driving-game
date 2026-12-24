@@ -9,32 +9,46 @@ from scipy import ndimage
 
 import glb
 
-GREENS = [(74, 98, 38), (88, 112, 44), (62, 88, 34), (102, 122, 52), (80, 104, 48)]
+GREENS = [(78, 98, 40), (90, 108, 46), (66, 86, 36), (104, 118, 54), (84, 102, 50)]
 
 
-def leaf_texture(path, size=512, seed=3):
-    """A spray of leaves on twigs, with colour bled outwards so that mipmaps have no dark fringe."""
-    rng, k = random.Random(seed), 4
-    image = Image.new("RGBA", (size * k, size * k), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(image)
+def leaf_texture(path, size=1024, seed=5):
+    """A spray of separate leaves on twigs, with colour bled outwards so that mipmaps have no dark fringe."""
+    rng, k = random.Random(seed), 3
     s = size * k
-    for _ in range(9):
-        a, r = rng.uniform(0, 2 * np.pi), rng.uniform(.25, .46) * s
-        x0, y0, x1, y1 = s / 2, s / 2, s / 2 + r * np.cos(a), s / 2 + r * np.sin(a)
-        draw.line((x0, y0, x1, y1), fill=(66, 52, 36, 255), width=int(s * .006))
-        for t in np.linspace(.15, 1, 13):
-            x, y = x0 + (x1 - x0) * t, y0 + (y1 - y0) * t
-            for side in (-1, 1):
-                b = a + side * rng.uniform(.5, 1.3)
-                long, wide = s * rng.uniform(.055, .085), s * rng.uniform(.020, .030)
-                c = np.array(rng.choice(GREENS)) * rng.uniform(.75, 1.2)
-                along, across = np.array([np.cos(b), np.sin(b)]), np.array([-np.sin(b), np.cos(b)])
-                u = np.linspace(0, 1, 9)
-                w = wide * np.sin(np.pi * u ** .8)
-                pts = [tuple(np.array([x, y]) + along * long * i + across * j) for i, j in zip(u, w)] + [tuple(np.array([x, y]) + along * long * i - across * j) for i, j in zip(u[::-1], w[::-1])]
-                draw.polygon(pts, fill=(*np.clip(c, 0, 255).astype(int), 255))
-                tip = np.array([x, y]) + along * long * .9
-                draw.line((x, y, *tip), fill=(*np.clip(c * 1.25, 0, 255).astype(int), 255), width=int(s * .0025))
+    image = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    middle, placed = np.array([s / 2, s / 2]), []
+
+    def leaf(at, angle, scale):
+        long, wide = s * .092 * scale, s * .033 * scale
+        along, across = np.array([np.cos(angle), np.sin(angle)]), np.array([-np.sin(angle), np.cos(angle)])
+        centre = at + along * long * .6
+        if any(np.hypot(*(centre - c)) < s * .043 for c in placed) or np.abs(centre - middle).max() > s * .455:
+            return
+        placed.append(centre)
+        base = np.array(rng.choice(GREENS)) * rng.uniform(.78, 1.18)
+        stalk = at + along * long * .12
+        draw.line((*at, *stalk), fill=(96, 104, 56, 255), width=int(s * .003))
+        u = np.linspace(0, 1, 15)
+        half = wide * np.sin(np.pi * u ** .72) ** .85 * (1 + .05 * np.sin(u * 60))
+        bend = along * long * .88 * u[:, None] + across * (np.sin(u * np.pi) * long * rng.uniform(-.07, .07))[:, None]
+        rib = stalk + bend
+        for side, light in ((1, 1.08), (-1, .86)):
+            edge = rib + across * (half * side)[:, None]
+            draw.polygon([tuple(p) for p in (*rib, *edge[::-1])], fill=(*np.clip(base * light, 0, 255).astype(int), 255))
+            for t in range(3, 13, 2):
+                draw.line((*rib[t], *(rib[t] + (edge[min(t + 2, 14)] - rib[t]) * .85)), fill=(*np.clip(base * light * 1.12, 0, 255).astype(int), 255), width=max(1, int(s * .0011)))
+        draw.line([tuple(p) for p in rib], fill=(*np.clip(base * 1.35, 0, 255).astype(int), 255), width=int(s * .0022))
+
+    for t in range(7):
+        a = t * 2 * np.pi / 7 + rng.uniform(-.25, .25)
+        end = middle + np.array([np.cos(a), np.sin(a)]) * s * rng.uniform(.30, .40)
+        draw.line((*middle, *end), fill=(78, 64, 44, 255), width=int(s * .004))
+        for i, f in enumerate(np.linspace(.22, 1, 8)):
+            at = middle + (end - middle) * f
+            leaf(at, a + (1 if i % 2 else -1) * rng.uniform(.55, 1.15), rng.uniform(.8, 1.12))
+        leaf(end, a, 1.05)
     image = image.resize((size, size), Image.LANCZOS)
     rgb, alpha = np.asarray(image.convert("RGB")).astype("f4"), np.asarray(image)[..., 3:].astype("f4") / 255
     spread, weight = rgb * alpha, alpha.copy()
@@ -87,7 +101,7 @@ def tree(seed, cards, card, limbs=True):
         c, r = centres[k % len(centres)]
         d = rng.normal(size=3)
         d /= np.linalg.norm(d)
-        p = c + d * r * rng.uniform(.55, 1.0) ** .5 * [1, 1, .85]
+        p = c + d * r * rng.uniform(.25, 1.0) ** .5 * [1, 1, .85]
         n = d * .6 + rng.normal(size=3) * .55 + [0, 0, .25]
         n /= np.linalg.norm(n)
         x = np.cross(n, rng.normal(size=3))
@@ -108,7 +122,7 @@ def build(world, line, height, root, blocked):
     import shapely
     assets = root / "public" / "assets"
     leaf_texture(assets / "textures" / "leaves.webp")
-    nodes = [dict(name=f"near{i}", parts=tree(i, 560, .125)) for i in range(3)] + [dict(name=f"far{i}", parts=tree(10 + i, 46, .34, False)) for i in range(2)]
+    nodes = [dict(name=f"near{i}", parts=tree(i, 1000, .115)) for i in range(3)] + [dict(name=f"far{i}", parts=tree(10 + i, 64, .27, False)) for i in range(2)]
     raw = root / "out" / "trees_raw.glb"
     glb.write(raw, nodes, {"bark": {}, "leaves": {}})
     subprocess.run(["node", root / "tools" / "optimise.mjs", raw, assets / "trees.glb"], check=True, stdout=subprocess.DEVNULL)

@@ -31,7 +31,7 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
   const bark = new THREE.MeshStandardNodeMaterial({ roughness: 0.95 });
   bark.colorNode = texture(barkMap, uv().mul(vec2(1, 0.8))).rgb.mul(0.8);
 
-  const leaves = new THREE.MeshStandardNodeMaterial({ roughness: 0.62, side: THREE.DoubleSide, alphaTest: 0.42 });
+  const leaves = new THREE.MeshStandardNodeMaterial({ roughness: 0.62, side: THREE.DoubleSide, alphaTest: 0.4 });
   const leaf = texture(leafMap, uv());
   // Each tree its own green, lighter towards the top of the crown, with light glowing through towards the sun.
   const own = instanceIndex.toFloat().mul(0.618).fract();

@@ -15,6 +15,7 @@ ASSETS = Path(__file__).resolve().parents[2] / "public" / "assets"
 BAKE_SCALE = 5.0
 SUN_BEARING, SUN_BOOST = np.radians(142), 1.45   # As in src/render/sky.ts.
 RAYS, BOUNCES = 144, 2
+WEATHER_HEIGHT = 12.0
 ALBEDO = {"brick_old": (.30, .17, .12), "brick_red": (.36, .17, .11), "brick_dark": (.20, .11, .09), "stone": (.33, .27, .19), "render": (.72, .71, .69), "tiles": (.24, .11, .07),
           "slate": (.12, .13, .14), "setts": (.10, .095, .09), "pavers": (.17, .10, .08), "paving": (.36, .33, .29), "asphalt": (.10, .10, .10), "asphalt_old": (.12, .12, .12),
           "grass": (.09, .13, .04), "concrete": (.40, .39, .36), "clay": (.30, .13, .08), "lead": (.2, .21, .22), "glass": (.03, .03, .03), "under": (.1, .1, .1), "field": (.07, .11, .04)}
@@ -118,8 +119,11 @@ def _trace(job):
     return np.column_stack([np.pi * light.reshape(n, RAYS, 3).mean(1), buried])
 
 
-def bake(parts, blockers=None):
-    """Adds a `light` array (n, 4) to every part."""
+def bake(parts, height, blockers=None):
+    """
+    Adds a `light` array (n, 4) to every part: baked light, then height above the ground as a share of WEATHER_HEIGHT, for
+    weathering.
+    """
     solids = [(k, p) for k, p in {**parts, **(blockers or {})}.items() if k not in CLEAR]
     triangles = np.concatenate([p["position"][p["index"]] for _, p in solids])
     albedo = np.concatenate([np.clip((p["colour"][p["index"]][:, 0, :3] if k not in ("glass",) else 1) * np.array(ALBEDO.get(k, (1, 1, 1))) * (.8 if k not in ALBEDO else 1), 0, .85)
@@ -158,6 +162,6 @@ def bake(parts, blockers=None):
     print("replaced", f"{bad.mean():.1%}", "of samples")
     for k, (start, inverse) in spans.items():
         e = light[start + inverse]
-        parts[k]["light"] = np.column_stack([np.sqrt(np.clip(e / BAKE_SCALE, 0, 1)), np.ones(len(e))]).astype("f4")
+        parts[k]["light"] = np.column_stack([np.sqrt(np.clip(e / BAKE_SCALE, 0, 1)), np.clip((parts[k]["position"][:, 2] - height(parts[k]["position"][:, :2])) / WEATHER_HEIGHT, 0, 1)]).astype("f4")
     print("mean irradiance", light.mean(0).round(2), "max", light.max().round(2))
     return parts

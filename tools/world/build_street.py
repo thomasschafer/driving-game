@@ -312,7 +312,7 @@ def main():
     for name, part in parts.items():
         if name not in ("plain", "inside", "lamp", "sign", "glass", "shopglass", "metal", "paint", "marking", "lantern", "under", "field"):
             subdivide(part, detail)
-    bake(parts, blockers(cars))
+    bake(parts, height, blockers(cars))
     join_solids(parts)
     print(len(fronts), "fronts,", built, "other buildings,", {k: len(v["index"]) for k, v in parts.items()}, "total", sum(len(v["index"]) for v in parts.values()))
     raw = ROOT / "out" / "street_raw.glb"

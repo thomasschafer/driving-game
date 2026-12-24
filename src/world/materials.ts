@@ -5,6 +5,7 @@ import type { Quality } from '../quality';
 
 /** As in tools/world/bake.py. */
 const BAKE_SCALE = 5;
+const WEATHER_HEIGHT = 12;
 /** Baked irradiance on open ground under the whole sky, to judge how enclosed a spot is. */
 const OPEN_SKY = 1.5;
 
@@ -39,7 +40,9 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
     return map;
   };
   const tint = attribute<'vec4'>('color', 'vec4');
-  const baked = attribute<'vec4'>('color_1', 'vec4').rgb.pow(2).mul(BAKE_SCALE);
+  const light = attribute<'vec4'>('color_1', 'vec4');
+  const above = light.a.mul(WEATHER_HEIGHT);
+  const baked = light.rgb.pow(2).mul(BAKE_SCALE);
   const openness = baked.dot(vec3(0.2126, 0.7152, 0.0722)).div(OPEN_SKY).clamp(0.02, 1);
   const reflected = pmremTexture(surroundings);
 
@@ -50,15 +53,27 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
     return m;
   };
 
+  /** Dirt splashed up from the pavement, rain streaks running down, and damp green patches low in the shade. */
+  const weathered = Fn(([clean]: [THREE.Node<'vec3'>]) => {
+    const patchy = mx_noise_float(positionWorld.mul(0.9)).mul(0.5).add(0.5);
+    const splash = above.mul(-2.6).exp().mul(patchy.mul(0.6).add(0.4)).mul(0.55);
+    const along = positionWorld.x.add(positionWorld.z);
+    const streaks = mx_noise_float(vec3(along.mul(4.5), positionWorld.y.mul(0.28), 3)).smoothstep(0.12, 0.75).mul(0.30);
+    const damp = baked.g.smoothstep(0.25, 0.9).oneMinus().mul(above.mul(-0.9).exp()).mul(mx_noise_float(positionWorld.mul(2.3)).smoothstep(-0.1, 0.6)).mul(0.4);
+    const dirty = mix(clean, clean.mul(vec3(0.42, 0.38, 0.33)), splash.add(streaks).clamp(0, 0.75));
+    return mix(dirty, clean.dot(vec3(0.33)).mul(vec3(0.42, 0.52, 0.26)), damp);
+  });
+
   /** A photographed surface at its real size, with slow brightness drift so repeats don't show. */
-  const scanned = async (name: string, options: { bump?: number; rough?: number; drift?: number; gain?: number; tint?: [number, number, number] } = {}) => {
+  const scanned = async (name: string, options: { bump?: number; rough?: number; drift?: number; gain?: number; wall?: boolean } = {}) => {
     const surface = surfaces[name];
     if (!surface) throw new Error(`No texture called "${name}"`);
     const [colour, normal, surfaceMap] = await Promise.all([load(`${name}_c`, true), load(`${name}_n`, false), load(`${name}_r`, false)]);
     const m = new THREE.MeshStandardNodeMaterial();
     const at = uv().div(vec2(...surface.size));
     const drift = mx_noise_float(positionWorld.mul(0.35)).mul(0.6).add(mx_noise_float(positionWorld.mul(1.7)).mul(0.4)).mul(options.drift ?? 0.14).add(options.gain ?? 1);
-    m.colorNode = texture(colour, at).rgb.mul(vec3(...(options.tint ?? [1, 1, 1]))).mul(tint.rgb).mul(drift);
+    const clean = texture(colour, at).rgb.mul(tint.rgb).mul(drift);
+    m.colorNode = options.wall ? weathered(clean) : clean;
     m.normalMap = normal;
     normal.repeat.set(1 / surface.size[0], 1 / surface.size[1]);
     m.normalScale.setScalar(options.bump ?? 1);
@@ -115,7 +130,8 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   const names = ['brick_old', 'brick_red', 'brick_dark', 'stone', 'render', 'tiles', 'slate', 'setts', 'pavers', 'paving', 'asphalt', 'asphalt_old', 'grass', 'concrete'];
   const options: Record<string, Parameters<typeof scanned>[1]> = {
     asphalt: { drift: 0.22, gain: 0.4 }, asphalt_old: { drift: 0.2, gain: 0.9 }, paving: { drift: 0.18, gain: 0.72 }, concrete: { drift: 0.2, gain: 0.8 }, setts: { drift: 0.2, gain: 1.5, bump: 1.2 }, pavers: { drift: 0.16, gain: 1.1 }, grass: { drift: 0.3, gain: 0.9 },
-    render: { drift: 0.08, bump: 0.6 }, tiles: { drift: 0.25, gain: 0.9 },
+    ...Object.fromEntries(['brick_old', 'brick_red', 'brick_dark', 'stone'].map((n) => [n, { wall: true }])),
+    render: { drift: 0.08, bump: 0.6, wall: true }, tiles: { drift: 0.25, gain: 0.9 },
   };
   const loaded = await Promise.all(names.map(async (n) => [n, await scanned(n, options[n])] as const));
   const marking = plain(0.7);
