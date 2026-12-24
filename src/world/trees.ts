@@ -1,21 +1,18 @@
 import * as THREE from 'three/webgpu';
 import { cameraPosition, instanceIndex, mix, positionLocal, positionWorld, sin, texture, time, uv, vec2, vec3 } from 'three/tsl';
-import { gltf } from '../render/loader';
-import { fetchOk } from './ground';
+import type { Assets } from '../assets';
 
 /** [x, y, ground height, tree height, crown width] */
 type Placement = readonly [number, number, number, number, number];
 
 /** Every tree the LIDAR found: detailed ones near the route, simple ones beyond. */
-export async function loadTrees(base: string): Promise<THREE.Group> {
-  const loader = new THREE.TextureLoader();
+export async function loadTrees(assets: Assets): Promise<THREE.Group> {
   const [{ scene }, places, leafMap, barkMap] = await Promise.all([
-    gltf.loadAsync(`${base}/trees.glb`),
-    fetchOk(`${base}/trees.json`).then((r) => r.json() as Promise<{ near: Placement[]; far: Placement[] }>),
-    loader.loadAsync(`${base}/textures/leaves.webp`),
-    loader.loadAsync(`${base}/textures/bark_c.webp`),
+    assets.model('trees.glb'),
+    assets.json<{ near: Placement[]; far: Placement[] }>('trees.json'),
+    assets.texture('textures/leaves', true),
+    assets.texture('textures/bark_c', true),
   ]);
-  leafMap.colorSpace = barkMap.colorSpace = THREE.SRGBColorSpace;
   barkMap.wrapS = barkMap.wrapT = THREE.RepeatWrapping;
   leafMap.anisotropy = 4;
 

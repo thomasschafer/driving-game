@@ -20,6 +20,7 @@ A photorealistic browser driving game on an M2 Pro MacBook (16 GB) in Chrome. On
 | World description | `uv run python tools/extract_world.py` | `data/world.json`, `data/terrain.npz` |
 | Reference photos | `python3 tools/fetch_refs.py [ex90] [highstreet]` | `refs/` (ignored; slow, as Wikimedia rate-limits) |
 | Textures | `uv run python tools/fetch_textures.py` | `public/assets/textures` |
+| Phone-sized textures | `uv run python tools/small_textures.py` | `public/assets/textures/small`; run after changing any texture, the signs or the sky |
 | Sky | `.venv-bpy/bin/python tools/build_sky.py` | `sky.webp`, `sky.json`; needs `assets-src/hdri/sky.hdr`, the 4k .hdr of Poly Haven's kloofendal_48d_partly_cloudy_puresky |
 | Car | `uv run python tools/car/build_car.py .010 --glb` | `ex90.glb`, `ex90-lite.glb` (about a minute) |
 | Street, trees, ground, baked light | `uv run python tools/world/build_street.py` | `street.glb`, `trees.*`, `ground.*`, `signs.webp` (about two minutes) |
@@ -39,11 +40,13 @@ World coordinates are metres east (x) and north (y) of British National Grid 497
 - `src/render/reflections.ts` redraws one face of a cube map each frame, for the car's paint and all street glass. Shadows are held during that pass, and the main view must render first, because the cascades follow whichever camera draws first.
 - `src/car/vehicle.ts` is the physics, tested against published figures in `vehicle.test.ts`.
 
-- `src/quality.ts` picks high or low quality. Touch devices get low: a lighter car, 512-pixel textures, shorter shadows, no ambient occlusion or bloom. `?quality=high` or `low` overrides it. Resolution drops by itself while frames are slow.
+- `src/quality.ts` picks high or low quality. Touch devices get low: a lighter car, small textures, shorter shadows, no ambient occlusion or bloom. `?quality=high` or `low` overrides it. Resolution drops by itself while frames are slow.
+
+- `src/assets.ts` downloads everything, a few files at a time with retries. The loading bar's total comes from the file sizes at build time, so every file in `public/assets` must be one the game loads (or be excluded there), or the bar won't reach 100%.
 
 ## Serving to a phone
 
-WebGPU needs HTTPS, which Tailscale provides. `npm run build && npm run serve` serves `dist` on 127.0.0.1:8795, and `tailscale serve --bg --https=8445 http://127.0.0.1:8795` puts it on the tailnet. Tailscale remembers its half after a restart, but `npm run serve` has to be started again. Rebuilding updates the served copy.
+WebGPU needs HTTPS, which Tailscale provides. `npm run serve` builds and serves on 127.0.0.1:8795, and `tailscale serve --bg --https=8445 http://127.0.0.1:8795` puts it on the tailnet. Tailscale remembers its half after a restart, but `npm run serve` has to be started again. This build also reports the browser, errors and frame rate to `out/client.log`, which is the way to debug a phone. Ordinary builds report nothing.
 
 ## Checking work
 

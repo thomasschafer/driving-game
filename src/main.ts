@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { densityFogFactor, fog, vec3 } from 'three/tsl';
+import { Assets } from './assets';
 import { CarAudio } from './audio';
 import { ChaseCamera } from './camera';
 import { CarModel } from './car/model';
@@ -12,6 +13,7 @@ import { Reflections } from './render/reflections';
 import { loadSky } from './render/sky';
 import { createSun } from './render/sun';
 import { TouchControls } from './touch';
+import { describe, report } from './report';
 import { Ground } from './world/ground';
 import { loadStreet } from './world/street';
 import { loadTrees } from './world/trees';
@@ -30,19 +32,20 @@ async function start(): Promise<void> {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   await renderer.init();
+  watchGraphics(renderer);
   element('stage').append(renderer.domElement);
 
   const params = new URLSearchParams(location.search);
   const quality = chooseQuality(params);
-  const base = `${import.meta.env.BASE_URL}assets`;
+  const assets = new Assets(`${import.meta.env.BASE_URL}assets`, quality.smallTextures, quality.carModel, showProgress);
   const scene = new THREE.Scene();
   // Summer haze, which also softens the far edge of the map.
   scene.fogNode = fog(vec3(0.62, 0.72, 0.86), densityFogFactor(0.0007));
-  const [sky, ground] = await Promise.all([loadSky(base, Math.max(quality.textureSize, 2048)), Ground.load(base)]);
+  const [sky, ground] = await Promise.all([loadSky(assets), Ground.load(assets)]);
   scene.add(sky.dome);
 
   const reflections = new Reflections(renderer, scene, quality.reflectionSize);
-  const [street, trees, model] = await Promise.all([loadStreet(base, quality, reflections.texture), loadTrees(base), CarModel.load(`${base}/${quality.carModel}`, EX90, reflections.texture)]);
+  const [street, trees, model] = await Promise.all([loadStreet(assets, quality, reflections.texture), loadTrees(assets), CarModel.load(assets, quality.carModel, EX90, reflections.texture)]);
   scene.add(street, trees, model.root);
 
   const spawn = parseSpawn(params.get('at')) ?? alongRoute(params.get('s'), ground.meta.route) ?? ground.meta.spawn;
@@ -89,6 +92,10 @@ async function start(): Promise<void> {
   resize();
   chase.snap();
   model.update(vehicle, false);
+  // Building the shaders blocks the page for a while, so let the message appear first.
+  element('stage-name').textContent = 'Preparing the graphics…';
+  await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+  const preparing = performance.now();
   // The shadows follow whichever camera renders first, so the main view has to.
   sun.update();
   pipeline.render();
@@ -103,6 +110,8 @@ async function start(): Promise<void> {
 
   const frozen = params.has('still');
   let last = performance.now();
+  report(`ready: ${innerWidth}x${innerHeight} at ratio ${ratio}, shaders ${Math.round(last - preparing)} ms`);
+  setTimeout(() => report(`after 15 s: ${(frames / 15).toFixed(0)} fps, ratio ${ratio.toFixed(2)}`), 15000);
   let frames = 0;
   const frame = () => {
     const now = performance.now();
@@ -153,9 +162,32 @@ function alongRoute(text: string | null, route: Ground['meta']['route']): { x: n
   throw new Error(`?s=${text} is past the end of the road`);
 }
 
-start().catch((error: unknown) => {
+function showProgress(share: number): void {
+  const percent = Math.floor(share * 100);
+  element('percent').textContent = `${percent}%`;
+  element('bar').style.width = `${percent}%`;
+  element('progress').setAttribute('aria-valuenow', String(percent));
+}
+
+function fail(error: unknown): void {
   console.error(error);
+  report(`failed: ${describe(error)}`);
   const message = element('message');
   message.hidden = false;
-  message.textContent = error instanceof Error ? error.message : String(error);
-});
+  message.textContent = `${describe(error)}. Reload the page to try again.`;
+}
+
+/** Say so when the graphics device rejects something or gives up, instead of leaving a black screen. */
+function watchGraphics(renderer: THREE.WebGPURenderer): void {
+  const { device } = renderer.backend as unknown as { device?: GPUDevice };
+  if (!device) throw new Error('This browser could not start WebGPU');
+  const { maxTextureDimension2D, maxBufferSize, maxInterStageShaderVariables } = device.limits;
+  report(`starting: ${navigator.userAgent}; ${JSON.stringify({ maxTextureDimension2D, maxBufferSize, maxInterStageShaderVariables })}`);
+  let reported = 0;
+  device.addEventListener('uncapturederror', (event) => {
+    if (reported++ < 5) report(`graphics error: ${event.error.message}`);
+  });
+  void device.lost.then((info) => fail(new Error(`The graphics device stopped (${info.reason}) ${info.message}`)));
+}
+
+start().catch(fail);

@@ -14,11 +14,11 @@ CACHE = ROOT / "assets-src" / "textures"
 UA = {"User-Agent": "driving-game-dev/0.1"}
 SURFACES = {  # our name: (Poly Haven asset, pixels)
     "brick_old": ("church_bricks_02", 2048), "brick_red": ("red_brick", 1024), "brick_dark": ("brick_wall_001", 2048),
-    "stone": ("rustic_stone_wall", 1024), "ashlar": ("sandstone_blocks_05", 1024), "render": ("white_stucco", 1024),
+    "stone": ("rustic_stone_wall", 1024), "render": ("white_stucco", 1024),
     "tiles": ("clay_roof_tiles_03", 2048), "slate": ("roof_slates_03", 1024), "paving": ("concrete_pavement", 2048),
     "asphalt": ("asphalt_04", 2048), "asphalt_old": ("asphalt_02", 2048), "grass": ("leafy_grass", 2048),
     "setts": ("herringbone_pavement_03", 2048), "pavers": ("red_brick_pavers", 2048),
-    "wood": ("white_planks_clean", 1024), "concrete": ("concrete_wall_008", 1024), "bark": ("bark_brown_02", 1024),
+    "concrete": ("concrete_wall_008", 1024), "bark": ("bark_brown_02", 1024),
 }
 
 
@@ -36,7 +36,7 @@ def main():
         files = None
         for keys, suffix, quality in ((("Diffuse", "diff_png"), "c", 86), (("nor_gl",), "n", 88), (("arm",), "r", 82)):
             target = OUT / f"{name}_{suffix}.webp"
-            if target.exists():
+            if target.exists() or (name == "bark" and suffix != "c"):
                 continue
             files = files or json.loads(get(f"https://api.polyhaven.com/files/{asset}"))
             res = "2k" if size > 1024 else "1k"

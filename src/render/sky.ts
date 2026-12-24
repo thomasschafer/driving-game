@@ -1,7 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { atan, float, positionWorldDirection, texture, vec2 } from 'three/tsl';
-import { loadTexture } from './textures';
-import { fetchOk } from '../world/ground';
+import type { Assets } from '../assets';
 
 interface SkyMeta {
   scale: number;
@@ -22,10 +21,9 @@ export interface Sky {
   readonly sunColour: THREE.Color;
 }
 
-export async function loadSky(base: string, textureSize: number): Promise<Sky> {
-  const meta = (await (await fetchOk(`${base}/sky.json`)).json()) as SkyMeta;
-  const map = await loadTexture(`${base}/sky.webp`, textureSize);
-  map.colorSpace = THREE.NoColorSpace;
+export async function loadSky(assets: Assets): Promise<Sky> {
+  const meta = await assets.json<SkyMeta>('sky.json');
+  const map = await assets.texture('sky', false);
   map.wrapS = THREE.RepeatWrapping;
   map.generateMipmaps = false;
   map.minFilter = THREE.LinearFilter;

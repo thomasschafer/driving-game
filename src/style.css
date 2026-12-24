@@ -23,3 +23,8 @@ body { background: #0b0d10; color: #fff; font: 15px/1.4 system-ui, sans-serif; o
 body.touch { overscroll-behavior: none; }
 body.touch #hud { right: auto; left: calc(1rem + env(safe-area-inset-left)); top: calc(0.8rem + env(safe-area-inset-top)); bottom: auto; }
 body.touch .speed { font-size: 2.6rem; }
+
+.loading { width: min(20rem, 75vw); }
+#progress { height: 6px; margin: 1rem 0 0.7rem; border-radius: 3px; background: #fff2; overflow: hidden; }
+#bar { width: 0; height: 100%; border-radius: 3px; background: #7fa6d9; transition: width 0.15s; }
+#percent { font-variant-numeric: tabular-nums; opacity: 0.8; }

@@ -2,8 +2,7 @@
 export interface Quality {
   readonly carModel: string;
   readonly pixelRatio: number;
-  /** Largest texture side in pixels. */
-  readonly textureSize: number;
+  readonly smallTextures: boolean;
   readonly anisotropy: number;
   readonly shadowSize: number;
   readonly shadowCascades: number;
@@ -15,12 +14,12 @@ export interface Quality {
 }
 
 const HIGH: Quality = {
-  carModel: 'ex90.glb', pixelRatio: 1.5, textureSize: 4096, anisotropy: 8, shadowSize: 2048, shadowCascades: 3, shadowDistance: 170,
+  carModel: 'ex90.glb', pixelRatio: 1.5, smallTextures: false, anisotropy: 8, shadowSize: 2048, shadowCascades: 3, shadowDistance: 170,
   reflectionSize: 256, reflectionInterval: 1, effects: true,
 };
 
 const LOW: Quality = {
-  carModel: 'ex90-lite.glb', pixelRatio: 1.5, textureSize: 512, anisotropy: 4, shadowSize: 1024, shadowCascades: 2, shadowDistance: 80,
+  carModel: 'ex90-lite.glb', pixelRatio: 1.5, smallTextures: true, anisotropy: 4, shadowSize: 1024, shadowCascades: 2, shadowDistance: 80,
   reflectionSize: 128, reflectionInterval: 2, effects: false,
 };
 

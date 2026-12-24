@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { float, mix, mx_noise_float, normalView, positionLocal, positionViewDirection, pmremTexture, uniform, vec3 } from 'three/tsl';
-import { gltf } from '../render/loader';
+import type { Assets } from '../assets';
 import type { CarSpec } from './spec';
 import type { Vehicle } from './vehicle';
 
@@ -49,21 +49,21 @@ export class CarModel {
     this.root.add(this.body);
   }
 
-  static async load(url: string, spec: CarSpec, environment: THREE.Texture): Promise<CarModel> {
-    const { scene } = await gltf.loadAsync(url);
+  static async load(assets: Assets, file: string, spec: CarSpec, environment: THREE.Texture): Promise<CarModel> {
+    const { scene } = await assets.model(file);
     const car = new CarModel(spec);
     const library = materials(environment, car.brake);
     scene.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return;
       const name = (o.material as THREE.Material).name;
       const material = library[name];
-      if (!material) throw new Error(`No material for "${name}" in ${url}`);
+      if (!material) throw new Error(`No material for "${name}" in ${file}`);
       o.material = material;
       o.castShadow = !name.startsWith('glass');
       o.receiveShadow = true;
     });
     const [body, wheel] = ['body', 'wheel'].map((n) => scene.getObjectByName(n));
-    if (!body || !wheel) throw new Error(`${url} is missing its body or wheel`);
+    if (!body || !wheel) throw new Error(`${file} is missing its body or wheel`);
     // The model's origin is mid-wheelbase; the physics works from the centre of mass.
     body.position.x += spec.cgToFront - spec.wheelbase / 2;
     car.body.add(body);

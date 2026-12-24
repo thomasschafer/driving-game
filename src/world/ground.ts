@@ -1,3 +1,5 @@
+import type { Assets } from '../assets';
+
 /** The drivable surface and the solid things on it, exported by tools/build_world.py. */
 export interface GroundMeta {
   readonly x0: number;
@@ -36,9 +38,9 @@ export class Ground {
     }
   }
 
-  static async load(base: string): Promise<Ground> {
-    const [meta, heights] = await Promise.all([fetchOk(`${base}/ground.json`), fetchOk(`${base}/ground.bin`)]);
-    return new Ground((await meta.json()) as GroundMeta, new Uint16Array(await heights.arrayBuffer()));
+  static async load(assets: Assets): Promise<Ground> {
+    const [meta, heights] = await Promise.all([assets.json<GroundMeta>('ground.json'), assets.bytes('ground.bin')]);
+    return new Ground(meta, new Uint16Array(heights));
   }
 
   /** Height above sea level, bilinearly interpolated and clamped at the edges. */
@@ -73,10 +75,4 @@ export class Ground {
   private key(i: number, j: number): number {
     return (i + 32768) * 65536 + (j + 32768);
   }
-}
-
-export async function fetchOk(url: string): Promise<Response> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`${url}: ${res.status} ${res.statusText}`);
-  return res;
 }

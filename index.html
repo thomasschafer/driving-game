@@ -21,7 +21,13 @@
         <button id="fullscreen" type="button" aria-label="Full screen">⛶</button>
       </div>
     </div>
-    <div id="message" role="status">Loading Godalming…</div>
+    <div id="message">
+      <div class="loading">
+        <p id="stage-name" role="status">Loading Godalming…</p>
+        <div id="progress" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="bar"></div></div>
+        <p id="percent">0%</p>
+      </div>
+    </div>
     <div id="help" hidden>Arrows or WASD to drive · Space for handbrake · R to reset</div>
     <div id="credits">Map © OpenStreetMap contributors · Terrain © Environment Agency</div>
     <script type="module" src="/src/main.ts"></script>

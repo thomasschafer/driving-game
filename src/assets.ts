@@ -1,0 +1,102 @@
+import * as THREE from 'three/webgpu';
+import { type GLTF, GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { describe, report } from './report';
+
+declare const __ASSET_SIZES__: Record<string, number>;
+
+const AT_ONCE = 5;
+const ATTEMPTS = 4;
+
+/** Downloads the game's files a few at a time, retrying failures and reporting progress in bytes. */
+export class Assets {
+  private readonly received = new Map<string, number>();
+  private readonly queue: (() => void)[] = [];
+  private readonly gltfLoader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+  private active = 0;
+  private total = 0;
+
+  /**
+   * @param small use the phone-sized textures
+   * @param onProgress called with the share downloaded, 0 to 1
+   */
+  constructor(private readonly base: string, private readonly small: boolean, carModel: string, private readonly onProgress: (share: number) => void) {
+    for (const [file, size] of Object.entries(__ASSET_SIZES__)) {
+      const otherCar = /^ex90.*\.glb$/.test(file) && file !== carModel;
+      const isSmall = file.startsWith('textures/small/');
+      const otherSize = file.endsWith('.webp') && isSmall !== small;
+      if (!otherCar && !otherSize) this.total += size;
+    }
+  }
+
+  async json<T>(file: string): Promise<T> {
+    return JSON.parse(new TextDecoder().decode(await this.bytes(file))) as T;
+  }
+
+  async model(file: string): Promise<GLTF> {
+    return this.gltfLoader.parseAsync(await this.bytes(file), '');
+  }
+
+  /** A texture by name, such as "sky" or "textures/brick_red_c". */
+  async texture(name: string, colour: boolean): Promise<THREE.Texture> {
+    const file = `${this.small ? `textures/small/${name.split('/').at(-1)}` : name}.webp`;
+    const blob = new Blob([await this.bytes(file)], { type: 'image/webp' });
+    // Decoding one at a time keeps the peak memory down.
+    const bitmap = await this.limited(() => createImageBitmap(blob, { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }), `Could not decode ${file}`);
+    const map = new THREE.Texture(bitmap);
+    map.flipY = false;
+    map.colorSpace = colour ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    map.needsUpdate = true;
+    return map;
+  }
+
+  bytes(file: string): Promise<ArrayBuffer> {
+    return this.limited(async () => {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          return await this.download(file);
+        } catch (error) {
+          this.progress(file, 0);
+          report(`attempt ${attempt} at ${file} failed: ${describe(error)}`);
+          if (attempt === ATTEMPTS) throw error;
+          await new Promise((resolve) => setTimeout(resolve, 600 * attempt));
+        }
+      }
+    }, `Could not download ${file}`);
+  }
+
+  private async limited<T>(work: () => Promise<T>, failure: string): Promise<T> {
+    if (this.active >= AT_ONCE) await new Promise<void>((resolve) => this.queue.push(resolve));
+    this.active++;
+    try {
+      return await work();
+    } catch (error) {
+      throw new Error(`${failure}: ${describe(error)}`, { cause: error });
+    } finally {
+      this.active--;
+      this.queue.shift()?.();
+    }
+  }
+
+  private async download(file: string): Promise<ArrayBuffer> {
+    const response = await fetch(`${this.base}/${file}`);
+    if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+    if (!response.body) throw new Error('empty response');
+    const chunks: Uint8Array<ArrayBuffer>[] = [];
+    let size = 0;
+    const reader = response.body.getReader();
+    for (let part = await reader.read(); !part.done; part = await reader.read()) {
+      chunks.push(part.value);
+      size += part.value.length;
+      this.progress(file, size);
+    }
+    return new Blob(chunks).arrayBuffer();
+  }
+
+  private progress(file: string, bytes: number): void {
+    this.received.set(file, bytes);
+    let sum = 0;
+    for (const n of this.received.values()) sum += n;
+    this.onProgress(Math.min(sum / this.total, 1));
+  }
+}
