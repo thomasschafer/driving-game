@@ -29,6 +29,10 @@ const COMFORTABLE = 1.9;
 const HARDEST = 8;
 const HEADWAY = 1.35;
 const GAP = 1.9;
+/** How much of a gap to count on being left, which is never quite as little as it could be. */
+const SPACE = GAP + 0.6;
+/** How far short of a crossing to stop. */
+const LINE = 0.5;
 /** What's left behind something that doesn't look like moving, so as to have room to steer round it. */
 const WIDE_BERTH = 7;
 const REVERSE_SPEED = 1.5;
@@ -37,7 +41,7 @@ const WAITING_ROOM = 2;
 /** After this many seconds, others let it go first. */
 const LONG_WAIT = 10;
 /** And after this many they stop, in case it's what they're doing that keeps it there. */
-const GIVEN_UP = 40;
+const GIVEN_UP = 90;
 
 const NEAREST = 55;
 const FURTHEST = 440;
@@ -376,13 +380,13 @@ export class Traffic {
     const visit = (car: TrafficCar, i: number): number => {
       if (done.has(car)) return car.reach;
       done.add(car);
-      car.reach = car.onRoute ? Math.max(0, car.free) : 0;
+      car.reach = car.onRoute ? Math.max(0, car.free - LINE) : 0;
       const [leader, block] = [leaders[i], blocks[i]];
       if (leader) {
         const other = leader.body as TrafficCar;
-        car.reach = Math.min(car.reach, Math.max(0, leader.gap - GAP + visit(other, places.get(other)!)));
+        car.reach = Math.min(car.reach, Math.max(0, leader.gap - SPACE + visit(other, places.get(other)!)));
       }
-      if (block && block.speed < 1) car.reach = Math.min(car.reach, Math.max(0, block.gap - GAP));
+      if (block && block.speed < 1) car.reach = Math.min(car.reach, Math.max(0, block.gap - SPACE));
       if (car.mode.kind === 'reversing') car.reach = 0;
       return car.reach;
     };
@@ -407,11 +411,11 @@ export class Traffic {
       }
       // Nobody drives into a crossing that they can't get out of.
       const [leader, block] = [leaders[i], blocks[i]];
-      if (leader && leader.gap - GAP + (leader.body as TrafficCar).reach < end) {
+      if (leader && leader.gap - SPACE + (leader.body as TrafficCar).reach < end) {
         car.barred = 'full';
         continue;
       }
-      if (block && block.speed < 3 && block.gap - GAP < end) {
+      if (block && block.speed < 3 && block.gap - SPACE < end) {
         car.barred = 'full';
         continue;
       }
@@ -471,7 +475,7 @@ export class Traffic {
       const oncoming = block.speed < -0.5;
       a = Math.min(a, follow(v, block.gap, block.speed, settled && !car.shifts.length ? WIDE_BERTH : oncoming ? 3.5 : GAP));
     }
-    if (car.free < Infinity) a = Math.min(a, stopIn(v, car.free - 0.5));
+    if (car.free < Infinity) a = Math.min(a, stopIn(v, car.free - LINE));
     if (!car.route.at(-1)!.then.length) {
       const end = car.route.slice(car.leg).reduce((sum, p) => sum + p.length, 0) - car.s;
       if (end < 90 && this.endInSight(car.route.at(-1)!)) a = Math.min(a, stopIn(v, end - 1.5));
@@ -778,7 +782,11 @@ export class Traffic {
     }
     if (!best) return;
     const shape = shapes[Math.floor(random() * shapes.length)]!;
-    this.cars.push(new TrafficCar(this.made++, shape, best.path, best.s, 0.88 + random() * 0.16));
+    const car = new TrafficCar(this.made++, shape, best.path, best.s, 0.88 + random() * 0.16);
+    // Slow enough to stop for whatever turns out to be ahead.
+    const nearest = Math.min(...[this.player, ...this.cars].map((c) => Math.hypot(c.x - car.x, c.y - car.y)));
+    car.v = Math.min(car.v, Math.sqrt(3 * Math.max(0, nearest - 12)));
+    this.cars.push(car);
   }
 }
 

@@ -157,12 +157,14 @@ export function trial(seed: number, seconds: number, player: Stand | Bystander, 
         if (!touchingNow.has(key)) found.overlaps.push(`${where} and ${other.id} on ${other.path.id} at ${other.s.toFixed(1)}`);
         touchingNow.add(key);
       }
-      if (Math.abs(car.v) > Math.max(0.15, player.speed) && touching(car, player) && !touchingNow.has(`p${car.id}`)) {
+      // Whoever is going faster when they first touch is the one who ran into the other.
+      if (!touchingNow.has(`p${car.id}`) && touching(car, player)) {
         touchingNow.add(`p${car.id}`);
-        found.rammed.push(`${where} at ${car.v.toFixed(1)} m/s, player at ${player.speed.toFixed(1)}`);
+        if (Math.abs(car.v) > player.speed) found.rammed.push(`${where} at ${car.v.toFixed(1)} m/s, player at ${player.speed.toFixed(1)}`);
       }
       if (car.shifts.length && frames % 3 === 0) {
-        for (const along of [car.halfLength, -car.halfLength]) for (const across of [car.halfWidth - 0.15, 0.15 - car.halfWidth]) {
+        // The map of the pavements is made of half-metre squares.
+        for (const along of [car.halfLength, -car.halfLength]) for (const across of [car.halfWidth - 0.3, 0.3 - car.halfWidth]) {
           if (ground.paved(car.x + along * Math.cos(car.heading) - across * Math.sin(car.heading), car.y + along * Math.sin(car.heading) + across * Math.cos(car.heading))) found.offRoad.push(where);
         }
       }
