@@ -1,4 +1,5 @@
 """Build the EX90 and write out/car.npz (for previews) and public/assets/ex90.glb: build_car.py [cell size in metres]."""
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -16,6 +17,11 @@ ROOT = Path(__file__).resolve().parents[2]
 TRACK = 1.675
 
 
+# Error in metres allowed when simplifying, and how much a change of angle counts, as slim.mjs describes.
+FULL_LIMITS = dict(default=(.0004, .010), paint=(.0003, .060), gloss=(.0005, .025), glass=(.0010, .030), glass_dark=(.0010, .030), lens=(.0008, .015), lamp_dark=(.0008, .008),
+                   cloth=(.0020, .015), lining=(.010, .005), gap=(.003, .003), trim=(.006, .005), shadow=(.004, .001), satin=(.0008, .010))
+LITE_LIMITS = dict(default=(.0010, .008), paint=(.0010, .022), gloss=(.0012, .012), glass=(.0020, .012), glass_dark=(.0020, .012), lamp_dark=(.0020, .005),
+                   cloth=(.0060, .010), gap=(.004, .002), trim=(.010, .004), shadow=(.004, .001), satin=(.0020, .008), plate_text=(.0005, .001))
 # What a phone's screen can't show.
 LITE_LEAVES_OUT = ("lens", "lining", "indicator", "screen")
 
@@ -87,12 +93,12 @@ def assemble(cell, lite=False):
     return {**groups, "shadow": {"shadow": shadow()}}
 
 
-def export(name, groups, error, coarse):
+def export(name, groups, limits):
     names = sorted({str(k) for group in groups.values() for k in group})
     pack = lambda group: {str(k): dict(position=v, normal=n, index=t) for k, (v, n, t) in group.items()}
     raw = ROOT / "out" / f"{name}_raw.glb"
     glb.write(raw, [dict(name=k, parts=pack(group)) for k, group in groups.items()], {n: dict(pbrMetallicRoughness=dict(baseColorFactor=[.5, .5, .5, 1])) for n in names})
-    subprocess.run(["node", ROOT / "tools" / "optimise.mjs", raw, ROOT / "public" / "assets" / f"{name}.glb", str(error), ",".join(coarse)], check=True)
+    subprocess.run(["node", ROOT / "tools" / "car" / "slim.mjs", raw, ROOT / "public" / "assets" / f"{name}.glb", json.dumps(limits)], check=True)
 
 
 def main():
@@ -105,8 +111,8 @@ def main():
             data[f"{prefix}|{label}|v"], data[f"{prefix}|{label}|n"], data[f"{prefix}|{label}|t"] = v.astype("f4"), n.astype("f4"), t.astype("i4")
     np.savez(ROOT / "out" / "car.npz", axle=AXLE, wheel_z=WHEEL_Z, track=TRACK, **data)
     if "--glb" in sys.argv:
-        export("ex90", groups, .0005, ("lining", "gap", "trim", "shadow"))
-        export("ex90-lite", assemble(.014, lite=True), .0006, ("gap", "trim", "mirror"))
+        export("ex90", groups, FULL_LIMITS)
+        export("ex90-lite", assemble(.014, lite=True), LITE_LIMITS)
     for name, group in groups.items():
         print(name, sum(len(t) for _, _, t in group.values()), {str(k): len(t) for k, (_, _, t) in group.items()})
 

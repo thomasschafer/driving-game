@@ -190,13 +190,13 @@ class Surface:
             mine = self.label[deep] == label
             if mine.any():
                 p, q = ends[mine].T
-                centre = self.v[self.t[deep[mine]]].mean(1)
+                inwards = self.v[self.t[deep[mine]]].mean(1) - self.v[self.t[high[mine]]].mean(1)
                 top, low = self.depth[high[mine]][:, None], self.depth[deep[mine]][:, None]
                 quad = np.stack([self.v[p] - normal[p] * top, self.v[q] - normal[q] * top,
                                  self.v[q] - normal[q] * low, self.v[p] - normal[p] * low], 1)
                 n = np.cross(quad[:, 1] - quad[:, 0], quad[:, 3] - quad[:, 0])
                 n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
-                back = (n * (centre - self.v[p])).sum(1) < 0
+                back = (n * inwards).sum(1) < 0
                 quad[back], n[back] = quad[back][:, ::-1], -n[back]
                 base = np.arange(len(quad))[:, None] * 4
                 add(label, quad.reshape(-1, 3), np.repeat(n, 4, 0), np.concatenate([base + [0, 1, 2], base + [0, 2, 3]]))

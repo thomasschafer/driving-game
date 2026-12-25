@@ -1,6 +1,7 @@
 """Volvo EX90 (2026 model year) body, in metres: x forward from mid-wheelbase, y left, z up from the ground."""
 import numpy as np
-from scipy.interpolate import PchipInterpolator, CubicSpline
+from scipy.interpolate import CubicSpline, PchipInterpolator
+from scipy.ndimage import gaussian_filter1d
 
 from surface import Surface, polygon_sdf, polyline_sdf, smax, smin
 
@@ -16,24 +17,41 @@ def curve(points, smooth=False):
     return lambda q: f(np.clip(q, lo, hi))
 
 
+def eased(points, reach):
+    """
+    A curve whose bending changes gradually over about `reach` metres. Where the bending jumps, reflections kink, which gives
+    away a big glossy panel at once.
+    """
+    f = curve(points)
+    x = np.arange(min(p[0] for p in points) - 4 * reach, max(p[0] for p in points) + 4 * reach, reach / 5)
+    # Carry the ends on in a straight line, so that easing doesn't flatten them.
+    lo, hi = points[0][0] if points[0][0] < points[-1][0] else points[-1][0], max(points[0][0], points[-1][0])
+    e = reach / 10
+    y = f(x) + np.minimum(x - lo, 0) * (f(lo + e) - f(lo)) / e + np.maximum(x - hi, 0) * (f(hi) - f(hi - e)) / e
+    g = CubicSpline(x, gaussian_filter1d(y, 5, mode="nearest"))
+    return lambda q: g(np.clip(q, lo, hi))
+
+
 # Heights and widths are measured from photos with photos.py. First, half-width along the car and how it changes with height.
-plan = curve([(-2.7, .80), (-2.45, .845), (-2.2, .888), (-1.95, .930), (-1.7, .960), (-1.4, .974), (-.6, .970), (.4, .966), (1.45, .974), (1.8, .955), (2.1, .915), (2.45, .85)])
-flank = curve([(.15, -.10), (.24, -.062), (.32, -.042), (.41, -.028), (.50, -.014), (.60, -.006), (.72, -.002), (.82, 0), (.91, -.012),
-               (1.0, -.032), (1.10, -.066), (1.17, -.098), (1.215, -.127), (1.26, -.168), (1.32, -.225), (1.45, -.33)])
+plan = eased([(-2.7, .80), (-2.45, .845), (-2.2, .888), (-1.95, .930), (-1.7, .960), (-1.4, .974), (-.6, .970), (.4, .966), (1.45, .974), (1.8, .955), (2.1, .915), (2.45, .85)], 0.07)
+flank = eased([(.15, -.10), (.24, -.062), (.32, -.042), (.41, -.028), (.50, -.014), (.60, -.006), (.72, -.002), (.82, 0), (.91, -.012),
+               (1.0, -.032), (1.10, -.066), (1.17, -.098), (1.215, -.127), (1.26, -.168), (1.32, -.225), (1.45, -.33)], 0.012)
 # The scooped lower doors: hollow above the crease at 0.6 m, which catches the light.
-scoop = curve([(.38, 0), (.50, -.004), (.575, .002), (.605, .000), (.640, -.009), (.70, -.021), (.78, -.015), (.88, -.004), (.95, 0)])
-bonnet = curve([(-3, 1.30), (.2, 1.29), (.7, 1.255), (.95, 1.212), (1.2, 1.176), (1.5, 1.130), (1.8, 1.068), (2.05, 1.002), (2.2, .955), (2.31, .905), (2.40, .82), (2.5, .70)])
-nose = curve([(.15, 2.20), (.24, 2.29), (.32, 2.365), (.40, 2.398), (.52, 2.398), (.64, 2.388), (.70, 2.372), (.80, 2.350), (.88, 2.330), (.96, 2.27), (1.1, 2.1)])
-nose_plan = curve([(0, 0), (.3, .015), (.43, .042), (.5, .066), (.6, .132), (.7, .222), (.8, .312), (.88, .378), (.93, .435), (.98, .54), (1.02, .70)])
+scoop = eased([(.38, 0), (.50, -.004), (.575, .002), (.605, .000), (.640, -.009), (.70, -.021), (.78, -.015), (.88, -.004), (.95, 0)], 0.01)
+bonnet = eased([(-3, 1.30), (.2, 1.29), (.7, 1.255), (.95, 1.212), (1.2, 1.176), (1.5, 1.130), (1.8, 1.068), (2.05, 1.002), (2.2, .955), (2.31, .905), (2.40, .82), (2.5, .70)], 0.03)
+nose = eased([(.15, 2.20), (.24, 2.29), (.32, 2.365), (.40, 2.398), (.52, 2.398), (.64, 2.388), (.70, 2.372), (.80, 2.350), (.88, 2.330), (.96, 2.27), (1.1, 2.1)], 0.012)
+nose_plan = eased([(0, 0), (.3, .015), (.43, .042), (.5, .066), (.6, .132), (.7, .222), (.8, .312), (.88, .378), (.93, .435), (.98, .54), (1.02, .70)], 0.012)
 tail = curve([(.15, -2.36), (.24, -2.45), (.32, -2.56), (.40, -2.605), (.485, -2.620), (.56, -2.608), (.69, -2.582), (.745, -2.572), (.810, -2.574), (.835, -2.570),
               (.858, -2.550), (.92, -2.540), (.960, -2.542), (.988, -2.558), (1.05, -2.562), (1.115, -2.570), (1.142, -2.566), (1.156, -2.550), (1.20, -2.538), (1.225, -2.532), (1.25, -2.520), (1.32, -2.48)])
-tail_plan = curve([(0, 0), (.3, .012), (.45, .033), (.6, .087), (.7, .140), (.8, .194), (.88, .246), (.93, .315), (.98, .46), (1.02, .62)])
+# Behind the tail lamps the corner is a single sweep, without the tailgate's steps.
+corner = eased([(.15, -2.36), (.24, -2.45), (.32, -2.56), (.40, -2.605), (.485, -2.620), (.56, -2.608), (.69, -2.582), (.80, -2.565), (.90, -2.557), (1.05, -2.553), (1.20, -2.538), (1.225, -2.532), (1.25, -2.520), (1.32, -2.48)], .02)
+tail_plan = eased([(0, 0), (.3, .012), (.45, .033), (.6, .087), (.7, .140), (.8, .194), (.88, .246), (.93, .315), (.98, .46), (1.02, .62)], 0.012)
 # Cabin.
-roof = curve([(-2.6, 1.585), (-2.44, 1.618), (-2.18, 1.664), (-1.85, 1.704), (-1.45, 1.727), (-.85, 1.737), (-.3, 1.728), (.1, 1.698), (.35, 1.655), (.7, 1.56)])
-cabin_side = curve([(1.0, .895), (1.15, .872), (1.25, .845), (1.42, .788), (1.54, .740), (1.62, .702), (1.69, .655), (1.76, .59)])
-cabin_plan = curve([(-2.6, -.155), (-2.3, -.118), (-2.0, -.080), (-1.6, -.038), (-1.2, -.012), (-.7, 0), (-.2, 0), (.3, -.012), (.8, -.045), (1.2, -.09)])
+roof = eased([(-2.6, 1.585), (-2.44, 1.618), (-2.18, 1.664), (-1.85, 1.704), (-1.45, 1.727), (-.85, 1.737), (-.3, 1.728), (.1, 1.698), (.35, 1.655), (.7, 1.56)], 0.08)
+cabin_side = eased([(1.0, .895), (1.15, .872), (1.25, .845), (1.42, .788), (1.54, .740), (1.62, .702), (1.69, .655), (1.76, .59)], 0.02)
+cabin_plan = eased([(-2.6, -.155), (-2.3, -.118), (-2.0, -.080), (-1.6, -.038), (-1.2, -.012), (-.7, 0), (-.2, 0), (.3, -.012), (.8, -.045), (1.2, -.09)], 0.07)
 screen = curve([(1.0, 1.34), (1.12, 1.175), (1.19, 1.075), (1.35, .860), (1.45, .715), (1.54, .575), (1.62, .425), (1.69, .24), (1.75, .0)])
-back_glass = curve([(1.1, -2.62), (1.257, -2.530), (1.34, -2.480), (1.45, -2.408), (1.56, -2.328), (1.63, -2.272), (1.74, -2.18)])
+back_glass = eased([(1.1, -2.62), (1.257, -2.530), (1.34, -2.480), (1.45, -2.408), (1.56, -2.328), (1.63, -2.272), (1.74, -2.18)], 0.02)
 
 
 def wheel_distance(x, z):
@@ -47,7 +65,8 @@ def lower_body(x, y, z):
     side = a - (plan(x) + flank(z) + lip + scoop(z) * doors * doors * (3 - 2 * doors))
     top = z - (bonnet(x) - .085 * a ** 2 + .028 * np.exp(-(((a - .70) / .15) ** 2)) * np.clip((x - .7) / .6, 0, 1))
     front = x - (nose(z) - nose_plan(a))
-    rear = (tail(z) + tail_plan(a)) - x
+    t = np.clip((a - .672) / .036, 0, 1)
+    rear = (tail(z) + (corner(z) - tail(z)) * t * t * (3 - 2 * t) + tail_plan(a)) - x
     f = smax(side, top, .055)
     f = smax(f, front, .04)
     f = smax(f, rear, .03)
@@ -61,12 +80,16 @@ def cabin(x, y, z):
     side = (a - (cabin_side(z) + cabin_plan(x))) * .92
     crown = roof(x) - .048 * (a / .62) ** 2.6
     front = (x - (screen(z) - .20 * (a / .75) ** 2.2)) * .62
-    rear = ((back_glass(z) + .10 * (a / .70) ** 2.4) - x) * .84
+    # The ledge above the tailgate stops short of the tail lamps.
+    ramp = lambda q: np.clip(q, 0, 1) ** 2 * (3 - 2 * np.clip(q, 0, 1))
+    rear = ((back_glass(z) + .10 * (a / .70) ** 2.4 + .11 * ramp((a - .640) / .055) * ramp((1.232 - z) / .05)) - x) * .84
     f = smax(side, z - crown, .045)
     f = smax(f, front, .03)
     f = smax(f, rear, .02)
     under = crown - .055
-    spoiler = smax(smax(z - crown, under - z, .014), smax(-2.40 + .07 * (a / .60) ** 2.5 - x, smax(x + 1.95, a - (cabin_side(1.64) + cabin_plan(x) + .002), .02), .018), .014)
+    # The spoiler sinks into the roof towards its front, so that no edge shows where they join.
+    t = np.clip((x + 2.22) / .27, 0, 1)
+    spoiler = smax(smax(z - crown + .02 * t * t * (3 - 2 * t), under - z, .014), smax(-2.40 + .07 * (a / .60) ** 2.5 - x, smax(x + 1.95, a - (cabin_side(1.64) + cabin_plan(x) + .002), .02), .018), .014)
     return smin(f, spoiler, .008)
 
 
@@ -192,7 +215,7 @@ def glaze(s):
     # Windscreen and glass roof.
     s.paint(above(poly(both(WINDSCREEN), .02)), "gloss", .003, PAINT)
     s.paint(above(poly(both(WINDSCREEN_CLEAR), .02)), "glass", .003, ("gloss",))
-    s.paint(above(poly(both(GLASS_ROOF), .02), 1.5), "gloss", .003, PAINT)
+    s.paint(above(poly(both(GLASS_ROOF), .02), 1.5), "gloss", 0, PAINT)
     s.paint(rear(poly(REAR_WINDOW, .015)), "gloss", .003, PAINT)
     s.paint(rear(poly(curved(REAR_CLEAR, .03))), "glass_dark", .003, ("gloss",))
 
@@ -223,7 +246,10 @@ def shadow_caster(cell=.055):
     """A coarse stand-in for the body that sits just inside it, so that it can cast the car's shadow without shading its panels."""
     s = Surface(body, (-2.72, 0.0, .15), (2.5, 1.06, 1.8), cell, "paint")
     glaze(s)
-    used, t = np.unique(s.t[~np.isin(s.label.astype(str), ["glass", "glass_dark"])], return_inverse=True)
+    # Sun comes into the cabin through the windscreen and the back window. The side glass is dark enough to cast a shadow of its own.
+    x = s.v[s.t].mean(1)[:, 0]
+    window = np.isin(s.label.astype(str), ["glass", "glass_dark"]) & ((x > .56) | (x < -2.12))
+    used, t = np.unique(s.t[~window], return_inverse=True)
     v = s.v[used] - s.normals(s.v[used]) * .015
     return v, np.tile([0., 0, 1], (len(v), 1)), t.reshape(-1, 3)
 
@@ -232,6 +258,9 @@ def build(cell, fine=.006):
     s = Surface(body, (-2.72, 0.0, .15), (2.5, 1.06, 1.8), cell, "paint")
     fine = min(cell, fine)
     s.refine(lambda p: np.maximum(polygon_sdf(p[:, [1, 2]], [(.44, .86), (1.1, .86), (1.1, 1.24), (.68, 1.24), (.68, 1.55), (.6, 1.55), (.66, 1.24), (.68, 1.0), (.44, 1.0)]), p[:, 0] + 2.0), fine)
+    # Steps and edges across the tailgate, and where the spoiler meets the glass.
+    s.refine(lambda p: np.maximum(np.minimum(np.abs(p[:, 2] - 1.155) - .025, np.abs(p[:, 2] - .855) - .03), np.maximum(p[:, 0] + 2.4, p[:, 1] - .72)), fine)
+    s.refine(lambda p: np.maximum(np.maximum(1.52 - p[:, 2], p[:, 0] + 2.12), -(roof(p[:, 0]) - .066 - .048 * (p[:, 1] / .62) ** 2.6 - p[:, 2]) - .012), fine)
     edge = poly(curved(WINDOWS))
     s.refine(side(lambda q: np.abs(edge(q)) - .012), fine * 1.6)
     s.refine(lambda p: np.maximum(polygon_sdf(p[:, [1, 2]], [(.5, .52), (1.1, .52), (1.1, 1.04), (.5, 1.04)]), 1.7 - p[:, 0]), fine)
@@ -247,7 +276,7 @@ def build(cell, fine=.006):
     s.paint(side(poly([(1.12, .401), (1.12, .412), (-1.12, .418), (-1.12, .407)])), "chrome", -.001, ("gloss",))
     glaze(s)
     # Back of the car, from the top down.
-    s.paint(rear(poly([(-.24, 1.556), (.24, 1.556), (.24, 1.565), (-.24, 1.565)])), "brake_glow", .003, ("gloss",))
+    s.paint(rear(poly([(-.24, 1.538), (.24, 1.538), (.24, 1.549), (-.24, 1.549)])), "brake_glow", .003, ("gloss",))
     # The spoiler is black underneath, and so are the fins that join it to the pillars.
     s.paint(lambda p: np.maximum(rear(poly(SPOILER_FIN))(p), p[:, 2] - (roof(p[:, 0]) - .048 * (np.abs(p[:, 1]) / .62) ** 2.6 - .044)), "gloss", .001, PAINT)
     s.paint(rear(poly(PILLAR_LAMP)), "lamp_dark", .012, ("paint", "gloss"))
@@ -275,6 +304,7 @@ def build(cell, fine=.006):
     s.groove(lambda p: polygon_sdf(p[:, [0, 2]], REAR_BUMPER), .0032, "gap", .008, PAINT, lambda p: np.maximum(.72 - p[:, 1], p[:, 0] + 1.6))
     s.groove(rear(poly(TAILGATE, .045)), .0045, "gap", .014, ("paint", "lamp_dark"))
     s.groove(bonnet_field, .0045, "gap", .014, PAINT)
+    s.groove(above(poly(both(GLASS_ROOF), .02), 1.5), .004, "gap", .006, ("paint", "gloss"))
     # Flush door handles and the charging flap.
     for x in (-1.195, -.065):
         s.groove(side(poly([(x - .108, 1.052), (x + .108, 1.052), (x + .108, 1.092), (x - .108, 1.092)], .012)), .0032, "gap", .007, PAINT)

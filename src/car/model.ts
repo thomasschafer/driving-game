@@ -82,13 +82,13 @@ function materials(environment: THREE.Texture, lamps: Lamps, smear: Glow): Recor
   const facing = normalView.dot(positionViewDirection).abs();
   // Metallic flake: brighter face-on, deeper at the edges, with a fine sparkle.
   const flake = mx_noise_float(positionGeometry.mul(700)).mul(0.14).add(1);
-  paint.colorNode = mix(vec3(0.007, 0.014, 0.034), vec3(0.027, 0.052, 0.112), facing.pow(1.6)).mul(flake);
+  paint.colorNode = mix(vec3(0.007, 0.012, 0.024), vec3(0.031, 0.053, 0.096), facing.pow(1.6)).mul(flake);
 
   // Hard braking throws a little red on to the paint round the lamps.
   const lampLight = across.sub(vec2(0.7, 1.0)).length().div(0.26).pow(2).add(1).reciprocal();
   paint.emissiveNode = vec3(0.035, 0.0006, 0.0012).mul(lampLight).mul(lamps.brake).mul(positionGeometry.x.smoothstep(-2.2, -2.45));
 
-  const gloss = make({ color: 0x050506, roughness: 0.07, clearcoat: 1, clearcoatRoughness: 0.02 });
+  const gloss = make({ color: 0x050506, roughness: 0.3, specularIntensity: 0.3, clearcoat: 1, clearcoatRoughness: 0.02 });
   /** Clear or tinted, with reflections that stay at full strength however clear it is. */
   const glass = (opacity: Float | number, colour = 0x030404) => {
     const m = make({ color: colour, roughness: 0.02, transparent: true, ior: 1.52, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
@@ -130,13 +130,13 @@ function rearWindow(): Float {
   const [y, up] = [across.x, across.y];
   const floor = y.smoothstep(0.1, 0.2).oneMinus().mul(0.04).add(1.265);
   const inside = floor.sub(up).max(up.sub(1.472)).max(y.sub(up.sub(1.334).mul(-0.17).add(0.494)));
-  const pitch = 0.0085;
+  const pitch = 0.0055;
   const cell = vec2(y, up).div(pitch);
   const spot = cell.sub(cell.floor()).sub(0.5).length().mul(pitch);
-  const size = inside.div(0.026).add(1).clamp(0, 1).mul(0.0052);
+  const size = inside.div(0.017).add(1).clamp(0, 1).mul(0.0036);
   const blur = across.fwidth().length().max(0.0004);
-  const dots = spot.sub(size).div(blur).add(0.5).clamp().oneMinus().mul(inside.greaterThan(-0.026).select(1, 0));
-  const lines = thin(up.div(0.0182).fract().sub(0.5).mul(0.0182), 0.0006).mul(inside.lessThan(-0.012).select(0.75, 0));
+  const dots = spot.sub(size).div(blur).add(0.5).clamp().oneMinus().mul(inside.greaterThan(-0.017).select(1, 0));
+  const lines = thin(up.div(0.0182).fract().sub(0.5).mul(0.0182), 0.0005).mul(inside.lessThan(-0.008).select(0.6, 0));
   const back = mix(float(0.62), float(1), dots.max(lines));
   return positionGeometry.x.lessThan(-2.1).select(back, float(0.8));
 }
@@ -144,7 +144,7 @@ function rearWindow(): Float {
 /** Door mirrors show the flank of the car itself along their inner edge, which the live reflections leave out. */
 function mirrorGlass<M extends THREE.MeshPhysicalNodeMaterial>(m: M): M {
   const flank = across.x.sub(across.y.sub(1.25).mul(0.35)).smoothstep(0.975, 0.985);
-  m.colorNode = mix(vec3(0.05, 0.075, 0.13), vec3(0.62, 0.65, 0.68), flank);
+  m.colorNode = mix(vec3(0.05, 0.075, 0.13), vec3(0.42, 0.45, 0.47), flank);
   return m;
 }
 

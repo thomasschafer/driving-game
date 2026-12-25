@@ -130,7 +130,7 @@ def lamps():
     for i, (z, inner, outer) in enumerate(((1.415, .5930, .6170), (1.3835, .5990, .6245), (1.3535, .6070, .6325), (1.3215, .6130, .6400), (1.2870, .6185, .6480), (1.2510, .6250, .6560))):
         lean = (outer - inner) * .02
         for dz, w in ((.0038, .0064), (-.0044, .0050)):
-            bars["tail_glow"].append(light_guide([(inner + .0015, z + dz - lean), (outer - .002, z + dz + lean)], w, .008, .006))
+            bars["tail_glow"].append(light_guide([(inner - .004, z + dz - lean), (outer + .002, z + dz + lean)], w, .008, .006))
     return bars
 
 
@@ -249,7 +249,7 @@ STAND = np.array([[1, 0, 0, 0], [0, 0, -1, 0], [0, 1, 0, 0], [0, 0, 0, 1]], floa
 def tail_fittings():
     """The camera and its housing in the black strip, the washer beside it, parking sensors, and the number plate's holder and lights."""
     out = {"gloss": [], "satin": [], "gap": []}
-    # A hood with sloping sides holds the camera, over the recess where a hand goes to open the tailgate.
+    # A hood with sloping sides holds the camera and its washer.
     out["gloss"].append(stuck_on(wedge([(-.062, -.017), (.062, -.017), (.046, .014), (-.046, .014)], [(-.046, -.015), (.046, -.015), (.038, .008), (-.038, .008)], .022), 0, 1.170))
     eye = P.moved(ball(.0085, .8), STAND)
     collar = P.moved(P.lathe([(.0125, 0), (.0125, .004), (.0095, .006), (.0095, .002)], 28), STAND)
@@ -257,8 +257,7 @@ def tail_fittings():
         at = np.diag([part, part, part, 1.])
         at[:3, 3] = [0, 0, .0215]
         out["gap"].append(stuck_on(P.moved(eye, at), y, 1.1625))
-        out["satin"].append(stuck_on(P.moved(collar, at), y, 1.1625))
-    out["gap"].append(stuck_on(P.flat(P.extrude(Polygon(ex90.curved([(-.105, -.006), (.105, -.006), (.105, .006), (-.105, .006)], .005)), .0006)), 0, 1.1490))
+        out["gloss"].append(stuck_on(P.moved(collar, at), y, 1.1625))
     for y in (.280, -.280):
         out["gap"].append(stuck_on(P.moved(P.lathe([(.0130, 0), (.0130, .0008), (.0112, .0008), (.0112, .0002)], 28), STAND), y, .4620))
         out["satin"].append(stuck_on(P.moved(P.lathe([(.0112, .0002), (.0108, .0012), (.0001, .0014)], 28), STAND), y, .4620))
@@ -285,7 +284,7 @@ def plates():
         out["plate_text"].append(P.moved(embossed(P.text_shape("EX90 EVS", .079, "DIN Condensed", "bold", .10), .0007, .0002), shift(.0050)))
         out["plate_text"].append(P.moved(embossed(sheet.buffer(-.0035).difference(sheet.buffer(-.0046)), .0003, .0001), shift(.0050)))
     for y in (.085, -.085):
-        out["lens"].append(P.moved(block((0, 0, 0), (.016, .052, .010), .003), P.frame((1, 0, 0), (0, 1, 0), (-2.590, y, .7005))))
+        out["lens"].append(P.moved(block((0, 0, 0), (.012, .036, .006), .002), P.frame((1, 0, 0), (0, 1, 0), (-2.578, y, .6945))))
     return out
 
 
@@ -313,7 +312,7 @@ def roof_fittings():
         rows = []
         # A flat-topped bar, a little wider at its foot, that grows out of the roof at each end.
         for dy, dz in ((.019, -.012), (.017, .55), (.011, .92), (.0, 1.0), (-.010, .92), (-.015, .55), (-.016, -.012)):
-            rows.append(base + np.stack([np.zeros_like(x), np.full_like(x, dy), np.where(dz > 0, dz * (.006 + .026 * rise), -.03)], 1))
+            rows.append(base + np.stack([np.zeros_like(x), np.full_like(x, dy), np.where(dz > 0, dz * (.005 + .020 * rise), -.03)], 1))
         ring = np.stack(rows, 1)
         k = ring.shape[1]
         i, j = np.meshgrid(np.arange(len(x) - 1), np.arange(k - 1), indexing="ij")
@@ -330,7 +329,7 @@ def roof_fittings():
         np.add.at(n, t.reshape(-1), np.repeat(np.where(bad[:, None], -face, face), 3, 0))
         n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
         out["gloss"].append((part[0], n, t) if sign > 0 else P.moved((part[0], n, t), np.diag([1, -1, 1, 1])))
-    return {"gloss": out["gloss"]}
+    return {"satin": out["gloss"]}
 
 
 def mirrors():
