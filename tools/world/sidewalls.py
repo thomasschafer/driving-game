@@ -25,12 +25,12 @@ from plants import leafy
 from sprites import DECAL, corners
 
 BRICKS = ("brick_old", "brick_red", "brick_dark")
-WALLS = (*BRICKS, "stone", "render", "metal")
+WALLS = (*BRICKS, "stone", "render", "tiles", "metal")
 NEAR, CELL, EYE = 62.0, .4, 2.0
 # Landmarks whose other walls are left for this.
 ONE_SIDED = {403694872, 403382370, 385030712, 952336130, 419752052, 1034175625, 401690802, 158722399, 258076739, 403943774}
 # How much of a driver's view a wall must fill (in steradians, where it looks largest) to be worth the triangles.
-LEAST_SEEN = .02
+LEAST_SEEN = .013
 STONE, WHITE, CLAY = (.72, .68, .60), (.86, .85, .81), (.44, .19, .11)
 
 

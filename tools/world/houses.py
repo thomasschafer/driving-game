@@ -1162,7 +1162,7 @@ def _build_residential(batch, bid, poly, pts, info, cluster, ground, eaves, ridg
         wall_tint = crng.choice(RED_BRICK_TINTS if wall_mat == "brick_red" else STOCK_BRICK_TINTS)
         upper_style = crng.choices(("tile_hung", "render", "brick"), (.44, .34, .22))[0]
         if upper_style == "tile_hung":
-            upper_mat, upper_tint = "tiles", (.92, .72, .60)
+            upper_mat, upper_tint = "tiles", crng.choice(((.92, .72, .60), (.72, .62, .56), (.80, .60, .52)))
         elif upper_style == "render":
             upper_mat, upper_tint = "render", crng.choice(RENDER_TINTS[:3])
         else:

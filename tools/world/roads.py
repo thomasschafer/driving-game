@@ -479,7 +479,9 @@ def kerb_side(wear, layout, paved):
                 continue
             stone = kerbed.contains(Point(p))
             d, n = d * -inside, left(d) * inside
-            if paved.contains(Point(p + n * .4)):
+            if not stone and paved.contains(Point(p + n * .9)):
+                worn_edge(wear, p, d, n, long, rng, layout)
+            elif paved.contains(Point(p + n * .4)):
                 wear.lay("grime", p + n * .36, d, long + .05, .72, rng.uniform(.55, 1), flip=bool(i % 2))
             if stone and s > next_gully:
                 next_gully = s + rng.uniform(24, 36)
@@ -490,6 +492,22 @@ def kerb_side(wear, layout, paved):
                 if layout.walk.contains(Point(q).buffer(.4)) and all(np.hypot(*(q - r[0])) > r[3] + 1.6 for r in layout.ramps):
                     kind, size = rng.choice((("cover square", .22), ("cover round", .18), ("cover square", .58), ("cover square", .62)))
                     wear.lay(kind, q, d, size * rng.choice((1, 1.4)), size, up=layout.pavement)
+
+
+MUD, LEAVES = (.50, .37, .24), (.34, .27, .17)
+
+
+def worn_edge(wear, p, d, n, long, rng, layout):
+    """The edge of a road with no kerb: soil and leaves washed on to it, tarmac broken away in places, and mud by gateways."""
+    shaded = layout.woods.distance(Point(p)) < 6
+    wear.lay("grime", p + n * .30, d, long + .05, rng.uniform(.8, 1.5), rng.uniform(.7, 1), LEAVES if shaded else MUD, flip=rng.random() < .5)
+    chance = rng.random()
+    if chance < .10:
+        wear.lay("patch dark", p + n * rng.uniform(.4, .7), d, rng.uniform(1.2, 3.0), rng.uniform(.5, .9), rng.uniform(.7, 1), lift=.010)
+    elif chance < .20:
+        wear.lay(f"crack{rng.randrange(4)}", p + n * rng.uniform(.3, .6), d, long, long * .19, .9)
+    elif chance < .26 or shaded and chance < .40:
+        wear.lay("stain", p + n * rng.uniform(.5, 1.3), d, rng.uniform(1.6, 3.2), rng.uniform(1.0, 1.8), rng.uniform(.6, 1), LEAVES if shaded else MUD, lift=.009)
 
 
 def tactiles(wear, world, layout):

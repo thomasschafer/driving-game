@@ -26,6 +26,34 @@ LOOKS = {"court": ("asphalt_old", (.46, .66, .52)), "woodland": ("grass", (.52, 
 GROWING, STEEP, IVY = ("grass", "woodland", "crop", "rough"), (.56, .58, .42), .81
 
 
+# How roads weather: freshly laid, middling and bleached, with how common each is.
+AGES = (((.74, .74, .76), .20), ((.90, .90, .91), .25), ((1.0, 1.0, 1.0), .25), ((1.14, 1.13, 1.10), .20), ((1.24, 1.21, 1.15), .10))
+
+
+def ages(layout, lanes):
+    """
+    The road in pieces that were surfaced at different times, as (shape, tint). Busier roads take the junctions, and the joints run
+    straight across. The drives round the town are all of one age.
+    """
+    left, out = lanes, []
+    own = layout.driven.buffer(9)
+    prepare(own)
+    for street in sorted(layout.streets, key=lambda s: (-s.rank, s.id)):
+        rng, s = street.rng("surface"), 0.0
+        while s < street.line.length:
+            step = rng.uniform(70, 260)
+            tint = rng.choices([a for a, _ in AGES], [w for _, w in AGES])[0]
+            part = substring(street.line, s, min(s + step, street.line.length))
+            s += step
+            if part.geom_type != "LineString" or not part.intersects(layout.region) or own.contains(part):
+                continue
+            piece = unary_union(polygons(left.intersection(part.buffer(street.width / 2 + 1.6, cap_style="flat")).difference(own)))
+            if piece.area > 4:
+                out.append((piece, tint))
+                left = unary_union(polygons(left.difference(piece)))
+    return [*out, (left, (1, 1, 1))]
+
+
 def surfaces(layout):
     """(shape, material, height above the ground, texture angle, tint) for everything that can be driven over."""
     lanes, walk = layout.lanes, layout.walk
@@ -40,7 +68,7 @@ def surfaces(layout):
     beds, scraps = layout.beds()
     slopes = layout.slopes()
     level = walk.difference(brick).difference(slabs)
-    out = [(setts.difference(channel), "setts", 0, .14), (channel, "channel", 0, .14), (lanes.difference(setts), "asphalt", 0, 0),
+    out = [(setts.difference(channel), "setts", 0, .14), (channel, "channel", 0, .14), *((shape, ("asphalt", tint), 0, 0) for shape, tint in ages(layout, lanes.difference(setts))),
            (brick.difference(course), "bricks", KERB, .14), (course, "channel", KERB, .14), (slabs, "paving", KERB, .14), (level.difference(unary_union(slopes).buffer(.001)), "footway", KERB, 0),
            (layout.yard.difference(unary_union([d[0] for d in layout.drives])), "yard", 0, 0), (scraps, "tarmac", .008, 0)]
     # What grows on the open ground.
@@ -121,7 +149,9 @@ class Draped:
             tint = np.array(tint) * (1 - steep + steep * np.array(STEEP))
             # Ivy covers the steepest banks beside the lanes.
             ivy = self.surface.normals(c[t].mean(1))[:, 2] < IVY
-            ivy[ivy] = shapely.dwithin(shapely.points(c[t[ivy]].mean(1)), lanes, 7.0)
+            where = shapely.points(c[t[ivy]].mean(1))
+            # It starts behind whatever holds the bank back.
+            ivy[ivy] = shapely.dwithin(where, lanes, 7.0) & ~shapely.dwithin(where, lanes, 2.2)
             if ivy.any():
                 used, own = np.unique(t[ivy], return_inverse=True)
                 shade = .62 + .3 * np.random.default_rng(int(abs(c[used[0]] @ [97, 389]))).random((len(used), 1))
@@ -137,7 +167,7 @@ def lay(batch, layout, surface, triangles, tile):
     draped = Draped(surface, triangles)
     dry = unary_union([layout.water, layout.ballast])
     for shape, name, up, angle in surfaces(layout):
-        material, tint = LOOKS.get(name, (name, (1, 1, 1)))
+        material, tint = name if isinstance(name, tuple) else LOOKS.get(name, (name, (1, 1, 1)))
         for part in polygons(unary_union(polygons(shape.intersection(tile))).difference(dry) if name in (*GROWING, "yard") else shape.intersection(tile)):
             draped.lay(batch, material, part, up, tint, angle, name in GROWING, layout.lanes)
     under = lambda p: surface.low(p)
