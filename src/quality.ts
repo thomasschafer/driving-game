@@ -19,16 +19,24 @@ export interface Quality {
   readonly effects: boolean;
   /** Moving cars kept going, of which about two thirds are within 250 m. */
   readonly traffic: number;
+  /** Pedestrians kept active within `peopleRange` metres of the camera. */
+  readonly people: number;
+  /** Maximum number of pedestrians drawn with the detailed near model. */
+  readonly peopleNear: number;
+  readonly peopleRange: number;
+  readonly peopleDetailRange: number;
 }
 
 const HIGH: Quality = {
   carModel: 'ex90.glb', pixelRatio: 1.5, smallTextures: false, anisotropy: 8, shadowSize: 2048, shadowCascades: 3, shadowDistance: 170,
   reflectionSize: 256, reflectionInterval: 1, detailRange: 1, treeRange: 1, woodland: 1, effects: true, traffic: 19,
+  people: 60, peopleNear: 24, peopleRange: 120, peopleDetailRange: 25,
 };
 
 const LOW: Quality = {
   carModel: 'ex90-lite.glb', pixelRatio: 1.5, smallTextures: true, anisotropy: 4, shadowSize: 1024, shadowCascades: 2, shadowDistance: 80,
   reflectionSize: 128, reflectionInterval: 2, detailRange: 0.6, treeRange: 0.4, woodland: 0.45, effects: false, traffic: 11,
+  people: 25, peopleNear: 7, peopleRange: 115, peopleDetailRange: 22,
 };
 
 export const isTouch = matchMedia('(pointer: coarse)').matches;

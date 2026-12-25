@@ -10,6 +10,7 @@ import { Input } from './input';
 import { AdaptiveResolution, chooseQuality, isTouch } from './quality';
 import { Minimap } from './minimap';
 import { BRICK } from './world/materials';
+import { loadPeople } from './people';
 import { createPipeline, LOOK } from './render/pipeline';
 import { Reflections } from './render/reflections';
 import { loadSky } from './render/sky';
@@ -53,10 +54,10 @@ async function start(): Promise<void> {
 
   const reflections = new Reflections(renderer, scene, quality.reflectionSize);
   const loadingCars = CarModels.load(assets, quality, reflections.texture);
-  const [street, trees, cars, parked, roads, model] = await Promise.all([loadStreet(assets, quality, reflections.texture), loadTrees(assets, quality), loadingCars, loadParked(assets, quality, loadingCars), Roads.load(assets), CarModel.load(assets, quality.carModel, EX90, reflections.texture)]);
-  scene.add(street.root, trees.root, parked.root, cars.crowds.root, model.root);
-
   const spawn = parseSpawn(params.get('at')) ?? alongRoute(params.get('s'), ground.meta.routes[params.get('road') ?? 'town']) ?? ground.meta.spawn;
+  const [street, trees, cars, parked, roads, model, people] = await Promise.all([loadStreet(assets, quality, reflections.texture), loadTrees(assets, quality), loadingCars, loadParked(assets, quality, loadingCars), Roads.load(assets), CarModel.load(assets, quality.carModel, EX90, reflections.texture), loadPeople(assets, ground, quality, reflections.texture, spawn, params.has('still'))]);
+  scene.add(street.root, trees.root, parked.root, cars.crowds.root, model.root, people.root);
+
   let vehicle = new Vehicle(EX90, ground, spawn);
   const chase = new ChaseCamera(vehicle, ground);
   // Views that are frozen for comparing leave the traffic out unless they ask for it.
@@ -80,9 +81,10 @@ async function start(): Promise<void> {
     vehicle = new Vehicle(EX90, ground, spawn);
     chase.follow(vehicle);
     others = new Traffic(roads, ground, traffic, playerOf(vehicle));
+    people.reset(spawn);
     sun.withShadowsHeld(() => reflections.refresh(place(), [model.root]));
   };
-  if (import.meta.env.DEV) Object.assign(window, { game: { THREE, camera: chase.camera, look: LOOK, brick: BRICK, sunlight: sun.light, scene, model, sun, renderer, get vehicle() { return vehicle; }, get traffic() { return others; } } });
+  if (import.meta.env.DEV) Object.assign(window, { game: { THREE, camera: chase.camera, look: LOOK, brick: BRICK, sunlight: sun.light, scene, model, sun, renderer, people, get vehicle() { return vehicle; }, get traffic() { return others; } } });
   const asked = Number(params.get('ratio') ?? quality.pixelRatio);
   if (!(asked > 0)) throw new Error(`Bad ?ratio= value: ${params.get('ratio')}`);
   let ratio = Math.min(devicePixelRatio, asked);
@@ -109,6 +111,7 @@ async function start(): Promise<void> {
   chase.snap();
   model.update(vehicle, false);
   fleet.update(others, chase.camera.position, 0);
+  people.update(0, playerOf(vehicle), chase.camera.position, others.cars);
   // Building the shaders blocks the page for a while, so let the message appear first.
   element('stage-name').textContent = 'Preparing the graphics…';
   await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
@@ -142,8 +145,10 @@ async function start(): Promise<void> {
     const keys = input.read(dt);
     const controls = touch?.merge(keys) ?? keys;
     if (!frozen) adaptive.frame(dt);
-    if (dt > 0) others.update(dt, playerOf(vehicle), { x: chase.camera.position.x, y: -chase.camera.position.z });
-    vehicle.obstacles = others.cars.filter((c) => Math.hypot(c.x - vehicle.x, c.y - vehicle.y) < 12);
+    const player = playerOf(vehicle);
+    if (dt > 0) others.update(dt, player, { x: chase.camera.position.x, y: -chase.camera.position.z });
+    people.update(frozen ? 0 : dt, player, chase.camera.position, others.cars);
+    vehicle.obstacles = [...others.cars.filter((c) => Math.hypot(c.x - vehicle.x, c.y - vehicle.y) < 12), ...people.obstaclesNear(vehicle.x, vehicle.y, 12)];
     if (!frozen) vehicle.update(dt, controls);
     audio.update(vehicle, controls.throttle, others.cars);
     if (pinned) chase.pin(...pinned);
