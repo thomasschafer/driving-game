@@ -63,7 +63,7 @@ async function play(): Promise<void> {
   const asking = parseSpawn(params.get('at') ?? takeResume());
   const spawn = (asking && ground.exists(asking.x, asking.y) ? asking : undefined) ?? alongRoute(params.get('s'), ground.meta.routes[params.get('road') ?? 'town']) ?? ground.meta.spawn;
   const places = new Places();
-  const [street, trees, cars, roads, model] = await Promise.all([Street.load(assets, quality, reflections.texture), loadTrees(assets, quality), CarModels.load(assets, quality, reflections.texture), Roads.load(assets), CarModel.load(assets, EX90, reflections, sky.sunDirection, quality)]);
+  const [street, trees, cars, roads, model] = await Promise.all([Street.load(assets, quality, reflections.texture), loadTrees(assets, quality), CarModels.load(assets, quality, reflections.texture), Roads.load(assets), CarModel.load(assets, EX90, reflections, sky.sunDirection, ground, quality)]);
   const parked = new Parked(cars, quality);
   const world = new World(assets, ground, street, parked, places, quality);
   await world.arrive(spawn.x, spawn.y);

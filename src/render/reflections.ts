@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { Break, clearcoatRoughness, cubeTexture, float, Fn, If, int, Loop, mrt, output, pmremTexture, positionView, positionWorld, uniform, uniformArray, vec3, vec4 } from 'three/tsl';
+import { Break, clearcoatRoughness, cubeTexture, float, Fn, If, int, Loop, mix, mrt, output, pmremTexture, positionView, positionWorld, uniform, uniformArray, vec3, vec4 } from 'three/tsl';
 
 type Vec3 = THREE.Node<'vec3'>;
 type Float = THREE.Node<'float'>;
@@ -12,17 +12,23 @@ interface Asked {
 
 /** Surfaces smoother than this reflect the cube map itself, and rougher ones a blurred copy. */
 const MIRROR = 0.2;
+/**
+ * Nearness is read from a copy of the cube map this many pixels to a side. That smooths the jumps at the edges of things, so
+ * that reflections bend a little there instead of tearing. Flat walls and roads keep their shape, as nearness changes evenly
+ * across them.
+ */
+const SMOOTH = 48;
 /** How many times a guess at where a ray lands is corrected. */
-const GUESSES = 2;
-/** Walking a ray: how many strides, how long the first is in metres, and how much each grows, which reaches about 190 m. */
-const STRIDES = 11;
+const GUESSES = 3;
+/** Walking a ray: how many strides, how long the first is in metres, and how much each grows, which reaches about 175 m. */
+const STRIDES = 14;
 const FIRST_STRIDE = 0.3;
-const STRIDE = 1.75;
-const HALVINGS = 5;
+const STRIDE = 1.5;
+const CLOSINGS = 3;
 /** Rays towards the road are followed at most this far to begin with, in metres. */
 const REACH = 60;
 
-/** Keeps whatever is already in the picture's alpha, where reflections store distances, when something see-through is drawn over it. */
+/** Keeps whatever is already in the picture's alpha, where reflections store nearness, when something see-through is drawn over it. */
 function keepsAlpha(material: THREE.Material): void {
   if (!material.transparent || material.blendDstAlpha !== null) return;
   if (material.blending === THREE.NormalBlending) {
@@ -35,11 +41,11 @@ function keepsAlpha(material: THREE.Material): void {
   material.needsUpdate = true;
 }
 
-/** A surface's colour with its distance, or with its own opacity if it's see-through, as blending needs that. */
-const withDistance = Fn((_: unknown, builder: THREE.NodeBuilder) => (builder.material?.transparent ? output : vec4(output.rgb, positionView.length())));
+/** A surface's colour with its nearness, which is one over its distance in metres, or with its own opacity if it's see-through, as blending needs that. */
+const withNearness = Fn((_: unknown, builder: THREE.NodeBuilder) => (builder.material?.transparent ? output : vec4(output.rgb, positionView.length().reciprocal())));
 
 /**
- * Live reflections: a cube map of the street around the car, redrawn one face per frame. Its alpha holds how far away
+ * Live reflections: a cube map of the street around the car, redrawn one face per frame. Its alpha holds how near
  * everything is, so that `near` can show things where they'd really be reflected from each point of the car.
  */
 export class Reflections {
@@ -52,7 +58,7 @@ export class Reflections {
   /** Where each side of the cube was last drawn from: towards +x, -x, +y, -y, +z and -z. */
   private readonly origins = Array.from({ length: 6 }, () => new THREE.Vector3());
   private readonly ground = uniform(0);
-  private readonly outputs = mrt({ output: withDistance() });
+  private readonly outputs = mrt({ output: withNearness() });
   private face = 0;
 
   constructor(private readonly renderer: THREE.WebGPURenderer, private readonly scene: THREE.Scene, private readonly size = 256) {
@@ -141,14 +147,14 @@ class Surroundings extends THREE.TempNode<'vec3'> {
     return point.sub(this.origins.element(sideOf(way)));
   }
 
-  /** How far away the cube map's picture is in a direction. */
-  private reach(way: Vec3): Float {
-    return cubeTexture(this.cube, way).level(float(1)).a;
+  /** How near the cube map's picture is in a direction, as one over its distance. */
+  private nearness(way: Vec3): Float {
+    return cubeTexture(this.cube, way).level(float(Math.log2(this.size / SMOOTH))).a;
   }
 
   /**
    * The direction to look up in the cube map for a ray leaving this point of the car, guessing where it lands and correcting
-   * the guess a couple of times. It's cheap, but edges close by come out ragged.
+   * the guess a few times. It's cheap, but bends things that are very close by.
    */
   private guessed(ray: Vec3): Vec3 {
     return Fn(() => {
@@ -159,7 +165,7 @@ class Surroundings extends THREE.TempNode<'vec3'> {
       const aim = ray.y.lessThan(-0.005).select(landing.normalize(), ray).toVar();
       Loop({ start: 0, end: GUESSES, type: 'int', condition: '<' }, () => {
         const offset = this.seen(from, aim).toVar();
-        const distance = this.reach(aim);
+        const distance = this.nearness(aim).max(1e-4).reciprocal();
         const along = offset.dot(ray).toVar();
         const further = along.mul(along).sub(offset.dot(offset)).add(distance.mul(distance)).max(0).sqrt().sub(along).max(0.01);
         aim.assign(offset.add(ray.mul(further)).normalize());
@@ -172,32 +178,40 @@ class Surroundings extends THREE.TempNode<'vec3'> {
   private walked(ray: Vec3): Vec3 {
     return Fn(() => {
       const from = positionWorld;
+      /** Above 0 once the ray is behind what the picture shows. It changes smoothly along the ray, which closing in relies on. */
       const past = (t: Float): Float => {
         const point = this.seen(from.add(ray.mul(t)), this.seen(from.add(ray.mul(t)), ray)).toVar();
-        return point.length().sub(this.reach(point));
+        return this.nearness(point).sub(point.length().reciprocal());
       };
       const near = float(0).toVar();
       const far = float(0).toVar();
-      const found = float(0).toVar();
+      const before = float(-1).toVar();
+      const after = float(-1).toVar();
       Loop({ start: 0, end: STRIDES, type: 'int', condition: '<' }, () => {
         far.assign(near.mul(STRIDE).add(FIRST_STRIDE));
-        const behind = past(far).toVar();
-        // Much further behind means that it's passing at the back of something thin.
-        If(behind.greaterThan(0).and(behind.lessThan(far.sub(near).mul(1.1).add(0.3))), () => {
-          found.assign(1);
+        after.assign(past(far));
+        If(after.greaterThan(0), () => {
           Break();
         });
         near.assign(far);
+        before.assign(after);
       });
       const aim = vec3(ray).toVar();
-      If(found.greaterThan(0), () => {
-        Loop({ start: 0, end: HALVINGS, type: 'int', condition: '<' }, () => {
-          const middle = near.add(far).mul(0.5).toVar();
-          const behind = past(middle).greaterThan(0);
-          far.assign(behind.select(middle, far));
-          near.assign(behind.select(near, middle));
+      If(after.greaterThan(0), () => {
+        const t = far.toVar();
+        Loop({ start: 0, end: CLOSINGS, type: 'int', condition: '<' }, () => {
+          t.assign(mix(near, far, before.div(before.sub(after)).clamp(0.02, 0.98)));
+          const now = past(t).toVar();
+          If(now.greaterThan(0), () => {
+            far.assign(t);
+            after.assign(now);
+          }).Else(() => {
+            near.assign(t);
+            before.assign(now);
+          });
         });
-        const end = from.add(ray.mul(near.add(far).mul(0.5)));
+        t.assign(mix(near, far, before.div(before.sub(after)).clamp()));
+        const end = from.add(ray.mul(t));
         aim.assign(this.seen(end, this.seen(end, ray)).normalize());
       });
       return aim;
@@ -213,9 +227,10 @@ class Surroundings extends THREE.TempNode<'vec3'> {
     const mirror = rough === (clearcoatRoughness as unknown as Float) || (clearcoat === 0 && roughness < MIRROR);
     if (!mirror) return pmremTexture(this.cube, ray, rough);
     // Neighbouring pixels say how much of the street is squeezed into this one.
-    const spread = ray.dFdx().length().max(ray.dFdy().length()).max(rough.mul(rough));
+    const aim = (this.walk ? this.walked(ray) : this.guessed(ray)).toVar();
+    const spread = aim.dFdx().length().max(aim.dFdy().length()).max(rough.mul(rough));
     const level = spread.mul(this.size / 2).max(1).log2();
-    const light = cubeTexture(this.cube, this.walk ? this.walked(ray) : this.guessed(ray)).level(level).rgb;
+    const light = cubeTexture(this.cube, aim).level(level).rgb;
     return this.clear ? light.mul(this.clear(ray)) : light;
   }
 }
