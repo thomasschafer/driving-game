@@ -186,7 +186,8 @@ def fence(batch, layout, height):
     if layout.ballast.is_empty:
         return []
     line = layout.ballast.buffer(2.6).boundary.difference(unary_union([layout.lanes.buffer(3.0), layout.walk.buffer(.6), layout.solid.buffer(.6), layout.decks.buffer(1), layout.water, layout.region.boundary.buffer(.5)]))
-    lines = []
+    lines, seen = [], layout.everything.buffer(45)
+    shapely.prepare(seen)
     for path in polylines(shapely.line_merge(line)):
         if path.length < 3:
             continue
@@ -205,8 +206,8 @@ def fence(batch, layout, height):
                     f.rect("metal", 0, wide, v, v + .06, .012, STEEL)
                 if x is p:
                     f.rect("metal", -.05, .05, -.2, 1.85, .02, STEEL)
-                    for u in np.arange(.17, wide, .17):
-                        f.rect("metal", u - .034, u + .034, .06, 1.8, .025, STEEL)
+                    for u in np.arange(.2, wide, .2 if seen.intersects(Point(p)) else .55):
+                        f.rect("metal", u - .036, u + .036, .06, 1.8, .025, STEEL)
     return lines
 
 

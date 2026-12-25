@@ -28,6 +28,7 @@ BRICKS_FROM = 72.0            # Brick covers everything from here to the shopfro
 SETTS_REACH = 9.0             # It covers the road this far either side of the centre line.
 HOLD, BANK = 1.6, 6.0         # A bridge's height carries on this far past its sides, and then gives way to the ground's by here.
 CIRCLE, PASSING = 6.2, 75.0    # The radius of a turning circle, and how often narrow lanes have a passing place.
+OPEN_SIDED = ("roof", "carport")     # Buildings with nothing below the roof but posts.
 ISLAND = 420.0                # Square metres below which ground with road all round it is a traffic island.
 GREEN_USES = ("grass", "recreation_ground", "village_green", "cemetery", "meadow", "churchyard")
 # How far the ground's triangles may stray from the survey, by metres from the middle of the nearest road.
@@ -99,7 +100,7 @@ class Terrain:
         gap = self.gap_from([s.line for s in streets])
         share = np.clip((gap - 18) / 25, 0, 1)
         self.z = ndimage.gaussian_filter(z, 1.5) * (1 - share) + ndimage.gaussian_filter(z, 3.5) * share
-        self.bridges, self.flyovers, self.roads, self.waters = [], [], None, []
+        self.bridges, self.flyovers, self.roads, self.waters, self.cuts = [], [], None, [], []
         self.level = np.zeros(z.shape, "f4")
 
     @property
@@ -217,14 +218,26 @@ class Surface:
         gx, gy = np.meshgrid(x, y)
         points = np.column_stack([gx.ravel(), gy.ravel()])
         raw = terrain(points).reshape(rows, cols)
+        # Level ground dug into the banks for people to park on.
+        dug = np.zeros((rows, cols), bool)
+        for shape, level in terrain.cuts:
+            a, b, c, d = shape.bounds
+            c0, r0, c1, r1 = (int(np.floor((a - x[0]) / CELL)), int(np.floor((b - y[0]) / CELL)), int(np.ceil((c - x[0]) / CELL)) + 1, int(np.ceil((d - y[0]) / CELL)) + 1)
+            if c0 < 0 or r0 < 0 or c1 > cols or r1 > rows:
+                continue
+            part = np.s_[r0:r1, c0:c1]
+            inside = shapely.dwithin(shape, shapely.points(gx[part], gy[part]), .75)
+            raw[part] = np.where(inside, level, raw[part])
+            dug[part] |= inside
         gap = np.full((rows, cols), 999.0)
         near, far = terrain.roads.query_nearest(shapely.points(points), all_matches=False, return_distance=True)
         gap.ravel()[near[0]] = far
         shore = terrain.sample(terrain.shore, points, 0).reshape(rows, cols) > 0
         allowed = np.interp(gap, *zip(*ALLOWED))
         allowed = np.where(shore, np.minimum(allowed, .05), allowed)
+        allowed = np.where(ndimage.binary_dilation(dug, iterations=2), .005, allowed)
         tin = Tin(raw, allowed)
-        low = terrain.bare(points).reshape(rows, cols)
+        low = np.where(dug, raw, terrain.bare(points).reshape(rows, cols))
         z = np.round(tin.z * 1000) / 1000
         apart = np.abs(raw - low) > CROWN + .02
         out = cls(float(x[0]), float(y[0]), z, np.where(apart, np.minimum(low, z), z), terrain.sample(terrain.level, points).reshape(rows, cols), tin)
@@ -445,7 +458,7 @@ class Layout:
         self.driven = MultiLineString(list(lines.values()))
         self.everything = MultiLineString([s.line for s in streets])
         homes = [Polygon(b["poly"]) for b in world["buildings"]]
-        self.solid = unary_union([p for p in homes if p.is_valid and p.intersects(area)])
+        self.solid = unary_union([p for p, b in zip(homes, world["buildings"]) if p.is_valid and p.intersects(area) and b["tags"].get("building") not in OPEN_SIDED])
         self.decks = unary_union([b.shape for b in terrain.bridges])
         ways = [r for r in world["roads"] if r["tags"]["highway"] in WIDTHS]
         paths, widths = np.array([LineString(r["pts"]) for r in ways]), np.array([road_width(r) for r in ways])
@@ -469,7 +482,12 @@ class Layout:
         shape = lambda a: Polygon(a["pts"]).buffer(0)
         tagged = lambda **kinds: unary_union([shape(a) for a in world["areas"] if any(a["tags"].get(k) in v for k, v in kinds.items())]).intersection(area)
         self.greens = tagged(landuse=GREEN_USES, leisure=("park", "garden", "pitch", "nature_reserve", "golf_course"), natural=("scrub", "wood", "grassland", "heath"))
-        self.woods = tagged(natural=("wood",), landuse=("forest",))
+        # Woods are wherever trees stand close together away from houses, mapped or not.
+        mapped = tagged(natural=("wood",), landuse=("forest",))
+        crowns = unary_union(shapely.buffer(shapely.points([t[:2] for t in world["trees"] if t[2] > 6]), 5.2, quad_segs=2)).buffer(-3.4).buffer(5).buffer(-2)
+        close = unary_union(shapely.buffer(np.array([p for p in homes if p.is_valid and p.area > 38]), 17, quad_segs=2))
+        thick = [p for p in polygons(crowns.difference(close).intersection(area).buffer(-3).buffer(3)) if p.area > 700]
+        self.woods = unary_union([mapped, *thick]).simplify(.6)
         self.crops = tagged(landuse=("farmland",))
         self.rough = tagged(natural=("scrub", "grassland", "heath"), landuse=("meadow",))
         aisles = [LineString(r["pts"]).buffer(8.5, cap_style="flat") for r in world["roads"] if r["tags"].get("service") == "parking_aisle"]

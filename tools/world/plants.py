@@ -47,19 +47,34 @@ def tuft(batch, sprite, at, z, wide, tall, rng, tint=(.74, .74, .70), cards=1, t
         card(batch, sprite, [at[0], at[1], z - .02], bearing(a), lean, wide * rng.uniform(.8, 1.2), tall * rng.uniform(.75, 1.2), UP, tint, rng.random() < .5)
 
 
+ROUNDED = .75                 # Metres over which a hedge rounds off at each end.
+
+
+def capped(points, ground, reach):
+    """Extra points near both ends of a line, and how full the hedge is at each point: 1 along its length, less towards its ends."""
+    along = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))])
+    reach = min(reach, along[-1] * .4)
+    near = reach * np.array([0, .06, .22, .5, 1])
+    stops = np.unique(np.concatenate([near, along[(along > reach * 1.2) & (along < along[-1] - reach * 1.2)], along[-1] - near]))
+    gap = np.clip(np.minimum(stops, along[-1] - stops) / max(reach, 1e-6), 0, 1)
+    return np.column_stack([np.interp(stops, along, points[:, k]) for k in (0, 1)]), np.interp(stops, along, ground), np.maximum(np.sqrt(1 - (1 - gap) ** 2), .22)
+
+
 def hedge(batch, points, ground, tall, rng, deep=.36, sprite="hedge", tone=1.0):
-    """A clipped hedge along a line: a rounded body that wavers, with loose leaves breaking its outline."""
+    """A clipped hedge along a line: a rounded body that wavers and rounds off at its ends, with loose leaves breaking its outline."""
+    points, ground, size = capped(np.asarray(points, float), np.asarray(ground, float), min(ROUNDED, tall * .7))
     d = np.gradient(points, axis=0)
     d /= np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-9)
     n = np.column_stack([-d[:, 1], d[:, 0]])
     along = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))])
     phase = rng.uniform(0, 50)
     wave = np.array([np.sin(s * .55 + phase) * .55 + np.sin(s * 1.3 + phase * 2) * .3 + rng.gauss(0, .25) for s in along])
-    outline = [(-.95, -.12), (-1.04, .45), (-1.0, .88), (-.80, .985), (0, 1.015), (.80, .985), (1.0, .88), (1.04, .45), (.95, -.12)]
+    # Nobody clips a long hedge quite level.
+    swell = np.array([np.sin(s * .21 + phase * 3) * .05 + np.sin(s * .47 + phase) * .03 for s in along])
+    outline = [(-.95, -.12), (-1.04, .45), (-1.0, .80), (-.78, .95), (0, 1.03), (.78, .95), (1.0, .80), (1.04, .45), (.95, -.12)]
     rows = []
     for i, p in enumerate(points):
-        pinch = .55 if i in (0, len(points) - 1) else 1
-        w, h = deep * (1 + .10 * wave[i]) * (.86 if pinch < 1 else 1), tall * (1 + .035 * wave[i]) - (.06 if pinch < 1 else 0)
+        w, h = deep * (1 + .10 * wave[i]) * size[i], tall * (1 + .035 * wave[i] + swell[i]) * (.55 + .45 * size[i])
         rows.append([[*(p + n[i] * u * w * (1 + rng.gauss(0, .03))), ground[i] + (v * h if v > 0 else v)] for u, v in outline])
     rows, m = np.array(rows), len(outline)
     # Rounded normals make the flat faces read as one soft mass.
@@ -83,11 +98,22 @@ def hedge(batch, points, ground, tall, rng, deep=.36, sprite="hedge", tone=1.0):
         batch.add("hedge", cap, [[*(d[end] * sign), 0]] * m, np.array(outline) * [deep, tall], fan, (shade, shade, shade))
     for i in range(len(points) - 1):
         length = along[i + 1] - along[i]
-        for _ in range(max(1, round(length * 2.0))):
+        for _ in range(round(length * 2.0 + rng.random() * .5)):
             t, side = rng.random(), rng.choice((-1, 1))
             top = rng.random() < .55
             u, v = (rng.uniform(-.8, .8), .97) if top else (side * .98, rng.uniform(.45, .85))
-            p = points[i] * (1 - t) + points[i + 1] * t + (n[i] * u * deep)
-            z = ground[i] * (1 - t) + ground[i + 1] * t + v * tall
+            full = size[i] * (1 - t) + size[i + 1] * t
+            p = points[i] * (1 - t) + points[i + 1] * t + (n[i] * u * deep * full)
+            z = ground[i] * (1 - t) + ground[i + 1] * t + v * tall * (.55 + .45 * full)
             out = np.array([*(n[i] * (u * .5 if top else side)), 1.0 if top else .3])
             leafy(batch, sprite, [*p, z], out, rng.uniform(.26, .42), rng, (shade * 1.05,) * 3)
+
+
+def bramble(batch, at, z, wide, tall, rng):
+    """A mound of brambles or a leafy sapling: a few big sprays, dark inside and lighter on top."""
+    shade = rng.uniform(.52, .82)
+    for k in range(5 if wide < 1.6 else 7):
+        a, h = k * 2.4 + rng.uniform(-.4, .4), rng.uniform(.18, .72)
+        reach = wide * rng.uniform(.10, .34)
+        out = bearing(a) * .9 + UP * h
+        leafy(batch, "shrub" if rng.random() < .7 else "hedge", [at[0] + np.cos(a) * reach, at[1] + np.sin(a) * reach, z + tall * h], out, max(wide, tall) * rng.uniform(.55, .85), rng, np.array([shade * .92, shade, shade * .74]) * (.72 + .45 * h))

@@ -15,6 +15,9 @@ BLOCK = 128.0
 SIZES = {name: np.array(entry["size"], "f4") for name, entry in json.loads((Path(__file__).resolve().parents[2] / "public" / "assets" / "textures" / "textures.json").read_text()).items()}
 
 
+THIN = .13                    # Metres.
+
+
 def block_of(points):
     """Which block each point is in."""
     return np.floor(np.asarray(points)[..., :2] / BLOCK).astype(int)
@@ -34,6 +37,8 @@ class Batch:
 
     def __init__(self, tile=None):
         self.data, self.around, self.bounds, self.owned = {}, {}, tile.bounds if tile is not None else None, None
+        # Away from the drives round the town, thin things are drawn as their fronts alone.
+        self.fine = True
 
     def holds(self, x, y):
         if self.bounds is None:
@@ -133,6 +138,8 @@ class Frame:
 
     def box(self, material, u0, u1, v0, v1, w0, w1, tint=(1, 1, 1), faces="fltrb"):
         """A box standing off the wall. Faces: front, left, right, top, bottom."""
+        if not self.batch.fine and w1 - w0 < THIN and "f" in faces:
+            faces = "f"
         if "f" in faces:
             self.rect(material, u0, u1, v0, v1, w1, tint)
         if "l" in faces:

@@ -10,7 +10,7 @@ from eras import FRONTS, era_of
 from furniture import spin
 from ground import polylines
 from kit import Frame, polygons
-from plants import hedge, shrub, tuft
+from plants import bramble, hedge, shrub, tuft
 from roads import along, left, unit
 from streets import seeded
 
@@ -41,6 +41,8 @@ class Plot:
     grand: bool               # Flats and other big buildings.
     public: bool = False      # A shop, a church or the like.
     era: str = "interwar"     # When the street was built, as in eras.py.
+    dug: tuple | None = None  # A parking space cut into the bank: (middle, half its width, depth, height), as for drives.
+    steps: tuple | None = None    # A path with steps: (place along the plot, from and to, going in).
     gaps: list = field(default_factory=list)
     drive: tuple | None = None
 
@@ -119,8 +121,25 @@ def survey(world, layout):
     return plots, empty, forecourts
 
 
-def plan(world, layout, doors):
-    """Decide where drives, gates and the paths to people's front doors go, and drop the kerbs. Has to come before the ground is laid."""
+STEEPEST = .13                # The most that a drive rises or falls, in metres per metre.
+SPACE = 5.4                   # How deep a parking space is.
+
+
+def steepness(height, plot, s, half, deep):
+    """How steep the ground is along a drive and across it, whichever is more."""
+    ins = np.arange(0, deep + .1, 1.0)
+    left_, right_ = (height([plot.at(s + e, i) for i in ins]) for e in (-half, half))
+    middle = (left_ + right_) / 2
+    along_ = np.abs(middle[2:] - middle[:-2]).max(initial=0) / 2 if len(ins) > 2 else 0
+    return max(float(along_), float(np.abs(left_ - right_).max()) / (2 * half))
+
+
+def plan(world, layout, doors, height):
+    """
+    Decide where drives, gates and the paths to people's front doors go, and drop the kerbs. Has to come before the ground is laid.
+    Returns the plots, the stretches with none, and the spaces to be dug into banks as (shape, height).
+    """
+    cuts = []
     plots, empty, forecourts = survey(world, layout)
     entrances, walls = shapely.STRtree([Point(d) for d in doors]), shapely.STRtree(polygons(layout.solid))
     lanes, kerbs = shapely.STRtree([layout.lanes.boundary] if layout.lanes.boundary.geom_type == "LineString" else list(layout.lanes.boundary.geoms)), layout.kerb_edges()
@@ -156,9 +175,24 @@ def plan(world, layout, doors):
             # Not enough room beside the house, so the front garden has been given over to parking.
             half, s, room = min(wide / 2 - .7, rng.uniform(1.6, 2.6)), (plot.start + plot.end) / 2, plot.deep - .1
         else:
+            half = 0
+        if half and steepness(height, plot, s, half, min(room, max(plot.deep, 2) + 5)) > STEEPEST:
+            # Too steep to drive up. If it's a bank above the road, there's a level space dug into it.
+            inner, outer = float(height([plot.at(s, SPACE + .6)])[0]), float(height([plot.at(s, -.2)])[0])
+            half = min(max(half, 1.6), wide / 2 - .5, 2.7)
+            if SPACE < room and .25 < inner - outer < 2.6 and half >= 1.5 and plot.start + half < s < plot.end - half:
+                level = outer + .06
+                plot.dug = s, half, SPACE, level
+                cuts.append((Polygon([plot.at(s - half, -.2), plot.at(s + half, -.2), plot.at(s + half, SPACE), plot.at(s - half, SPACE)]), level))
+                room = SPACE - .1
+            else:
+                half = 0
+        if not half:
             s = door[0] if door else plot.start + wide * rng.choice((.3, .5, .7))
             plot.gaps.append((s - .5, s + .5))
             stop = min(depth(s), 7) + .1
+            if stop > 1.5 and steepness(height, plot, s, .45, stop) > .16:
+                plot.steps = s, 0.0, stop
             laid.append((Polygon([plot.at(s - .48, -.05), plot.at(s + .48, -.05), plot.at(s + .48, stop), plot.at(s - .48, stop)]).buffer(0), rng.choice(("slabs", "blocks", "tarmac", "slabs")), rng.uniform(0, 3)))
             continue
         # The kerb, or where the drive meets the edge of a road that has none.
@@ -169,13 +203,13 @@ def plan(world, layout, doors):
             continue
         kerb = np.array(edge.interpolate(edge.project(mouth)).coords[0])
         plot.gaps.append((s - half - .1, s + half + .1))
-        stop = min(room, max(plot.deep, 2) + 5) + .1
+        stop = (SPACE if plot.dug else min(room, max(plot.deep, 2) + 5)) + .1
         lip = -reach - .5 if not paved.intersects(mouth.buffer(BACK + .3)) else -.05
         shape = Polygon([plot.at(s - half, lip), plot.at(s + half, lip), plot.at(s + half, stop), plot.at(s - half, stop)]).buffer(0)
         plot.drive = (s, half, stop)
         laid.append((shape, kind, np.arctan2(*along(plot.path, s)[1][::-1])))
         cut(kerb, half)
-        if room > 6 and plot.deep > 1.4 and half < 1.5:
+        if not plot.dug and room > 6 and plot.deep > 1.4 and half < 1.5:
             # A path from the drive to the front door.
             t = door[0] if door else (plot.start + plot.end) / 2
             laid.append((Polygon([plot.at(s, plot.deep - 1.2), plot.at(t, plot.deep - 1.2), plot.at(t, plot.deep + .2), plot.at(s, plot.deep + .2)]).convex_hull.difference(shape), "slabs", 0.0))
@@ -193,7 +227,7 @@ def plan(world, layout, doors):
                 line = LineString([q, q + 7 * np.array([np.cos(a), np.sin(a)])]).intersection(near)
                 if not line.is_empty:
                     cut(np.array(min(getattr(line, "geoms", [line]), key=lambda g: g.distance(Point(q))).coords[0]), .8)
-    return plots, empty
+    return plots, empty, cuts
 
 
 class Fence:
@@ -237,7 +271,8 @@ class Fence:
 
     def rails(self, pts, tall, kind):
         """Pickets, iron railings on a low wall, close boards, or a post and rail fence."""
-        rng = self.rng
+        # Where there are fewer uprights, each is wider, so that as much shows through.
+        rng, wide = self.rng, 1 if self.batch.fine else 1.45
         if kind == "railings":
             self.wall(pts, .42, rng.choice(("brick_old", "brick_red", "stone")), True)
         for f, w, inside in self.runs(pts):
@@ -245,14 +280,14 @@ class Fence:
                 for v in (.28, tall - .26):
                     f.box("plain", 0, w, v, v + .07, 0, .02, PICKET, "ftb")
                 if not inside:
-                    for u in np.arange(.08, w, .16):
-                        f.rect("plain", u - .043, u + .043, .06, tall, .035, PICKET), f.quad("plain", [(u - .043, tall, .035), (u + .043, tall, .035), (u, tall + .05, .035), (u, tall + .05, .035)], PICKET)
+                    for u in np.arange(.08, w, .16 if self.batch.fine else .24):
+                        f.rect("plain", u - .043 * wide, u + .043 * wide, .06, tall, .035, PICKET), f.quad("plain", [(u - .043 * wide, tall, .035), (u + .043 * wide, tall, .035), (u, tall + .05, .035), (u, tall + .05, .035)], PICKET)
             elif kind == "railings" and not inside:
                 f.box("metal", 0, w, 1.18, 1.21, -.012, .012, IRON, "ftb")
-                for u in np.arange(.06, w, .125):
-                    f.rect("metal", u - .009, u + .009, .47, 1.32, .012, IRON)
+                for u in np.arange(.06, w, .125 if self.batch.fine else .2):
+                    f.rect("metal", u - .009 * wide, u + .009 * wide, .47, 1.32, .012, IRON)
             elif kind == "boards":
-                n = max(1, round(w / .22)) if not inside else 1
+                n = max(1, round(w / (.22 if self.batch.fine else .45))) if not inside else 1
                 for i in range(n):
                     k = rng.uniform(.75, 1.15)
                     f.rect("wood", w * i / n, w * (i + 1) / n, .05, tall, .02 + (i % 2) * .014, tuple(c * k for c in TIMBER))
@@ -339,6 +374,58 @@ def boundary(plot):
     return rng.choices(KINDS, weight)[0], brick or rng.choices(list(BRICKS), (.42, .22, .30, .06))[0]
 
 
+def dug_out(fence, plot):
+    """The walls that hold the bank back round a parking space."""
+    s, half, deep, level = plot.dug
+    rng, height = fence.rng, fence.height
+    brick = "stone" if plot.era in ("victorian", "villa", "cottage") or rng.random() < .4 else rng.choice(("brick_red", "brick_old"))
+    tint = tuple(c * rng.uniform(.88, 1.04) for c in BRICKS[brick])
+    # Round the space from its front left corner, with the bank always on the right.
+    corners = [(s - half - .1, .2), (s - half - .1, deep + .1), (s + half + .1, deep + .1), (s + half + .1, .2)]
+    for (u0, i0), (u1, i1) in zip(corners[:-1], corners[1:]):
+        n = max(1, round(np.hypot(u1 - u0, i1 - i0) / 1.8))
+        ends = [np.array([u0 + (u1 - u0) * k / n, i0 + (i1 - i0) * k / n]) for k in range(n + 1)]
+        side = np.array([i1 - i0, u0 - u1]) / np.hypot(u1 - u0, i1 - i0)
+        # The bank behind, a little further off than the ground takes to climb back up to it.
+        away = -side if (np.array([s, deep / 2]) - ends[0]) @ side > 0 else side
+        pts = [plot.at(*e) for e in ends]
+        tall = [float(np.clip(height([plot.at(*(e + away * 2.0))])[0] - level + .18, .30, 2.6)) for e in ends]
+        for p, q, a, b in zip(pts[:-1], pts[1:], tall[:-1], tall[1:]):
+            for x, y, hx, hy in ((p, q, a, b), (q, p, b, a)):
+                f, w = Frame(fence.batch, x, y - x, level), float(np.linalg.norm(y - x))
+                f.quad(brick, [(0, -.4, .11), (w, -.4, .11), (w, hy, .11), (0, hx, .11)], tint, [(0, -.4), (w, -.4), (w, hy), (0, hx)])
+                f.quad("concrete", [(0, hx, .15), (w, hy, .15), (w, hy + .06, .15), (0, hx + .06, .15)], COPING), f.quad("concrete", [(0, hx + .06, .15), (w, hy + .06, .15), (w, hy + .06, 0), (0, hx + .06, 0)], COPING)
+        fence.walls.append(LineString(pts))
+
+
+def flight(batch, plot, height):
+    """Steps up or down to the front door."""
+    s, a, b = plot.steps
+    ins = np.linspace(a, b, max(3, int((b - a) / .1)))
+    z = height([plot.at(s, i) for i in ins])
+    climb = 1 if z[-1] > z[0] else -1
+    order = range(len(ins)) if climb > 0 else range(len(ins) - 1, -1, -1)
+    into = unit(plot.at(s, 1.0) - plot.at(s, 0.0)) * climb
+    start, base = None, None
+    for k in order:
+        if base is None or z[k] > base + .17:
+            if start is not None:
+                step(batch, plot.at(s, start), plot.at(s, ins[k]), into, base)
+            start, base = ins[k], float(z[k]) + .02 if base is None else base + .17
+    step(batch, plot.at(s, start), plot.at(s, ins[-1] if climb > 0 else ins[0]), into, base)
+
+
+def step(batch, p, q, into, top):
+    deep = float((q - p) @ into)
+    if deep < .05:
+        return
+    f = Frame(batch, p + left(into) * .52, -left(into), top)
+    f.rect("concrete", 0, 1.04, -.32, 0, 0, COPING), f.quad("concrete", [(0, 0, 0), (1.04, 0, 0), (1.04, 0, -deep), (0, 0, -deep)], COPING)
+    for u, turn in ((0, False), (1.04, True)):
+        quad = [(u, -.4, -deep), (u, -.4, 0), (u, 0, 0), (u, 0, -deep)]
+        f.quad("concrete", quad[::-1] if turn else quad, COPING)
+
+
 def rise(height, plot, a, b):
     """How much higher the garden is than the pavement, a little way in from the property line."""
     at = np.linspace(a, b, 4)
@@ -357,6 +444,7 @@ def dress(batch, layout, height, plots, empty):
     for plot in plots:
         if plot.public:
             continue
+        batch.fine = layout.driven.distance(Point(plot.at(plot.start))) < 9
         rng = fence.rng = seeded("plot", *np.round(plot.at((plot.start + plot.end) / 2), 1).tolist())
         kind, brick = boundary(plot)
         if plot.deep > .9:
@@ -379,11 +467,18 @@ def dress(batch, layout, height, plots, empty):
                 else:
                     side = pts[::2] if len(pts) > 3 else pts[[0, -1]]
                     fence.rails(side, 1.1, "boards"), fence.walls.append(LineString(side))
+        if plot.dug:
+            dug_out(fence, plot)
+        if plot.steps:
+            flight(batch, plot, height)
         planting(batch, plot, gardens, here, kind, rng)
         bins(fence, plot, layout, gardens, here, rng)
+    batch.fine = False
     between(fence, plots, layout)
+    batch.fine = True
     verges(fence, layout, gardens, empty, here)
     lawns(batch, layout, hard, here)
+    undergrowth(batch, layout, hard, here)
     return fence.walls
 
 
@@ -482,6 +577,37 @@ def verges(fence, layout, gardens, empty, here):
                 if gardens.contains(Point(at)):
                     sprite, tall = rng.choice((("grass", .30), ("daisies", .22), ("grass", .42), ("daisies", .26), ("grass", .36), ("daisies", .2), ("parsley", .55)))
                     tuft(fence.batch, sprite, at, here(at), tall * 1.7 if sprite != "parsley" else .55, tall, rng, cards=2)
+
+
+# How far into a wood the undergrowth is drawn, from its edge or from a road through it, and square metres to each plant.
+THICKET, ROOMY = 9.0, 5.0
+
+
+def undergrowth(batch, layout, hard, here):
+    """Brambles, ferns and saplings along the edges of woods, which is what stops you from seeing right through them."""
+    if layout.woods.is_empty:
+        return
+    lit = unary_union([layout.woods.boundary.intersection(layout.everything.buffer(60)).buffer(THICKET), layout.lanes.intersection(layout.everything.buffer(5)).buffer(THICKET + 2)])
+    zone = layout.woods.intersection(lit).difference(unary_union([layout.lanes.buffer(1.7), layout.walk.buffer(.6), layout.solid.buffer(1), layout.water, layout.ballast.buffer(2.6), hard]))
+    shapely.prepare(zone)
+    x0, y0, x1, y1 = zone.bounds if not zone.is_empty else (0, 0, 0, 0)
+    step = ROOMY ** .5
+    for i in range(int(x0 // step), int(x1 // step) + 1):
+        for j in range(int(y0 // step), int(y1 // step) + 1):
+            rng = seeded("wood", i, j)
+            at = np.array([(i + rng.random()) * step, (j + rng.random()) * step])
+            if not batch.near(at, 2) or not zone.contains(Point(at)):
+                continue
+            kind = rng.random()
+            if kind < .52:
+                size = rng.uniform(1.0, 2.3)
+                bramble(batch, at, here(at) - .1, size, size * rng.uniform(.6, 1.0), rng)
+            elif kind < .70:
+                # A sapling, with leaves all the way down.
+                tall = rng.uniform(2.2, 4.2)
+                bramble(batch, at, here(at) - .1, tall * .5, tall, rng)
+            else:
+                tuft(batch, rng.choice(("parsley", "grass", "parsley")), at, here(at), rng.uniform(.7, 1.1), rng.uniform(.5, .9), rng, (.50, .58, .40), cards=2)
 
 
 def lawns(batch, layout, hard, here):

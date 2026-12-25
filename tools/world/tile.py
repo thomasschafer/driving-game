@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 import shapely
 
+from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
 import glb
@@ -25,14 +26,14 @@ import suburb
 import town
 from bake import bake, subdivide
 from furniture import furnish
-from ground import CELL, KERB, SETTS_FROM, SETTS_REACH, TILE, polylines
+from ground import CELL, KERB, OPEN_SIDED, SETTS_FROM, SETTS_REACH, TILE, polylines
 from kit import BLOCK, SIZES, Batch, polygons
 from laying import lay
 from parking import blockers, outline, park
 
 ROOT = Path(__file__).resolve().parents[2]
 KERB_CELL, SCALE = .5, .001
-MOST = 360_000                # Triangles in a tile. The busiest have fewer corners for the light to vary between.
+MOST = 300_000                # Triangles in a tile. The busiest have fewer corners for the light to vary between.
 # Too small or too plain to need extra vertices for the baked light.
 PLAIN = ("plain", "inside", "lamp", "sign", "glass", "shopglass", "metal", "paint", "marking", "lantern", "under", "field", "water", "hedge", "cutout", "decal")
 # Surfaces that are just a colour: their roughness, and what their tint is multiplied by. They're drawn as one, "solid".
@@ -165,7 +166,10 @@ def solid(world, layout, posts, cars, rails, tile):
     found = []
     ring = lambda points: found.extend(zip(points[:-1], points[1:]))
     for b in world["buildings"]:
-        ring([*b["poly"], b["poly"][0]])
+        if b["tags"].get("building") in OPEN_SIDED:
+            posts = posts + [(*p, .14) for p in town.posts_of(Polygon(b["poly"]))]
+        else:
+            ring([*b["poly"], b["poly"][0]])
     for line in rails:
         ring(list(line.simplify(.05).coords))
     for x, y, r in posts:
@@ -178,7 +182,8 @@ def solid(world, layout, posts, cars, rails, tile):
     for path in polylines(banks.simplify(.15)):
         ring(list(path.coords))
     for bridge in layout.flyovers:
-        ring(list(bridge.path.buffer(bridge.width / 2 + .3, cap_style="flat").exterior.coords))
+        for path in polylines(bridge.path.buffer(bridge.width / 2 + .3, cap_style="flat").exterior.difference(layout.lanes.buffer(.4))):
+            ring(list(path.coords))
     if not found:
         return []
     ends = np.round(np.array(found, float).reshape(-1, 4), 2)

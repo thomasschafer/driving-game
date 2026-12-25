@@ -9,8 +9,8 @@ from shapely import STRtree
 from shapely.geometry import LineString, Polygon
 from shapely.ops import linemerge
 
-WIDTHS = {"primary": 6.8, "secondary": 6.6, "tertiary": 6.0, "unclassified": 5.4, "residential": 5.2, "service": 3.4, "living_street": 4.5, "primary_link": 5.4, "tertiary_link": 5.2}
-RANK = {"primary": 5, "secondary": 5, "primary_link": 4, "tertiary": 4, "tertiary_link": 4, "unclassified": 3, "residential": 3, "living_street": 2, "service": 1}
+WIDTHS = {"primary": 6.8, "secondary": 6.6, "tertiary": 6.0, "unclassified": 5.4, "residential": 5.2, "service": 3.4, "living_street": 4.5, "primary_link": 5.4, "secondary_link": 5.4, "tertiary_link": 5.2}
+RANK = {"primary": 5, "secondary": 5, "primary_link": 4, "secondary_link": 4, "tertiary": 4, "tertiary_link": 4, "unclassified": 3, "residential": 3, "living_street": 2, "service": 1}
 STREETS = tuple(k for k in WIDTHS if k != "service")
 PAVEMENT = 1.9
 STEP = 12.0                   # Metres between the places along a road where its surroundings are looked at.

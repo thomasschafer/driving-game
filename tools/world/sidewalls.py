@@ -496,7 +496,7 @@ def dress(batch, world, height, driven):
         if owner_id is None or owner_id in LANDMARKS:
             continue
         # Whatever's added stays with its wall.
-        batch.owned = True
+        batch.owned, batch.fine = True, houses.get_context()["driven"].distance(Point(wall.f.o[:2])) < 24
         sacred = owner.get("amenity") == "place_of_worship"
         trade = bool(owner.get("shop") or owner.get("amenity") or owner.get("building") in ("retail", "commercial", "industrial", "warehouse"))
         wide, tall = wall.u1 - wall.u0, wall.eaves - wall.low
@@ -534,6 +534,6 @@ def dress(batch, world, height, driven):
             done["ivy"] += 1
         services(wall, rng, trade or sacred)
         stains(wall, rng)
-    batch.owned = None
+    batch.owned, batch.fine = None, True
     spare_draws(batch, before)
     return done

@@ -2,10 +2,11 @@
 import json
 
 import numpy as np
+from shapely.ops import unary_union
 
 import far
 import map_data
-from plan import OUT, ROOT
+from plan import OUT, ROOT, tile_box
 from ground import CELL, KERB, TILE
 
 
@@ -19,6 +20,6 @@ def write(whole, out):
     looks = [{k: c[k] for k in ("type", "wheel", "colour", "metallic", "dirt")} for t in built[::max(1, len(built) // 40)] for c in json.loads((out / f"{t[0]}_{t[1]}.json").read_text())["parked"][:4]]
     (out / "world.json").write_text(json.dumps(dict(cars=looks[:60], tile=TILE, tiles=built, heights=dict(cell=CELL, scale=.001), kerb=dict(cell=.5, height=KERB), spawn=spawn, routes=routes), separators=(",", ":")))
     (out / "trees.json").write_text(json.dumps(whole.trees, separators=(",", ":")))
-    (out / "map.json").write_text(json.dumps(map_data.build(whole.world, whole.layout.region), separators=(",", ":")))
+    (out / "map.json").write_text(json.dumps(map_data.build(whole.world, unary_union([tile_box(*t) for t in built]).buffer(-9)), separators=(",", ":")))
     records = {t: json.loads((OUT / f"{t[0]}_{t[1]}.json").read_text())["looks"] for t in built}
     far.build(whole, records, out, ROOT)

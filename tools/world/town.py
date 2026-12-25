@@ -13,13 +13,16 @@ from shapely.ops import unary_union
 from bake import ALBEDO
 from facade import front
 from frontage import frontages
-from ground import KERB
-from kit import Frame, polygons
+from furniture import spin
+from ground import KERB, OPEN_SIDED
+from kit import Batch, Frame, flat_polygon, polygons
+import houses
 from landmarks import LANDMARKS
 from mass import flank_window, mass
 from styles import choose
 
 ROOT = Path(__file__).resolve().parents[2]
+CLOSE = 15.0                  # Metres from the drives round the town within which buildings get all their detail.
 SUNK = .12                    # How far the pavement may rise above a shop's floor at the uphill end.
 
 
@@ -128,13 +131,44 @@ def look(batch, before):
 
 def buildings(batch, world, height, slabs, streets):
     """Everything that isn't a front on the High Street. Returns how those in the tile look from afar, by id."""
-    looks = {}
+    looks, driven = {}, houses.get_context()["driven"]
     for b in world["buildings"]:
+        batch.fine = Polygon(b["poly"]).distance(driven) < CLOSE
         before = {name: len(items) for name, items in batch.data.items()}
         building(batch, b, height, slabs, streets)
         if batch.holds(*Polygon(b["poly"]).centroid.coords[0]):
             looks[b["id"]] = look(batch, before)
+    batch.fine = True
     return looks
+
+
+def posts_of(poly):
+    """Where the posts of an open-sided building stand."""
+    box = poly.minimum_rotated_rectangle.buffer(-.35, join_style="mitre")
+    c = np.array(box.exterior.coords)[:-1] if box.geom_type == "Polygon" and not box.is_empty else np.array(poly.exterior.coords)[:-1]
+    out = []
+    for p, q in zip(c, np.roll(c, -1, 0)):
+        n = max(1, round(float(np.linalg.norm(q - p)) / 5.5))
+        out += [p + (q - p) * k / n for k in range(n)]
+    return out
+
+
+def canopy(batch, poly, height, top):
+    """A flat roof on posts, as over petrol pumps or a car port."""
+    c = np.array((poly if poly.exterior.is_ccw else poly.reverse()).exterior.coords)
+    for p, q in zip(c[:-1], c[1:]):
+        if np.linalg.norm(q - p) > .05:
+            f = Frame(batch, p, q - p, top)
+            f.rect("paint", 0, float(np.linalg.norm(q - p)), 0, .55, 0, (.74, .74, .72))
+    flat_polygon(batch, "lead", poly, lambda p: np.full(len(p), top + .55))
+    for piece in [poly]:
+        under = Batch()
+        flat_polygon(under, "plain", piece, lambda p: np.full(len(p), top), (.70, .70, .68))
+        for p, n, uv, _, t in under.data["plain"]:
+            batch.add("plain", p, -n, uv, t[:, [0, 2, 1]], (.70, .70, .68))
+    for p in posts_of(poly):
+        z = float(height([p])[0])
+        spin(batch, "metal", p, z, [(.12, -.1), (.12, top - z)], (.55, .55, .53), 8)
 
 
 def building(batch, b, height, slabs, streets):
@@ -146,6 +180,9 @@ def building(batch, b, height, slabs, streets):
             LANDMARKS[b["id"]](batch, b, float(height(np.array(b["poly"])).min()) + KERB, height)
             return
         ground = float(height(np.array(b["poly"])).min())
+        if b["tags"].get("building") in OPEN_SIDED:
+            canopy(batch, poly, height, max(b["eaves"], ground + 2.6))
+            return
         rng = random.Random(b["id"])
         wall = rng.choices(("brick_old", "brick_red", "render", "stone"), (.4, .35, .2, .05))[0]
         tint = (.93, .90, .82) if wall == "render" else (rng.uniform(.85, 1.05),) * 3
