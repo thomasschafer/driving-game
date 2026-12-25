@@ -103,6 +103,9 @@ export class Reflections {
     for (const o of hidden) o.visible = false;
     const [target, outputs] = [renderer.getRenderTarget(), renderer.getMRT()];
     renderer.setRenderTarget(this.target, this.face);
+    // Three.js would otherwise shrink all six faces again after each one is drawn.
+    const { backend } = renderer as unknown as { backend: { get(texture: THREE.Texture): { mipmapLayers?: Set<number> } } };
+    backend.get(this.target.texture).mipmapLayers = new Set([this.face]);
     renderer.setMRT(this.outputs);
     renderer.render(this.scene, camera);
     renderer.setMRT(outputs);
