@@ -14,8 +14,25 @@ const page = await browser.newPage({ viewport: { width, height }, deviceScaleFac
 page.on('console', (m) => m.type() === 'error' && console.log('error', m.text().slice(0, 300)));
 await page.addInitScript(() => {
   const real = performance.now.bind(performance);
-  window.clock = { held: undefined };
-  performance.now = () => window.clock.held ?? real();
+  const next = window.requestAnimationFrame.bind(window);
+  // Until `time` is set the game runs by itself. After that it draws only `left` more frames, and waits.
+  const clock = { time: undefined, left: 0, waiting: [], done: undefined };
+  window.clock = clock;
+  performance.now = () => clock.time ?? real();
+  const draw = (frame) => next((t) => {
+    if (clock.time !== undefined) clock.time += 1000 / 60;
+    frame(t);
+    if (clock.time !== undefined && --clock.left === 0) next(() => next(clock.done));
+  });
+  window.requestAnimationFrame = (frame) => {
+    if (clock.time === undefined || clock.left > 1) draw(frame);
+    else clock.waiting.push(frame);
+    return 0;
+  };
+  clock.advance = (frames) => new Promise((done) => {
+    Object.assign(clock, { left: frames, done });
+    clock.waiting.splice(0).forEach(draw);
+  });
 });
 const { PORT = 5173, ROAD, QUALITY, RUN } = process.env;
 await page.goto(`http://localhost:${PORT}/?ratio=1&traffic=0&s=${at}${ROAD ? `&road=${ROAD}` : ''}${QUALITY ? `&quality=${QUALITY}` : ''}`);
@@ -23,24 +40,12 @@ await page.waitForFunction(() => document.documentElement.dataset.complete === '
 await page.waitForTimeout(1000);
 await page.evaluate(() => {
   for (const id of ['hud', 'help', 'credits', 'map', 'cog']) document.getElementById(id).style.display = 'none';
-  window.clock.held = performance.now();
+  window.clock.time = performance.now();
 });
 if (RUN) await page.evaluate(RUN);
-const advance = (frames) => page.evaluate((n) => new Promise((done) => {
-  const drawn = () => Number(document.documentElement.dataset.frames);
-  let seen = drawn();
-  let left = n;
-  window.clock.held += 1000 / 60;
-  const look = () => {
-    if (drawn() > seen) {
-      seen = drawn();
-      if (--left === 0) return done();
-      window.clock.held += 1000 / 60;
-    }
-    requestAnimationFrame(look);
-  };
-  requestAnimationFrame(look);
-}), frames);
+const advance = (frames) => page.evaluate((n) => window.clock.advance(n), frames);
+// The loop finishes the frame that it had already asked for.
+await page.waitForFunction(() => window.clock.waiting.length > 0, null, { polling: 50 });
 
 const start = Math.round(Number(from) * 60);
 const saved = Array.from({ length: Number(count) }, (_, i) => start + i * Number(every));

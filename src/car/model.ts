@@ -21,6 +21,8 @@ const BLADES = 9;
 /** The most of the paint's colour that road film hides, and what colour it is. */
 const FILM = 0.26;
 const DUST = vec3(0.115, 0.103, 0.088);
+/** A road sheet's place in the drawing order: after the markings and covers on the road, which are see-through too. */
+const OVER_ROAD = 1;
 /** How far apart a road sheet's points are, how far it's raised off the road, and how high a step it has to get over, in metres. */
 const SHEET_CELL = 0.2;
 const SHEET_CLEARANCE = 0.012;
@@ -143,7 +145,7 @@ const ownReflection = (swing: Float): Float => {
   return mix(baked.z, baked.w, near).mul(known).mul(1 - OWN_SHADE).oneMinus();
 };
 
-function materials(surroundings: Reflections, walk: boolean, ahead: THREE.Node<'vec3'>, swing: Float, lamps: Lamps, smear: Glow, road: Float, detailed: boolean): Record<string, THREE.Material> {
+function materials(surroundings: Reflections, walk: boolean, ahead: THREE.Node<'vec3'>, swing: Float, gaze: Float, lamps: Lamps, smear: Glow, road: Float, detailed: boolean): Record<string, THREE.Material> {
   const own = ownReflection(swing);
   const reflections = surroundings.near(walk, () => own);
   const make = (options: THREE.MeshPhysicalNodeMaterialParameters) => {
@@ -231,7 +233,7 @@ function materials(surroundings: Reflections, walk: boolean, ahead: THREE.Node<'
     screen: screens(make({ color: 0x050607, roughness: 0.12 })),
     plate_rear: plain(0xe3b51a, 0.4), plate_front: plain(0xe8e8e4, 0.4), plate_text: plain(0x050505, 0.5),
     tyre, rim_black: wheel(make({ color: 0x08080a, roughness: 0.2, clearcoat: 1 })), rim_bright: bright, blade, rim_blur: wheel(smeared(make({ transparent: true }), smear)),
-    disc: wheel(plain(0x77787a, 0.4, 1)), driver: inside(person(plain(0, 0.85))),
+    disc: wheel(plain(0x77787a, 0.4, 1)), driver: inside(person(plain(0, 0.85), gaze)),
   };
 }
 
@@ -258,9 +260,14 @@ function mirrorGlass<M extends THREE.MeshPhysicalNodeMaterial>(m: M): M {
   return m;
 }
 
-/** Dark hair and a navy jacket. */
-function person<M extends THREE.MeshPhysicalNodeMaterial>(m: M): M {
-  const { x, y } = positionGeometry;
+/** Dark hair and a navy jacket. `gaze` is how far round to the left they're looking, in radians. */
+function person<M extends THREE.MeshPhysicalNodeMaterial>(m: M, gaze: Float): M {
+  const { x, y, z } = positionGeometry;
+  const neck = vec2(-0.215, 0.385);
+  const turn = gaze.mul(y.smoothstep(1.16, 1.26));
+  const [c, s] = [turn.cos(), turn.sin()];
+  const from = vec2(x, z).sub(neck);
+  m.positionNode = vec3(from.x.mul(c).add(from.y.mul(s)).add(neck.x), y, from.y.mul(c).sub(from.x.mul(s)).add(neck.y));
   const hair = y.sub(1.36).add(x.add(0.205).mul(-0.55)).smoothstep(-0.006, 0.006);
   const hands = x.smoothstep(0.375, 0.38);
   const body = mix(vec3(0.014, 0.017, 0.026), vec3(0.34, 0.19, 0.13), y.smoothstep(1.17, 1.175).max(hands));
@@ -316,6 +323,7 @@ class RoadSheet {
     this.mesh = new THREE.Mesh(geometry, material);
     this.mesh.frustumCulled = false;
     this.mesh.position.x = middle;
+    this.mesh.renderOrder = OVER_ROAD;
   }
 
   /** Lies on the ground round a car at a place, given relative to the height `z`. */
@@ -357,26 +365,28 @@ export class CarModel {
     const ahead = this.ahead.value;
     return Math.atan2(x * ahead.z - z * ahead.x, -(x * ahead.x + z * ahead.z));
   });
+  private readonly gaze = uniform(0);
   private readonly turning = { side: 0, since: 0 };
   private hazardsUntil = 0;
   private lastSpeed = 0;
 
   private constructor(private readonly spec: CarSpec, private readonly sun: THREE.Vector3, private readonly ground: Ground) {
     this.shade = CarModel.underside(spec, this.sunwards, uniformArray(this.resting, 'float'));
-    this.spill = this.brakeSpill();
+    this.spill = this.lampSpill();
     this.solid.add(this.body);
     this.root.add(this.solid, this.shade.mesh, this.spill.mesh);
     this.spill.mesh.layers.set(DETAIL_LAYER);
   }
 
-  /** Red light on the road behind when braking hard. */
-  private brakeSpill(): RoadSheet {
+  /** Light on the road behind: red from the brake lamps, and white from the reversing ones. */
+  private lampSpill(): RoadSheet {
     const [length, width] = [2.6, 3.4];
     const material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 });
     const at = uv().sub(vec2(0.92, 0.5)).mul(vec2(length, width));
     const lampAt = (z: number) => at.sub(vec2(0, z)).length().div(0.62).pow(2).add(1).pow(-2);
     const edge = uv().sub(0.5).abs().mul(2).oneMinus().smoothstep(0, 0.3);
-    material.colorNode = vec3(0.032, 0.0008, 0.0014).mul(lampAt(0.68).add(lampAt(-0.68))).mul(edge.x.mul(edge.y)).mul(this.lamps.brake);
+    const colour = vec3(0.032, 0.0008, 0.0014).mul(this.lamps.brake).add(vec3(0.030, 0.029, 0.026).mul(this.lamps.reverse));
+    material.colorNode = colour.mul(lampAt(0.68).add(lampAt(-0.68))).mul(edge.x.mul(edge.y));
     return new RoadSheet(length, width, -2.62 - length * 0.38 + this.spec.cgToFront - this.spec.wheelbase / 2 - 0.1, material);
   }
 
@@ -415,7 +425,7 @@ export class CarModel {
     const { scene } = await assets.model(file);
     scene.updateMatrixWorld(true);
     const car = new CarModel(spec, sun, ground);
-    const library = materials(surroundings, quality.reflectionWalk, car.ahead, car.swing, car.lamps, car.smear, car.road, quality.carDetail);
+    const library = materials(surroundings, quality.reflectionWalk, car.ahead, car.swing, car.gaze, car.lamps, car.smear, car.road, quality.carDetail);
     /** One part of the model at its real size, so that materials can work in metres. */
     const part = (name: string): THREE.Group => {
       const node = scene.getObjectByName(name);
@@ -429,6 +439,8 @@ export class CarModel {
         const mesh = new THREE.Mesh(dequantised(o.geometry as THREE.BufferGeometry, o.matrixWorld), material);
         mesh.receiveShadow = true;
         mesh.name = surface;
+        // Glass goes over whatever lies on the road beyond it.
+        if (material.transparent) mesh.renderOrder = OVER_ROAD + 1;
         group.add(mesh);
       });
       return group;
@@ -479,6 +491,7 @@ export class CarModel {
     this.ahead.value.set(c, 0, -n);
     this.sunwards.value.set(this.sun.x * c - this.sun.z * n, this.sun.x * n + this.sun.z * c).normalize();
     vehicle.wheels.forEach((w, i) => (this.resting[i]! += ((w.load > 0 ? 1 : 0) - this.resting[i]!) * 0.35));
+    this.gaze.value += (Math.max(-0.5, Math.min(vehicle.steerAngle * 1.2, 0.5)) - this.gaze.value) * 0.06;
     this.light(vehicle, braking);
     this.shade.settle(this.ground, vehicle);
     if (this.spill.mesh.visible) this.spill.settle(this.ground, vehicle);
@@ -506,8 +519,8 @@ export class CarModel {
     const ease = (lamp: Glow, target: number, rate: number) => (lamp.value += (target - lamp.value) * rate);
     ease(lamps.brake, braking ? 1 : 0, 0.4);
     lamps.tail.value = TAIL_LEVEL + (BRAKE_LEVEL - TAIL_LEVEL) * lamps.brake.value;
-    this.spill.mesh.visible = lamps.brake.value > 0.02;
     ease(lamps.reverse, vehicle.reversing ? 1 : 0, 0.4);
+    this.spill.mesh.visible = lamps.brake.value > 0.02 || lamps.reverse.value > 0.02;
 
     const crashed = Math.abs(vehicle.speed - this.lastSpeed) > 3;
     this.lastSpeed = vehicle.speed;
