@@ -134,11 +134,11 @@ export class CarModel {
     const { spec } = this;
     this.root.position.set(vehicle.x, vehicle.z, -vehicle.y);
     this.root.rotation.y = vehicle.heading;
-    this.body.rotation.set(-vehicle.roll, 0, vehicle.pitch);
+    this.body.rotation.set(vehicle.roll, 0, vehicle.pitch);
     // Lie flat on whatever the wheels are standing on.
     const [fl, fr, rl, rr] = vehicle.wheels.map((w, i) => w.travel + (i < 2 ? spec.cgToFront : spec.cgToFront - spec.wheelbase) * vehicle.pitch + ((i % 2 === 0 ? 1 : -1) * spec.track * vehicle.roll) / 2) as [number, number, number, number];
     this.shade.position.y = (fl + fr + rl + rr) / 4 + 0.02;
-    this.shade.rotation.set(-(fl + rl - fr - rr) / 2 / spec.track, 0, (fl + fr - rl - rr) / 2 / spec.wheelbase);
+    this.shade.rotation.set((fl + rl - fr - rr) / 2 / spec.track, 0, (fl + fr - rl - rr) / 2 / spec.wheelbase);
     this.brake.value += ((braking ? BRAKE_LEVEL : TAIL_LEVEL) - this.brake.value) * 0.35;
     for (const { steer, spin, index } of this.wheels) {
       const front = index < 2;

@@ -2,7 +2,7 @@
 body { background: #0b0d10; color: #fff; font: 15px/1.4 system-ui, sans-serif; overflow: hidden; }
 #stage, #stage canvas { position: fixed; inset: 0; display: block; }
 [hidden] { display: none !important; }
-#message { position: fixed; inset: 0; display: grid; place-items: center; text-align: center; padding: 2rem; font-size: 1.1rem; }
+#message { background: #0b0d10d9; position: fixed; inset: 0; display: grid; place-items: center; text-align: center; padding: 2rem; font-size: 1.1rem; }
 #hud, #help, #credits { position: fixed; text-shadow: 0 1px 3px #000a; pointer-events: none; }
 #hud { right: 2rem; bottom: 1.6rem; }
 .speed { font-size: 3.4rem; font-weight: 300; font-variant-numeric: tabular-nums; line-height: 1; }

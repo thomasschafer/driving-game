@@ -110,7 +110,7 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
     return [kind, { mesh, free: [] as number[] }] as const;
   }));
   const ahead = new THREE.Vector3();
-  const reach = DETAILED_TO * quality.detailRange;
+  const reach = DETAILED_TO * quality.treeRange;
   return {
     root,
     update(camera) {
