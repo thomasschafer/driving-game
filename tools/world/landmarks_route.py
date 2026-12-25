@@ -17,9 +17,11 @@ BLACK = (.022, .024, .028)
 CHARCOAL = (.07, .075, .085)
 DARK_TIMBER = (.055, .042, .034)
 ASHLAR = (.95, .92, .84)
-SLATE_COL = (.54, .56, .60)
-TILE_DARK = (.68, .44, .34)
-TILE_WARM = (.82, .56, .42)
+SLATE_DARK = (.11, .13, .17)
+SLATE_COL = (.13, .15, .19)
+SLATE_PURPLE = (.14, .13, .17)
+TILE_DARK = (.16, .19, .21)
+TILE_BROWN = (.19, .21, .22)
 RED_BRICK = (.96, .74, .62)
 BUFF_BRICK = (1.02, .90, .72)
 DARK_GLASS = (.04, .045, .055)
@@ -66,14 +68,23 @@ def _draw_sign(f, key, cx, cy, z, max_w, target_h, colour):
         facade._draw_sign_quad(f, entry, cx, cy, z, max_w, target_h, colour)
 
 
-def _sash(f, u0, u1, v0, v1, trim=WHITE, sill_col=ASHLAR, lintel_col=None, panes=(2, 2), arched=False, extra=0.0):
+def _solid_box(f, mat, u0, u1, v0, v1, w0, w1, tint=(1, 1, 1)):
+    """Six-sided box (including back face at w0) for freestanding posts, columns, beams, boards and finials."""
+    f.box(mat, u0, u1, v0, v1, w0, w1, tint, "flrtb")
+    back = f.shifted(u1, 0.0, w0)
+    back.u, back.w = -f.u, -f.w
+    back.rect(mat, 0.0, u1 - u0, v0, v1, 0.0, tint)
+
+
+def _sash(f, u0, u1, v0, v1, trim=WHITE, sill_col=ASHLAR, lintel_col=None, panes=(2, 2), arched=False, extra=0.0, inner_trim=None):
     """Recessed multi-pane window with projecting sill, optional lintel/arch, and crisp glazing bars."""
     w, h = u1 - u0, v1 - v0
     if w < .30 or h < .40:
         return
-    f.box("plain", u0 - .05, u1 + .05, v0 - .08, v0 + .01, 0.0, .09, sill_col, "flrtb")
+    bar_col = inner_trim if inner_trim is not None else trim
+    f.box("plain", u0 - .05, u1 + .05, v0 - .08, v0 + .01, 0.0, .10, sill_col, "flrtb")
     if lintel_col is not None and not arched:
-        f.box("plain", u0 - .06, u1 + .06, v1 - .01, v1 + .16, 0.0, .07, lintel_col, "flrtb")
+        f.box("plain", u0 - .06, u1 + .06, v1 - .01, v1 + .16, 0.0, .08, lintel_col, "flrtb")
     if arched:
         r = w * .5
         spring = v1 - min(r * .55, h * .28)
@@ -81,33 +92,37 @@ def _sash(f, u0, u1, v0, v1, trim=WHITE, sill_col=ASHLAR, lintel_col=None, panes
         arch = [(cx + r * np.cos(t), spring + (v1 - spring) * np.sin(t)) for t in np.linspace(0, np.pi, 9)]
         out_r = r + .12
         out_arch = [(cx + out_r * np.cos(t), spring + (v1 - spring + .12) * np.sin(t)) for t in np.linspace(0, np.pi, 9)]
-        f.polygon("plain", [(u0 - .10, v0), (u1 + .10, v0), *out_arch], .025, lintel_col or ASHLAR)
-        f.polygon("plain", [(u0, v0), (u1, v0), *arch], .042, trim)
-        in_r = max(r - .055, .1)
-        in_arch = [(cx + in_r * np.cos(t), spring + max(v1 - spring - .05, .05) * np.sin(t)) for t in np.linspace(0, np.pi, 9)]
-        f.polygon("plain", [(u0 + .055, v0 + .05), (u1 - .055, v0 + .05), *in_arch], .048, (.08, .085, .095))
-        f.polygon("glass", [(u0 + .055, v0 + .05), (u1 - .055, v0 + .05), *in_arch], .055, (.92, .94, .96), extra=extra)
+        f.polygon("plain", [(u0 - .10, v0), (u1 + .10, v0), *out_arch], .022, lintel_col or ASHLAR)
+        f.polygon("plain", [(u0, v0), (u1, v0), *arch], .046, trim)
+        in_r = max(r - .065, .1)
+        in_arch = [(cx + in_r * np.cos(t), spring + max(v1 - spring - .06, .05) * np.sin(t)) for t in np.linspace(0, np.pi, 9)]
+        f.polygon("glass", [(u0 + .065, v0 + .06), (u1 - .065, v0 + .06), *in_arch], .070, (.92, .94, .96), extra=extra)
         cols, rows = panes
         for ci in range(1, cols):
             mu = u0 + w * ci / cols
             frac = min(abs(mu - cx) / max(in_r, 1e-4), 1.0)
-            top_v = spring + max(v1 - spring - .05, .05) * np.sqrt(max(0.0, 1.0 - frac * frac))
-            f.rect("plain", mu - .016, mu + .016, v0 + .05, top_v, .064, trim)
+            top_v = spring + max(v1 - spring - .06, .05) * np.sqrt(max(0.0, 1.0 - frac * frac))
+            f.rect("plain", mu - .018, mu + .018, v0 + .06, top_v, .092, bar_col)
         for ri in range(1, rows):
             mv = v0 + (spring - v0) * ri / rows
-            f.rect("plain", u0 + .05, u1 - .05, mv - .016, mv + .016, .064, trim)
-        f.rect("plain", u0 + .05, u1 - .05, spring - .018, spring + .018, .064, trim)
+            f.rect("plain", u0 + .06, u1 - .06, mv - .018, mv + .018, .092, bar_col)
+        f.rect("plain", u0 + .06, u1 - .06, spring - .020, spring + .020, .092, bar_col)
     else:
-        f.box("plain", u0, u1, v0, v1, 0.0, .055, trim, "flrt")
-        f.rect("glass", u0 + .055, u1 - .055, v0 + .055, v1 - .055, .058, (.94, .96, .98), [(0, 0), (1, 0), (1, 1), (0, 1)], extra)
+        fw = .062
+        # Hollow 4-piece perimeter frame so no backing face sits millimetre-close behind the glass.
+        f.box("plain", u0, u1, v0, v0 + fw, 0.0, .072, trim, "flrtb")
+        f.box("plain", u0, u1, v1 - fw, v1, 0.0, .072, trim, "flrtb")
+        f.box("plain", u0, u0 + fw, v0 + fw, v1 - fw, 0.0, .072, trim, "flr")
+        f.box("plain", u1 - fw, u1, v0 + fw, v1 - fw, 0.0, .072, trim, "flr")
+        f.rect("glass", u0 + fw, u1 - fw, v0 + fw, v1 - fw, .040, (.94, .96, .98), [(0, 0), (1, 0), (1, 1), (0, 1)], extra)
         cols, rows = panes
         for ci in range(1, cols):
             mu = u0 + w * ci / cols
-            f.rect("plain", mu - .016, mu + .016, v0 + .05, v1 - .05, .064, trim)
+            f.rect("plain", mu - .016, mu + .016, v0 + fw, v1 - fw, .068, bar_col)
         for ri in range(1, rows):
             mv = v0 + h * ri / rows
-            bar = .024 if (rows == 2 and ri == 1) else .015
-            f.rect("plain", u0 + .05, u1 - .05, mv - bar, mv + bar, .064, trim)
+            bar = .024 if (rows == 2 and ri == 1) else .016
+            f.rect("plain", u0 + fw, u1 - fw, mv - bar, mv + bar, .068, bar_col)
 
 
 def _chimney(batch, pos_xy, axis, ridge_z, mat="brick_red", tint=RED_BRICK, w=1.05, d=.54, h=1.55, pots=2):
@@ -206,19 +221,23 @@ def _poly_roof_ridge(batch, poly, eaves_z, rise, axis, roof_mat, roof_tint, hip=
 
 def _hanging_pub_sign(f, u, v, w, h, board_col, trim_col, sign_key=None, sign_col=GOLD):
     """Double-sided pub hanging sign on a black wrought-iron bracket."""
-    proj = w + .32
-    f.box("metal", u - .025, u + .025, v + h * .5 + .06, v + h * .5 + .11, 0.0, proj, BLACK, "flrtb")
-    f.quad("metal", [(u, v + h * .5 - .28, .02), (u, v + h * .5 + .06, .34), (u, v + h * .5 + .06, .28), (u, v + h * .5 - .34, .02)], BLACK)
+    proj = w + .34
+    _solid_box(f, "metal", u - .025, u + .025, v + h * .5 + .06, v + h * .5 + .11, 0.0, proj, BLACK)
+    # Two-sided diagonal brace under the bracket arm (clean convex quad).
+    for sgn in (1, -1):
+        u_s = u + .012 * sgn
+        pts_d = [(u_s, v + h * .5 - .28, .02), (u_s, v + h * .5 + .06, .28),
+                 (u_s, v + h * .5 + .06, .34), (u_s, v + h * .5 - .34, .02)]
+        f.quad("metal", pts_d if sgn > 0 else pts_d[::-1], BLACK)
     cw = proj - w * .5 - .08
     # Board hangs parallel to (w, v) so it's readable from both directions along the street.
-    f.box("paint", u - .04, u + .04, v - h * .5, v + h * .5, cw - w * .5, cw + w * .5, trim_col, "flrtb")
-    f.box("paint", u - .048, u + .048, v - h * .44, v + h * .44, cw - w * .44, cw + w * .44, board_col, "lr")
+    _solid_box(f, "paint", u - .04, u + .04, v - h * .5, v + h * .5, cw - w * .5, cw + w * .5, trim_col)
+    f.box("paint", u - .056, u + .056, v - h * .44, v + h * .44, cw - w * .44, cw + w * .44, board_col, "lr")
     if sign_key:
         entry = sign_atlas.get_building_sign(sign_key)
         if entry:
-            # Draw text on both faces of the hanging sign.
             for sign_side in (1, -1):
-                sf = f.shifted(u=u + .054 * sign_side, v=0.0, w=cw).turned(sign_side)
+                sf = f.shifted(u=u + .072 * sign_side, v=0.0, w=cw).turned(sign_side)
                 facade._draw_sign_quad(sf, entry, 0.0, v, 0.0, w * .84, h * .34, sign_col)
 
 
@@ -228,99 +247,151 @@ def _eaves_trim(f, w, eaves_v, trim=WHITE, gutter=True):
         f.box("metal", -.04, w + .04, eaves_v - .10, eaves_v - .02, .18, .26, BLACK, "ftb")
 
 
-def farncombe_station(batch, b, ground, height=None):
-    """Farncombe Railway Station (LSWR Victorian red brick, cream stone quoins & bands, twin cross-gables, chimneys, platform canopy)."""
-    poly, pts = _ccw_pts(b)
-    # Main Station Road edge: v0 -> v1 (40.3 m, out=142 deg NW); platform edge: v5 -> v6 (44.1 m, out=-38 deg SE).
-    v0, v1 = pts[0], pts[1]
-    u_dir = (v1 - v0) / np.linalg.norm(v1 - v0)
-    axis = u_dir
-    across = np.array([-axis[1], axis[0]])
-    eaves_h, rise = 3.85, 2.95
-    eaves_z = ground + eaves_h
-    z_fn = _poly_roof_ridge(batch, poly, eaves_z, rise, axis, "slate", SLATE_COL, hip=False)
+def _paired_stone_window(f, cx, v0, v1, single_w=.64, panes=(2, 3), extra=0.0):
+    """Victorian stone-dressed paired window: two multi-pane lights sharing a pale ashlar surround and central stone mullion."""
+    gap = .16
+    half = single_w + gap * .5
+    # Pale ashlar surround (sill, lintel, jambs & central chamfered mullion).
+    f.box("ashlar", cx - half - .16, cx + half + .16, v0 - .10, v0 + .02, 0.0, .12, ASHLAR, "flrtb")
+    f.box("ashlar", cx - half - .16, cx + half + .16, v1 - .02, v1 + .18, 0.0, .10, ASHLAR, "flrtb")
+    f.box("ashlar", cx - half - .15, cx - half, v0, v1, 0.0, .08, ASHLAR, "flr")
+    f.box("ashlar", cx + half, cx + half + .15, v0, v1, 0.0, .08, ASHLAR, "flr")
+    f.box("ashlar", cx - gap * .5, cx + gap * .5, v0, v1, 0.0, .09, ASHLAR, "flr")
+    _sash(f, cx - half, cx - gap * .5, v0, v1, WHITE, ASHLAR, None, panes, extra=extra)
+    _sash(f, cx + gap * .5, cx + half, v0, v1, WHITE, ASHLAR, None, panes, extra=extra)
 
-    # Three tall Victorian brick chimney stacks along the ridge.
-    c = np.array(poly.centroid.coords[0])
-    for frac in (-13.0, -1.5, 11.5):
-        _chimney(batch, c + axis * frac, axis, eaves_z + rise, "brick_red", RED_BRICK, w=1.05, d=.56, h=1.85, pots=3)
 
-    mid_c = float(((pts @ across).min() + (pts @ across).max()) * .5)
-    for i, p in enumerate(pts):
-        q = pts[(i + 1) % len(pts)]
-        w = float(np.linalg.norm(q - p))
-        if w < .2:
-            continue
+def _rect_gable_building(batch, origin, ax, back, ground, s0, s1, t0, t1, eaves, ridge, wall_mat, wall_tint, roof_mat, roof_tint,
+                         ridge_along="s", gable_coping=ASHLAR, hip=False):
+    """Clean watertight rectangular wing in local (s along ax, t along back). Returns dict of Frames for N/S/E/W faces."""
+    pt = lambda s, t: origin + s * ax + t * back
+    # CCW corners: front-left (s0,t0), front-right (s1,t0), back-right (s1,t1), back-left (s0,t1)
+    # Wait: ax x back = +z (right-handed), so (s0,t0)->(s1,t0)->(s1,t1)->(s0,t1) is CCW!
+    # In Frame(p, q-p): u=(q-p)/|q-p|, w=u x z points to RIGHT of (q-p), i.e. OUTWARD of CCW polygon!
+    c00, c10, c11, c01 = pt(s0, t0), pt(s1, t0), pt(s1, t1), pt(s0, t1)
+    sw, td = s1 - s0, t1 - t0
+    edges = [("front", c00, c10, sw), ("right", c10, c11, td), ("back", c11, c01, sw), ("left", c01, c00, td)]
+    gabled = set() if hip else ({"left", "right"} if ridge_along == "s" else {"front", "back"})
+    frames = {}
+    for tag, p, q, L in edges:
         f = Frame(batch, p, q - p, ground)
-        zp, zq = float(z_fn(p)[0]) - ground, float(z_fn(q)[0]) - ground
-        dp, dq = float(p @ across - mid_c), float(q @ across - mid_c)
-        tops = [(0.0, zp), (w, zq)]
-        if dp * dq < 0:
-            tops.insert(1, (w * dp / (dp - dq), eaves_h + rise))
-        f.polygon("brick_red", [(0.0, -.8), (w, -.8), *tops[::-1]], 0.0, RED_BRICK)
-        # Signature LSWR horizontal cream stone string courses and corner quoins.
-        f.box("ashlar", 0.0, w, .75, .96, 0.0, .05, ASHLAR, "ftb")
-        f.box("ashlar", 0.0, w, 2.72, 2.96, 0.0, .05, ASHLAR, "ftb")
-        for vq in np.arange(.2, min(zp, zq) - .2, .56):
-            ql = .42 if int(vq / .56) % 2 == 0 else .26
-            f.box("ashlar", 0.0, ql, vq, min(vq + .44, eaves_h), 0.0, .045, ASHLAR, "frtb")
-            f.box("ashlar", w - ql, w, vq, min(vq + .44, eaves_h), 0.0, .045, ASHLAR, "fltb")
+        frames[tag] = f
+        if tag in gabled:
+            f.polygon(wall_mat, [(0.0, -1.2), (L, -1.2), (L, eaves), (L * .5, ridge), (0.0, eaves)], 0.0, wall_tint)
+            if gable_coping is not None:
+                for a0, a1 in (((-.08, eaves - .04), (L * .5, ridge + .10)), ((L * .5, ridge + .10), (L + .08, eaves - .04))):
+                    f.quad("ashlar", [(a0[0], a0[1] - .14, .12), (a1[0], a1[1] - .14, .12),
+                                      (a1[0], a1[1] + .02, .12), (a0[0], a0[1] + .02, .12)], gable_coping)
+                    f.quad("ashlar", [(a0[0], a0[1] + .02, .12), (a1[0], a1[1] + .02, .12),
+                                      (a1[0], a1[1] + .02, -.16), (a0[0], a0[1] + .02, -.16)], gable_coping)
+        else:
+            f.rect(wall_mat, 0.0, L, -1.2, eaves, 0.0, wall_tint)
+    poly = Polygon([c00, c10, c11, c01])
+    roof_ax = ax if ridge_along == "s" else back
+    _poly_roof_ridge(batch, poly, ground + eaves, ridge - eaves, roof_ax, roof_mat, roof_tint, hip=hip)
+    return frames
 
-        if i == 0:
-            # Station Road forecourt facade (40.3 m): twin projecting steep cross-gables + arched windows & navy doors.
-            _eaves_trim(f, w, eaves_h, WHITE)
-            for gu in (12.0, 27.5):
-                gw, gr = 6.2, 3.15
-                f.polygon("brick_red", [(gu - gw * .5, eaves_h - .1), (gu + gw * .5, eaves_h - .1), (gu, eaves_h + gr)], .18, RED_BRICK)
-                f.box("brick_red", gu - gw * .5, gu + gw * .5, -.8, eaves_h, 0.0, .18, RED_BRICK, "flr")
-                # Steep cross-gable slate roof wings & crisp white bargeboards.
-                f.quad("slate", [(gu - gw * .5 - .22, eaves_h - .18, .35), (gu, eaves_h + gr + .08, .35),
-                                 (gu, eaves_h + gr + .08, -3.6), (gu - gw * .5 - .22, eaves_h - .18, -3.6)], SLATE_COL)
-                f.quad("slate", [(gu, eaves_h + gr + .08, .35), (gu + gw * .5 + .22, eaves_h - .18, .35),
-                                 (gu + gw * .5 + .22, eaves_h - .18, -3.6), (gu, eaves_h + gr + .08, -3.6)], SLATE_COL)
-                for a0, a1 in (((gu - gw * .5 - .16, eaves_h - .15), (gu, eaves_h + gr + .06)),
-                               ((gu, eaves_h + gr + .06), (gu + gw * .5 + .16, eaves_h - .15))):
-                    f.quad("plain", [(a0[0], a0[1] - .20, .37), (a1[0], a1[1] - .20, .37), (a1[0], a1[1] + .02, .37), (a0[0], a0[1] + .02, .37)], WHITE)
-                # Gable circular/arched decorative stone vent.
-                _sash(f.shifted(0, 0, .18), gu - .48, gu + .48, eaves_h + .75, eaves_h + 1.85, WHITE, ASHLAR, ASHLAR, (2, 2), arched=True)
-            # Rhythmic segmentally arched Victorian windows & navy arched ticket-hall doors.
-            n_bays = 10
-            for bi in range(n_bays):
-                cu = 2.4 + (w - 4.8) * (bi + .5) / n_bays
-                w_off = .18 if (abs(cu - 12.0) < 3.0 or abs(cu - 27.5) < 3.0) else 0.0
-                fg = f.shifted(0, 0, w_off)
-                if bi in (3, 6):
-                    # Arched navy station door with glazed fanlight + stone arch.
-                    fg.box("ashlar", cu - .72, cu + .72, 0.0, 2.65, 0.0, .06, ASHLAR, "flrt")
-                    fg.rect("paint", cu - .56, cu + .56, .04, 2.05, .065, NAVY)
-                    fg.rect("glass", cu - .52, cu + .52, 2.10, 2.52, .065, (.92, .95, .98), [(0, 0), (1, 0), (1, 1), (0, 1)], 0.0)
-                else:
-                    _sash(fg, cu - .68, cu + .68, .96, 2.60, WHITE, ASHLAR, ASHLAR, (3, 3), arched=True)
-            # South Western Railway / station entrance nameplate above main doors.
-            f.box("paint", 17.5, 22.8, 3.05, 3.62, 0.0, .09, NAVY, "flrtb")
-            f.box("paint", 17.5, 22.8, 3.05, 3.14, 0.0, .10, (.72, .22, .04), "f")
-            _draw_sign(f, "landmark:farncombe_stn", 20.15, 3.36, .10, 4.8, .36, WHITE)
-        elif i == 5:
-            # Platform side (44.1 m): glazed Victorian iron canopy with crisp white valance + platform doors/windows.
-            _eaves_trim(f, w, eaves_h, WHITE)
-            c0, c1 = 2.0, w - 2.0
-            f.quad("glass", [(c0, 3.05, 2.95), (c1, 3.05, 2.95), (c1, 3.72, 0.0), (c0, 3.72, 0.0)], (.86, .90, .94), [(0, 0), (1, 0), (1, 1), (0, 1)], 0.0)
-            # White serrated valance fascia + dark-iron columns along platform edge.
-            f.box("plain", c0, c1, 2.75, 3.08, 2.90, 2.98, WHITE, "flrtb")
-            for pu in np.linspace(c0 + 1.2, c1 - 1.2, 8):
-                f.box("metal", pu - .06, pu + .06, 0.0, 2.95, 2.62, 2.74, CHARCOAL, "flr")
-                f.box("metal", pu - .04, pu + .04, 2.95, 3.12, 0.0, 2.85, CHARCOAL, "lr")
-            for bi in range(10):
-                cu = 3.0 + (w - 6.0) * (bi + .5) / 10
-                if bi in (3, 6):
-                    f.box("ashlar", cu - .68, cu + .68, 0.0, 2.55, 0.0, .05, ASHLAR, "flrt")
-                    f.rect("paint", cu - .54, cu + .54, .04, 2.45, .055, NAVY)
-                else:
-                    _sash(f, cu - .64, cu + .64, .96, 2.55, WHITE, ASHLAR, ASHLAR, (3, 3), arched=True)
-            f.box("paint", w * .5 - 1.8, w * .5 + 1.8, 2.78, 3.18, 2.96, 3.04, (.72, .22, .04), "flrtb")
-            _draw_sign(f, "landmark:farncombe_stn", w * .5, 2.98, 3.05, 3.2, .26, WHITE)
-        elif w > 4.5:
-            _sash(f, w * .5 - .65, w * .5 + .65, .96, 2.55, WHITE, ASHLAR, ASHLAR, (3, 3), arched=True)
+
+def farncombe_station(batch, b, ground, height=None):
+    """Farncombe Railway Station: low red-brick building with one long dark-tiled roof, stone-dressed paired windows, tall chimneys & canopied SW entrance."""
+    poly, pts = _ccw_pts(b)
+    # Local coords: origin = pts[0] (NE corner), ax along e0 (NE->SW, 40.3 m), back into platform (SE, 7.44 m).
+    v0, v1 = pts[0], pts[1]
+    ax = (v1 - v0) / np.linalg.norm(v1 - v0)
+    back = np.array([-ax[1], ax[0]])
+    pt = lambda s, t: v0 + s * ax + t * back
+
+    # 1. Main low red-brick building (s = 0..34.0 m, t = 0..7.44 m): ONE long continuous dark-brown tiled roof, NO row of cross-gables!
+    main_len = 34.0
+    eaves_h, ridge_h = 3.55, 6.45
+    frames = _rect_gable_building(batch, v0, ax, back, ground, 0.0, main_len, 0.0, 7.44,
+                                  eaves_h, ridge_h, "brick_red", RED_BRICK, "tiles", TILE_DARK,
+                                  ridge_along="s", gable_coping=ASHLAR, hip=False)
+
+    # Tall corbelled Victorian red-brick chimney stacks along the main tiled roof ridge (matching April 2015 photo!).
+    for sc in (10.5, 24.5):
+        _chimney(batch, pt(sc, 3.72), ax, ground + ridge_h, "brick_red", RED_BRICK, w=1.08, d=.62, h=2.15, pots=2)
+
+    # Road-facing front (e0, s = 0..34.0 m): stone plinth, string course, corner quoins, rhythmic stone-dressed paired windows & navy doors.
+    ff = frames["front"]
+    ff.box("ashlar", 0.0, main_len, .78, .96, 0.0, .05, ASHLAR, "ftb")
+    ff.box("ashlar", 0.0, main_len, eaves_h - .22, eaves_h - .04, 0.0, .06, ASHLAR, "ftb")
+    _eaves_trim(ff, main_len, eaves_h, WHITE)
+    for vq in np.arange(.2, eaves_h - .2, .52):
+        ql = .40 if int(vq / .52) % 2 == 0 else .24
+        ff.box("ashlar", 0.0, ql, vq, min(vq + .40, eaves_h), 0.0, .045, ASHLAR, "frtb")
+        ff.box("ashlar", main_len - ql, main_len, vq, min(vq + .40, eaves_h), 0.0, .045, ASHLAR, "fltb")
+    for p_u in (4.2, 10.6, 17.0, 23.4, 29.8):
+        _paired_stone_window(ff, p_u, 1.00, 2.58, single_w=.66, panes=(2, 3), extra=.08)
+    for d_u in (13.8, 26.6):
+        ff.box("ashlar", d_u - .72, d_u + .72, 0.0, 2.60, 0.0, .07, ASHLAR, "flrt")
+        ff.rect("paint", d_u - .54, d_u + .54, .04, 2.02, .078, NAVY)
+        ff.rect("glass", d_u - .50, d_u + .50, 2.08, 2.48, .078, (.90, .94, .98), [(0, 0), (1, 0), (1, 1), (0, 1)], 0.0)
+
+    # Stone corner quoins & paired window on NE gable end (left frame) and SW gable end (right frame).
+    for g_tag in ("left", "right"):
+        gf = frames[g_tag]
+        for vq in np.arange(.2, eaves_h - .2, .52):
+            ql = .40 if int(vq / .52) % 2 == 0 else .24
+            gf.box("ashlar", 0.0, ql, vq, min(vq + .40, eaves_h), 0.0, .045, ASHLAR, "frtb")
+            gf.box("ashlar", 7.44 - ql, 7.44, vq, min(vq + .40, eaves_h), 0.0, .045, ASHLAR, "fltb")
+    _paired_stone_window(frames["left"], 3.72, 1.00, 2.55, single_w=.62, panes=(2, 3), extra=.1)
+
+    # 2. Small flat-roofed canopied arched entrance & low red-brick parapet wall at the SW end (s = 34.0..44.05 m)!
+    ent_h = 3.45
+    # Entrance gateway bay (s = 34.0..40.27 m, t = 0..7.44 m) + SW return block (s = 40.27..44.05 m, t = 3.89..7.44 m).
+    ent_poly = Polygon([pt(34.0, 0.0), pt(40.27, 0.0), pt(40.27, 3.89), pt(44.05, 3.89), pt(44.05, 7.44), pt(34.0, 7.44)])
+    epts = np.array(ent_poly.exterior.coords)[:-1]
+    et = earcut.triangulate_float64(epts, np.array([len(epts)], "u4")).reshape(-1, 3)
+    ev = np.column_stack([epts, np.full(len(epts), ground + ent_h - .18)])
+    eface = np.cross(ev[et[:, 1]] - ev[et[:, 0]], ev[et[:, 2]] - ev[et[:, 0]])
+    et[eface[:, 2] < 0] = et[eface[:, 2] < 0][:, [0, 2, 1]]
+    batch.add("lead", ev, [[0.0, 0.0, 1.0]] * len(epts), epts, et, (.30, .31, .33))
+
+    for ei in range(len(epts)):
+        p, q = epts[ei], epts[(ei + 1) % len(epts)]
+        L = float(np.linalg.norm(q - p))
+        if L < .2 or ei == 5:  # ei=5 is internal wall against main building
+            continue
+        ef = Frame(batch, p, q - p, ground)
+        ef.rect("brick_red", 0.0, L, -1.2, ent_h, 0.0, RED_BRICK)
+        ef.box("ashlar", -.04, L + .04, ent_h - .16, ent_h + .04, -.04, .08, ASHLAR, "flrtb")
+        if ei == 0:
+            # SW forecourt entrance front (s = 34.0..40.27 m, L = 6.27 m): semicircular stone-arched gateway + projecting flat canopy + "Farncombe" sign!
+            au = 2.15
+            # Wide semicircular pale-stone archway opening to platform.
+            _sash(ef, au - 1.05, au + 1.05, 0.0, 2.72, ASHLAR, ASHLAR, ASHLAR, (1, 1), arched=True, extra=0.0)
+            ef.rect("inside", au - .92, au + .92, 0.0, 2.20, .062, (.09, .09, .10))
+            # Small flat projecting entrance canopy on brackets over the arched gateway (exact feature in April 2015 photo!).
+            _solid_box(ef, "plain", .15, 4.15, 2.86, 3.10, 0.0, 1.45, CREAM)
+            _solid_box(ef, "lead", .12, 4.18, 3.10, 3.18, 0.0, 1.48, (.28, .29, .31))
+            for bu in (.38, 3.92):
+                _solid_box(ef, "wood", bu - .07, bu + .07, 0.0, 2.86, 1.24, 1.38, DARK_TIMBER)
+            # Blind pale-stone recessed panel beside the archway (single "Farncombe" sign lives on the flanking parapet wall ei==2).
+            ef.box("ashlar", 4.35, L - .28, 1.48, 2.38, 0.0, .06, ASHLAR, "flrtb")
+        elif ei == 2:
+            # Flanking low brick parapet wall facing forecourt (L = 3.78 m): signature blind triple-arch stone panel + "Farncombe" nameplate!
+            ef.box("ashlar", .55, L - .55, 1.45, 2.35, 0.0, .06, ASHLAR, "flrtb")
+            for k in range(3):
+                bu = .75 + (L - 1.50) * (k + .5) / 3.0
+                ef.rect("ashlar", bu - .28, bu + .28, 1.56, 2.24, .078, (.84, .81, .73))
+            ef.box("paint", .75, L - .75, 2.55, 3.05, 0.0, .09, NAVY, "flrtb")
+            _draw_sign(ef, "landmark:farncombe_stn", L * .5, 2.80, .112, 2.1, .30, WHITE)
+
+    # 3. Platform side (e5, 44.1 m): glazed Victorian iron canopy with crisp white valance + platform doors & paired windows.
+    pf = Frame(batch, pts[5], pts[6] - pts[5], ground)
+    pw = float(np.linalg.norm(pts[6] - pts[5]))
+    _eaves_trim(pf, pw, eaves_h, WHITE)
+    c0, c1 = 2.0, pw - 2.0
+    pf.quad("glass", [(c0, 2.95, 2.95), (c1, 2.95, 2.95), (c1, 3.52, 0.0), (c0, 3.52, 0.0)], (.86, .90, .94), [(0, 0), (1, 0), (1, 1), (0, 1)], 0.0)
+    _solid_box(pf, "plain", c0, c1, 2.66, 2.98, 2.90, 2.98, WHITE)
+    for pu in np.linspace(c0 + 1.2, c1 - 1.2, 8):
+        _solid_box(pf, "metal", pu - .06, pu + .06, 0.0, 2.85, 2.62, 2.74, CHARCOAL)
+        _solid_box(pf, "metal", pu - .04, pu + .04, 2.85, 3.02, 0.0, 2.85, CHARCOAL)
+    for p_u in np.linspace(6.0, pw - 6.0, 6):
+        _paired_stone_window(pf, p_u, 1.00, 2.52, single_w=.60, panes=(2, 3), extra=.05)
+    pf.box("paint", pw * .5 - 1.8, pw * .5 + 1.8, 2.68, 3.08, 2.98, 3.06, (.72, .22, .04), "flrtb")
+    _draw_sign(pf, "landmark:farncombe_stn", pw * .5, 2.88, 3.085, 3.2, .26, WHITE)
 
 
 def farncombe_signal_box(batch, b, ground, height=None):
@@ -359,12 +430,12 @@ def farncombe_signal_box(batch, b, ground, height=None):
         # Black-and-white "Farncombe" nameplate facing crossing/road (edge 0 and edge 1).
         if i in (0, 1) and w >= 4.2:
             f.box("paint", w * .5 - 1.55, w * .5 + 1.55, brick_h - .26, brick_h + .30, 0.0, .08, BLACK, "flrtb")
-            _draw_sign(f, "landmark:farncombe_stn", w * .5, brick_h + .02, .088, 2.8, .36, WHITE)
+            _draw_sign(f, "landmark:farncombe_stn", w * .5, brick_h + .02, .102, 2.8, .36, WHITE)
             # Iconic white timber picket fence along the base facing the crossing.
-            f.box("plain", 0.0, w, .25, .32, .38, .44, WHITE, "flrtb")
-            f.box("plain", 0.0, w, .78, .85, .38, .44, WHITE, "flrtb")
+            _solid_box(f, "plain", 0.0, w, .25, .32, .38, .44, WHITE)
+            _solid_box(f, "plain", 0.0, w, .78, .85, .38, .44, WHITE)
             for pu in np.arange(.12, w - .08, .22):
-                f.box("plain", pu - .04, pu + .04, 0.0, 1.05, .40, .44, WHITE, "flrt")
+                _solid_box(f, "plain", pu - .04, pu + .04, 0.0, 1.05, .40, .44, WHITE)
 
 
 def level_crossing_corner(batch, b, ground, height=None):
@@ -392,14 +463,14 @@ def level_crossing_corner(batch, b, ground, height=None):
             f.box("paint", 0.0, w, -.8, .50, 0.0, .04, CHARCOAL, "ft")
             for bi in range(4):
                 u0, u1 = .45 + bi * (w - .9) / 4, .45 + (bi + 1) * (w - .9) / 4 - .28
-                f.rect("inside", u0, u1, .50, 2.72, .015, (.12, .12, .11))
-                f.rect("shopglass", u0, u1, .50, 2.72, .03)
-                f.box("plain", u0 - .05, u0 + .05, .50, 2.75, 0.0, .06, CHARCOAL, "flr")
-                f.box("plain", u1 - .05, u1 + .05, .50, 2.75, 0.0, .06, CHARCOAL, "flr")
-                f.box("plain", u0, u1, 1.65, 1.72, .032, .055, CHARCOAL, "ftb")
+                f.rect("inside", u0, u1, .50, 2.72, .025, (.12, .12, .11))
+                f.rect("shopglass", u0, u1, .50, 2.72, .052)
+                f.box("plain", u0 - .05, u0 + .05, .50, 2.75, 0.0, .075, CHARCOAL, "flr")
+                f.box("plain", u1 - .05, u1 + .05, .50, 2.75, 0.0, .075, CHARCOAL, "flr")
+                f.box("plain", u0, u1, 1.65, 1.72, .055, .075, CHARCOAL, "ftb")
                 cu = (u0 + u1) * .5
                 _sash(f, cu - .66, cu + .66, 3.95, 5.45, WHITE, WHITE, None, (2, 2), extra=.25)
-            _draw_sign(f, "landmark:crossing_shop", w * .5, 3.05, .098, 5.5, .36, WHITE)
+            _draw_sign(f, "landmark:crossing_shop", w * .5, 3.05, .112, 5.5, .36, WHITE)
         elif i == 0:
             # Level-crossing west face (4.9 m): wrapping navy fascia, multi-pane ground window, 1 upper casement.
             f.box("paint", 0.0, w, 2.75, 3.35, 0.0, .09, NAVY, "flrtb")
@@ -418,8 +489,8 @@ def majestic_wey_inn(batch, b, ground, height=None):
     axis = d / np.linalg.norm(d)
     _, z_hi = _edge_ground(height, pts[7], pts[0], ground)
     base = max(ground, z_hi - .15)
-    split_h, eaves_h, rise = 3.10, 5.85, 3.75
-    _poly_roof_ridge(batch, poly, base + eaves_h, rise, axis, "tiles", (.54, .34, .25), hip=True)
+    split_h, eaves_h, rise = 3.10, 5.85, 4.65
+    _poly_roof_ridge(batch, poly, base + eaves_h, rise, axis, "tiles", TILE_DARK, hip=True)
     c = np.array(poly.centroid.coords[0])
     for off in (-5.6, 5.6):
         _chimney(batch, c + axis * off, axis, base + eaves_h + rise, "brick_old", RED_BRICK, w=1.15, d=.58, h=1.65, pots=2)
@@ -430,11 +501,11 @@ def majestic_wey_inn(batch, b, ground, height=None):
         if w < .2:
             continue
         f = Frame(batch, p, q - p, base)
-        # Cream rusticated render ground floor + deep weathered brown-terracotta Surrey clay tile-hung upper floor.
+        # Cream rusticated render ground floor + deep weathered brown clay tile-hung upper floor.
         f.rect("render", 0.0, w, -1.6, split_h, 0.0, (.95, .92, .83))
         for rv in (.75, 1.50, 2.25):
-            f.rect("plain", 0.0, w, rv - .015, rv + .015, .012, (.82, .79, .70))
-        f.rect("tiles", 0.0, w, split_h, eaves_h, 0.0, (.46, .25, .18))
+            f.box("plain", 0.0, w, rv - .015, rv + .015, 0.0, .022, (.82, .79, .70), "ftb")
+        f.rect("tiles", 0.0, w, split_h, eaves_h, 0.0, (.30, .28, .28))
         f.box("plain", 0.0, w, split_h - .08, split_h + .06, 0.0, .06, CREAM, "ftb")
         _eaves_trim(f, w, eaves_h, WHITE, gutter=True)
 
@@ -444,21 +515,24 @@ def majestic_wey_inn(batch, b, ground, height=None):
                 cu = w * (bi + .5) / 4.0
                 _sash(f, cu - .68, cu + .68, 3.65, 5.05, WHITE, WHITE, None, (3, 2), extra=.15)
                 if bi in (0, 3):
-                    _sash(f, cu - 1.15, cu + 1.15, .65, 2.48, FOREST_GREEN, CREAM, None, (4, 2), arched=True, extra=0.0)
+                    _sash(f, cu - 1.15, cu + 1.15, .65, 2.48, FOREST_GREEN, CREAM, CREAM, (4, 2), arched=True, extra=0.0, inner_trim=WHITE)
                 else:
-                    _sash(f, cu - .78, cu + .78, .65, 2.42, FOREST_GREEN, CREAM, None, (3, 2), arched=True, extra=0.0)
+                    _sash(f, cu - .78, cu + .78, .65, 2.42, FOREST_GREEN, CREAM, CREAM, (3, 2), arched=True, extra=0.0, inner_trim=WHITE)
             # Central dark-green Majestic fascia + recessed entrance doors + hanging pub-style bracket sign.
             f.box("paint", w * .5 - 2.6, w * .5 + 2.6, 2.70, 3.45, 0.0, .10, FOREST_GREEN, "flrtb")
-            _draw_sign(f, "landmark:majestic", w * .5, 3.08, .11, 4.6, .48, CREAM)
+            _draw_sign(f, "landmark:majestic", w * .5, 3.08, .122, 4.6, .48, CREAM)
             f.box("paint", w * .5 - .95, w * .5 + .95, 0.0, 2.48, 0.0, .05, FOREST_GREEN, "flrt")
-            f.rect("shopglass", w * .5 - .82, w * .5 + .82, .12, 2.36, .06)
+            f.rect("inside", w * .5 - .82, w * .5 + .82, .12, 2.36, .058, (.08, .08, .08))
+            f.rect("shopglass", w * .5 - .82, w * .5 + .82, .12, 2.36, .078)
+            f.box("paint", w * .5 - .04, w * .5 + .04, .04, 2.44, .06, .095, FOREST_GREEN, "flr")
+            f.box("paint", w * .5 - .86, w * .5 + .86, .88, .96, .06, .095, FOREST_GREEN, "ftb")
             _hanging_pub_sign(f, w * .72, 4.55, .72, .88, FOREST_GREEN, GOLD, "landmark:majestic", CREAM)
         elif i == 0:
             # East flank facing Meadrow (11.7 m): 3 bays matching the front.
             for bi in range(3):
                 cu = w * (bi + .5) / 3.0
                 _sash(f, cu - .66, cu + .66, 3.65, 5.05, WHITE, WHITE, None, (3, 2), extra=.25)
-                _sash(f, cu - .82, cu + .82, .65, 2.40, FOREST_GREEN, CREAM, None, (3, 2), arched=True, extra=0.0)
+                _sash(f, cu - .82, cu + .82, .65, 2.40, FOREST_GREEN, CREAM, CREAM, (3, 2), arched=True, extra=0.0, inner_trim=WHITE)
         elif w >= 7.0:
             for bi in range(2):
                 cu = w * (bi + .5) / 2.0
@@ -466,83 +540,128 @@ def majestic_wey_inn(batch, b, ground, height=None):
 
 
 def richmond_arms(batch, b, ground, height=None):
-    """The Richmond Arms (149 High St / Flambard Way): white 3-bay Georgian front with dormer & burgundy door + red-brick left wing."""
+    """The Richmond Arms (149 High St / Flambard Way): all-white pub, lower hipped front wing, parapet bay & bracket sign at NW corner, tall chimney & dark brown tile roofs."""
     poly, pts = _ccw_pts(b)
-    # Edge 0 (5.1 m, WSW) is the stepped-forward red-brick left wing; edge 2 (8.4 m, WSW) is the 3-bay white Georgian main front!
     _, z_hi = _edge_ground(height, pts[0], pts[3], ground)
     base = max(ground, z_hi - .30)
-    d = pts[3] - pts[2]
-    axis = d / np.linalg.norm(d)
-    eaves_h, rise = 6.25, 4.95
-    z_fn = _poly_roof_ridge(batch, poly, base + eaves_h, rise, axis, "tiles", TILE_WARM, hip=False)
-    # Tall brick chimney stack rooted cleanly into the roof ridge at the junction between the red-brick wing and white front.
-    junc = pts[1] + np.array([2.2, -.4])
-    _chimney(batch, junc, axis, base + eaves_h + rise - 2.2, "brick_red", RED_BRICK, w=1.25, d=.62, h=4.25, pots=3)
+    # Local coords: origin = pts[2] (junction of lower NW wing & taller main front), ax along e2 (NNW->SSE), back into site (ENE).
+    origin = pts[2]
+    ax = (pts[3] - pts[2]) / np.linalg.norm(pts[3] - pts[2])
+    back = np.array([-ax[1], ax[0]])
+    pt = lambda s, t: origin + s * ax + t * back
+    pub_white = (.97, .97, .95)
 
-    across = np.array([-axis[1], axis[0]])
-    mid_c = float(((pts @ across).min() + (pts @ across).max()) * .5)
+    # 1. Taller 2.5-storey white-painted Georgian main block (s = 0.0..8.39 m, t = 0.0..8.65 m): hipped dark-brown tile roof + white dormer!
+    main_eaves, main_ridge = 6.35, 9.55
+    mf = _rect_gable_building(batch, origin, ax, back, base, 0.0, 8.39, 0.0, 8.65,
+                              main_eaves, main_ridge, "render", pub_white, "tiles", TILE_BROWN,
+                              ridge_along="s", gable_coping=None, hip=True)
+    for tag, L in (("front", 8.39), ("right", 8.65), ("back", 8.39), ("left", 8.65)):
+        mf[tag].box("paint", 0.0, L, -1.8, .62, 0.0, .038, BLACK, "ft")
+        _eaves_trim(mf[tag], L, main_eaves, WHITE, gutter=(tag in ("front", "right")))
 
-    for i, p in enumerate(pts):
-        q = pts[(i + 1) % len(pts)]
-        w = float(np.linalg.norm(q - p))
-        if w < .2:
-            continue
-        f = Frame(batch, p, q - p, base)
-        zp, zq = float(z_fn(p)[0]) - base, float(z_fn(q)[0]) - base
-        dp, dq = float(p @ across - mid_c), float(q @ across - mid_c)
-        tops = [(0.0, zp), (w, zq)]
-        is_gable = (dp * dq < 0 and i not in (0, 2))
-        if is_gable:
-            tops.insert(1, (w * dp / (dp - dq), eaves_h + rise))
-
-        if i == 0:
-            # Stepped-forward unpainted warm red-brick north wing (5.1 m).
-            f.polygon("brick_red", [(0.0, -1.8), (w, -1.8), *tops[::-1]], 0.0, RED_BRICK)
-            _eaves_trim(f, w, min(zp, zq), WHITE)
-            # Large wide multi-pane first-floor window & smaller ground window (matching Geograph 6464041).
-            _sash(f, w * .5 - 1.15, w * .5 + 1.15, 3.65, 5.25, WHITE, ASHLAR, ASHLAR, (4, 3), extra=.15)
-            _sash(f, w * .5 - .80, w * .5 + .80, .85, 2.35, WHITE, ASHLAR, ASHLAR, (3, 2), extra=.05)
+    # Main 3-bay Flambard Way front (e2, 8.39 m): 3 upper sashes, 2 lower sashes + bright crimson door + maroon sign + dormer!
+    f2 = mf["front"]
+    w2 = 8.39
+    for bi in range(3):
+        cu = w2 * (bi + .5) / 3.0
+        _sash(f2, cu - .56, cu + .56, 3.85, 5.32, WHITE, WHITE, None, (2, 3), extra=.15)
+        if bi == 1:
+            f2.box("plain", cu - .72, cu + .72, 0.0, 2.38, 0.0, .10, WHITE, "flrt")
+            f2.rect("paint", cu - .54, cu + .54, .05, 2.24, .112, (.36, .018, .022))
+            f2.box("plain", cu - .92, cu + .92, 2.36, 2.48, 0.0, .42, WHITE, "flrtb")
+            f2.box("paint", cu - 1.85, cu + 1.85, 2.66, 3.18, 0.0, .09, BURGUNDY, "flrtb")
+            f2.box("paint", cu - 1.88, cu + 1.88, 3.18, 3.24, 0.0, .11, GOLD, "ftb")
+            _draw_sign(f2, "landmark:richmond_arms", cu, 2.92, .112, 3.4, .32, CREAM)
         else:
-            # Crisp white-painted Georgian main pub with charcoal/black plinth.
-            f.polygon("render", [(0.0, -1.8), (w, -1.8), *tops[::-1]], 0.0, (.97, .97, .95))
-            f.box("paint", 0.0, w, -1.8, .55, 0.0, .035, CHARCOAL, "ft")
-            if not is_gable and abs(zp - zq) < .35:
-                _eaves_trim(f, w, (zp + zq) * .5, WHITE)
+            _sash(f2, cu - .58, cu + .58, .92, 2.38, WHITE, WHITE, None, (2, 3), extra=.05)
+    # Single white-boarded pitched-roof attic dormer seated cleanly into the dark-brown tiled roof slope (left-centre bay!).
+    du, dw, dh = w2 * .36, 1.42, 1.28
+    df = f2.shifted(u=du - dw * .5, v=main_eaves + .36, w=-1.02)
+    df.rect("render", 0.0, dw, -.42, dh, 0.0, pub_white)
+    _sash(df, .18, dw - .18, .12, dh - .12, WHITE, WHITE, None, (2, 2), extra=.2)
+    df.polygon("render", [(0.0, dh), (dw, dh), (dw * .5, dh + .56)], 0.0, pub_white)
+    df.quad("tiles", [(-.10, dh - .04, .14), (dw * .5, dh + .60, .14), (dw * .5, dh + .60, -2.8), (-.10, dh - .04, -2.8)], TILE_BROWN)
+    df.quad("tiles", [(dw * .5, dh + .60, .14), (dw + .10, dh - .04, .14), (dw + .10, dh - .04, -2.8), (dw * .5, dh + .60, -2.8)], TILE_BROWN)
+    df.quad("render", [(0.0, -.42, -2.6), (0.0, -.42, 0.0), (0.0, dh, 0.0), (0.0, dh, -2.6)], (.92, .92, .90))
+    df.quad("render", [(dw, -.42, 0.0), (dw, -.42, -2.6), (dw, dh, -2.6), (dw, dh, 0.0)], (.92, .92, .90))
+    # South return windows on main block.
+    _sash(mf["right"], 2.4 - .60, 2.4 + .60, 3.85, 5.25, WHITE, WHITE, None, (2, 2), extra=.2)
+    _sash(mf["right"], 5.8 - .60, 5.8 + .60, 3.85, 5.25, WHITE, WHITE, None, (2, 2), extra=.2)
 
-            if i == 2:
-                # 3-bay white Georgian front facing Flambard Way (8.4 m): burgundy door, burgundy fascia, 3x2 sash grid + roof dormer!
-                top_e = (zp + zq) * .5
-                for bi in range(3):
-                    cu = w * (bi + .5) / 3.0
-                    _sash(f, cu - .56, cu + .56, 3.85, 5.25, WHITE, WHITE, None, (2, 2), extra=.15)
-                    if bi == 1:
-                        # Central bright burgundy/crimson panelled door + white classical doorcase + burgundy fascia board.
-                        f.box("plain", cu - .72, cu + .72, 0.0, 2.38, 0.0, .10, WHITE, "flrt")
-                        f.rect("paint", cu - .54, cu + .54, .05, 2.24, .105, BURGUNDY)
-                        f.box("paint", cu - 1.85, cu + 1.85, 2.52, 3.06, 0.0, .09, BURGUNDY, "flrtb")
-                        f.box("paint", cu - 1.88, cu + 1.88, 3.06, 3.12, 0.0, .11, GOLD, "ftb")
-                        _draw_sign(f, "landmark:richmond_arms", cu, 2.79, .10, 3.4, .32, CREAM)
-                    else:
-                        _sash(f, cu - .58, cu + .58, .92, 2.36, WHITE, WHITE, None, (2, 2), extra=.05)
-                # Signature single pitched-roof attic dormer seated cleanly into the tiled roof slope!
-                du, dw, dh = w * .5, 1.35, 1.25
-                df = f.shifted(u=du - dw * .5, v=top_e + .30, w=-1.15)
-                df.rect("render", 0.0, dw, -.35, dh, 0.0, (.97, .97, .95))
-                _sash(df, .20, dw - .20, .15, dh - .15, WHITE, WHITE, None, (2, 2), extra=.2)
-                df.polygon("render", [(0.0, dh), (dw, dh), (dw * .5, dh + .52)], 0.0, (.97, .97, .95))
-                df.quad("tiles", [(-.10, dh - .04, .14), (dw * .5, dh + .56, .14), (dw * .5, dh + .56, -2.6), (-.10, dh - .04, -2.6)], TILE_WARM)
-                df.quad("tiles", [(dw + .10, dh - .04, .14), (dw * .5, dh + .56, .14), (dw * .5, dh + .56, -2.6), (dw + .10, dh - .04, -2.6)][::-1], TILE_WARM)
-                df.quad("render", [(0.0, -.35, 0.0), (0.0, dh, -2.2), (0.0, dh, 0.0), (0.0, -.35, 0.0)], (.92, .92, .90))
-                df.quad("render", [(dw, -.35, 0.0), (dw, dh, 0.0), (dw, dh, -2.2), (dw, -.35, 0.0)], (.92, .92, .90))
-            elif i == 9:
-                # High Street north return (10.0 m): white wall with 3 rhythmic pub windows + hanging pub sign near corner!
-                for bu in (w * .22, w * .52, w * .80):
-                    _sash(f, bu - .68, bu + .68, 3.75, 5.15, WHITE, WHITE, None, (3, 2), extra=.2)
-                _sash(f, w * .22 - .68, w * .22 + .68, .90, 2.35, WHITE, WHITE, None, (3, 2), extra=0.0)
-                _sash(f, w * .75 - .85, w * .75 + .85, .90, 2.35, WHITE, WHITE, None, (3, 2), extra=0.0)
-                _hanging_pub_sign(f, w - .75, 4.35, .74, .92, BURGUNDY, GOLD, "landmark:richmond_arms", CREAM)
-            elif w >= 5.0:
-                _sash(f, w * .5 - .60, w * .5 + .60, 3.75, 5.10, WHITE, WHITE, None, (2, 2), extra=.3)
+    # 2. Lower 2-storey ALL-WHITE hipped front/NW wing (s = -5.50..0.0 m, t = -1.42..8.65 m): dark-brown hipped tile roof!
+    low_eaves, low_ridge = 5.15, 7.25
+    lf = _rect_gable_building(batch, origin, ax, back, base, -5.50, 0.0, -1.42, 8.65,
+                              low_eaves, low_ridge, "render", pub_white, "tiles", TILE_BROWN,
+                              ridge_along="t", gable_coping=None, hip=True)
+    for tag, L in (("front", 5.50), ("right", 10.07), ("back", 5.50), ("left", 10.07)):
+        lf[tag].box("paint", 0.0, L, -1.8, .62, 0.0, .038, BLACK, "ft")
+        _eaves_trim(lf[tag], L, low_eaves, WHITE, gutter=(tag in ("front", "left")))
+
+    # Flambard Way face of lower white wing (e0, L = 5.50 m): wide 3-part white sash on 1st floor + narrower ground sash!
+    f0 = lf["front"]
+    _sash(f0, 1.10, 3.95, 2.85, 4.62, WHITE, WHITE, None, (5, 3), extra=.15)
+    _sash(f0, .95, 2.15, .78, 2.22, WHITE, WHITE, None, (2, 2), extra=.05)
+
+    # North/High-Street face (e9, lf["left"], L = 10.07 m, u=0 is NE corner t=8.65 -> u=10.07 is NW corner t=-1.42!):
+    # THIS SIDE FACES flambard:15..35! Add the iconic projecting white slotted-parapet bay + corner hanging pub sign + windows!
+    f9 = lf["left"]
+    # Rear/left half of e9 (u = 0.0..3.6 m, before the parapet bay): 1st-floor & ground-floor windows.
+    _sash(f9, .95, 2.35, 3.05, 4.45, WHITE, WHITE, None, (3, 2), extra=.2)
+    _sash(f9, .95, 2.35, .95, 2.25, WHITE, WHITE, None, (3, 2), extra=.05)
+    # Upper window on e9 partly rising above the parapet bay (visible in April 2015 photo!).
+    _sash(f9, 6.25, 8.25, 3.72, 4.82, WHITE, WHITE, None, (4, 2), extra=.15)
+
+    # Projecting single-storey white flat-roofed PARAPET BAY along u = 3.60..9.95 m of e9 (projecting 1.55 m out toward flambard:15)!
+    bu0, bu1, bproj = 3.60, 9.95, 1.55
+    bay_h, par_h = 3.12, 3.78
+    # Main bay body (front, left, right walls, black plinth, flat roof deck behind parapet).
+    f9.box("render", bu0, bu1, -1.8, bay_h, 0.0, bproj, pub_white, "flr")
+    f9.box("paint", bu0 - .02, bu1 + .02, -1.8, .62, 0.0, bproj + .035, BLACK, "flrt")
+    # Moulded cornice below parapet + corner piers + slotted pierced balustrade parapet (exact feature in April 2015 photo!).
+    f9.box("plain", bu0 - .08, bu1 + .08, bay_h - .12, bay_h + .06, 0.0, bproj + .12, WHITE, "flrtb")
+    f9.box("plain", bu0 - .06, bu1 + .06, par_h - .12, par_h + .04, 0.0, bproj + .08, WHITE, "flrtb")
+    # Solid parapet backing + front/side slotted balusters (white piers alternating with dark recessed vertical slots!).
+    f9.box("render", bu0, bu1, bay_h + .06, par_h - .12, 0.0, bproj - .04, pub_white, "flr")
+    f9.quad("lead", [(bu0, bay_h + .08, bproj - .04), (bu1, bay_h + .08, bproj - .04), (bu1, bay_h + .08, 0.0), (bu0, bay_h + .08, 0.0)], (.30, .31, .33))
+    # Front parapet slots along u = bu0..bu1.
+    n_slots = 10
+    for si in range(n_slots):
+        su = bu0 + .45 + (bu1 - bu0 - .90) * (si + .5) / n_slots
+        f9.rect("plain", su - .08, su + .08, bay_h + .16, par_h - .22, bproj - .015, (.12, .12, .13))
+    # Side parapet slots along the NW return (right side of bay, facing Flambard Way — prominent in both photos!).
+    for sw_pos in (.38, .82, 1.24):
+        f9.quad("plain", [(bu1 + .018, bay_h + .16, sw_pos + .07), (bu1 + .018, bay_h + .16, sw_pos - .07),
+                          (bu1 + .018, par_h - .22, sw_pos - .07), (bu1 + .018, par_h - .22, sw_pos + .07)], (.12, .12, .13))
+    # Front face of parapet bay (facing flambard:15): central pub door + 2 wide white windows + maroon "The Richmond Arms" fascia!
+    bf = f9.shifted(0.0, 0.0, bproj)
+    bc = (bu0 + bu1) * .5
+    bf.box("plain", bc - .66, bc + .66, 0.0, 2.30, 0.0, .08, WHITE, "flrt")
+    bf.rect("paint", bc - .50, bc + .50, .04, 2.18, .092, (.20, .08, .05))
+    _sash(bf, bu0 + .45, bc - .92, .82, 2.28, WHITE, WHITE, None, (3, 2), extra=0.0)
+    _sash(bf, bc + .92, bu1 - .45, .82, 2.28, WHITE, WHITE, None, (3, 2), extra=0.0)
+    bf.box("paint", bc - 1.75, bc + 1.75, 2.46, 2.98, 0.0, .09, BURGUNDY, "flrtb")
+    bf.box("paint", bc - 1.78, bc + 1.78, 2.98, 3.04, 0.0, .11, GOLD, "ftb")
+    _draw_sign(bf, "landmark:richmond_arms", bc, 2.72, .112, 3.2, .30, CREAM)
+    # Prominent maroon hanging pub sign on wrought-iron bracket right at the NW corner above the parapet bay!
+    _hanging_pub_sign(f9, bu1 - .18, 4.45, .86, 1.02, BURGUNDY, GOLD, "landmark:richmond_arms", CREAM)
+
+    # 3. Massive exposed red-brick chimney stack rooted deep inside the junction between the lower hipped wing & taller Georgian front!
+    _chimney(batch, pt(-.32, -.08), ax, base + 5.65, "brick_red", RED_BRICK, w=1.32, d=.72, h=3.65, pots=3)
+    # Secondary rear brick chimney stack visible above the hipped NW wing roof.
+    _chimney(batch, pt(-2.2, 6.2), ax, base + low_ridge, "brick_old", RED_BRICK, w=1.05, d=.56, h=1.45, pots=2)
+
+    # 4. Rear white single-storey/2-storey extension closing e3..e8 cleanly (so nothing is blank from flambard:15 or behind!).
+    rf = _rect_gable_building(batch, origin, ax, back, base, -.20, 5.95, 8.65, 14.50,
+                              3.45, 5.15, "render", pub_white, "tiles", TILE_BROWN,
+                              ridge_along="t", gable_coping=None, hip=True)
+    for tag, L in (("right", 5.85), ("back", 6.15), ("left", 5.85)):
+        rf[tag].box("paint", 0.0, L, -1.8, .62, 0.0, .038, BLACK, "ft")
+    _sash(rf["left"], 1.4, 2.8, 1.15, 2.45, WHITE, WHITE, None, (2, 2), extra=.15)
+    _sash(rf["back"], 2.0, 3.4, 1.15, 2.45, WHITE, WHITE, None, (2, 2), extra=.15)
+    # Rear wall of lower wing (visible on left from flambard:15 along e8!).
+    _sash(lf["back"], 1.2, 2.6, 3.05, 4.40, WHITE, WHITE, None, (2, 2), extra=.2)
+    _sash(lf["back"], 1.2, 2.6, .95, 2.25, WHITE, WHITE, None, (2, 2), extra=.1)
 
 
 def fox_and_finch(batch, b, ground, height=None):
@@ -589,7 +708,7 @@ def fox_and_finch(batch, b, ground, height=None):
             f.box("plain", cx - .95, cx + .95, 0.0, 2.55, 0.0, .14, WHITE, "flrt")
             f.rect("paint", cx - .58, cx + .58, .05, 2.38, .145, BLACK)
             f.box("plain", cx - 1.45, cx + 1.45, 2.55, 3.05, 0.0, .16, WHITE, "flrtb")
-            _draw_sign(f, "landmark:fox_finch", cx, 2.80, .17, 2.6, .30, NAVY)
+            _draw_sign(f, "landmark:fox_finch", cx, 2.80, .182, 2.6, .30, BLACK)
             # Wide white multi-pane ground-floor pub windows flanking the entrance.
             _sash(f, cx - 4.4, cx - 1.7, .82, 2.32, WHITE, WHITE, None, (5, 2), extra=0.0)
             _sash(f, cx + 1.7, cx + 4.4, .82, 2.32, WHITE, WHITE, None, (5, 2), extra=0.0)
@@ -638,7 +757,7 @@ def the_cricketers(batch, b, ground, height=None):
         if i == 0:
             # Nightingale Road front (16.6 m): 4 rhythmic Victorian sash bays, bold cream "THE CRICKETERS" fascia band, Fuller's sign!
             f.box("plain", .4, w - .4, 2.70, 3.38, 0.0, .09, CREAM, "flrtb")
-            _draw_sign(f, "landmark:cricketers", w * .5, 3.04, .098, 7.6, .46, BLACK)
+            _draw_sign(f, "landmark:cricketers", w * .5, 3.04, .112, 7.6, .46, BLACK)
             for bi in range(4):
                 cu = w * (bi + .5) / 4.0
                 _sash(f, cu - .64, cu + .64, 3.85, 5.25, WHITE, ASHLAR, ASHLAR, (3, 2), extra=.15)
@@ -680,12 +799,13 @@ def _tudor_timber_wall(f, u0, u1, v0, v1, gable_peak=None):
         for su in (u0 + w * .25, u1 - w * .25):
             top_v = v1 + (vp - v1) * (1.0 - abs(su - up) / max(w * .5, .1))
             f.box("wood", su - .06, su + .06, v1, top_v, 0.0, .045, DARK_TIMBER, "flr")
-        # Diagonal braces from centre post out to rafters.
+        # Diagonal braces from centre post out to rafters (always outward-facing +w).
         for side in (-1, 1):
             a0 = (up, v1 + .25)
             a1 = (up + side * w * .24, mid_g + .15)
-            f.quad("wood", [(a0[0], a0[1] - .06, .048), (a1[0], a1[1] - .06, .048),
-                            (a1[0], a1[1] + .06, .048), (a0[0], a0[1] + .06, .048)], DARK_TIMBER)
+            pts_b = [(a0[0], a0[1] - .06, .048), (a1[0], a1[1] - .06, .048),
+                     (a1[0], a1[1] + .06, .048), (a0[0], a0[1] + .06, .048)]
+            f.quad("wood", pts_b if side > 0 else pts_b[::-1], DARK_TIMBER)
         # Bargeboards along gable rake.
         for a0, a1 in (((u0 - .12, v1 - .08), (up, vp + .08)), ((up, vp + .08), (u1 + .12, v1 - .08))):
             f.quad("wood", [(a0[0], a0[1] - .18, .14), (a1[0], a1[1] - .18, .14), (a1[0], a1[1] + .04, .14), (a0[0], a0[1] + .04, .14)], DARK_TIMBER)
@@ -732,13 +852,13 @@ def farncombe_tudor_parade(batch, b, ground, height=None):
             f.box("paint", 0.0, w, -.6, .48, 0.0, .05, cfg["stall"], "ft")
             f.box("paint", 0.0, w, shop_h - .58, shop_h + .05, 0.0, .10, cfg["fascia"], "flrtb")
             if cfg["sign"]:
-                _draw_sign(f, cfg["sign"], w * .5, shop_h - .26, .11, min(w - .8, 5.2), .36, cfg["text"])
+                _draw_sign(f, cfg["sign"], w * .5, shop_h - .26, .122, min(w - .8, 5.2), .36, cfg["text"])
             n_p = max(2, round(w / 2.2))
             for pi in range(n_p):
                 u0, u1 = .16 + pi * (w - .32) / n_p, .16 + (pi + 1) * (w - .32) / n_p - .12
-                f.rect("inside", u0, u1, .48, shop_h - .60, .015, (.22, .20, .18))
-                f.rect("shopglass", u0, u1, .48, shop_h - .60, .03)
-                f.box("plain", u0 - .05, u0 + .05, .48, shop_h - .58, 0.0, .06, cfg["stall"], "flr")
+                f.rect("inside", u0, u1, .48, shop_h - .60, .025, (.22, .20, .18))
+                f.rect("shopglass", u0, u1, .48, shop_h - .60, .052)
+                f.box("plain", u0 - .05, u0 + .05, .48, shop_h - .58, 0.0, .072, cfg["stall"], "flr")
             # Upper 2 storeys in black-and-white half-timbering + casement windows.
             _tudor_timber_wall(f, 0.0, w, shop_h, eaves_h)
             _eaves_trim(f, w, eaves_h, DARK_TIMBER)
@@ -796,14 +916,19 @@ def farncombe_post_office(batch, b, ground, height=None):
                            ((u_peak, eaves_h + rise + .08), (w + .14, eaves_h - .12))):
                 f.quad("paint", [(a0[0], a0[1] - .18, .14), (a1[0], a1[1] - .18, .14), (a1[0], a1[1] + .02, .14), (a0[0], a0[1] + .02, .14)], TEAL_TRIM)
             _sash(f, u_peak - .75, u_peak + .75, 3.90, 5.05, WHITE, ASHLAR, None, (3, 2), extra=.2)
-            # Distinctive green + red fascia band and dark projecting canopy.
-            f.box("paint", .15, w - .15, 2.68, 3.35, 0.0, .10, FOREST_GREEN, "flrtb")
-            f.box("paint", .15, w - .15, 3.15, 3.35, 0.0, .11, POST_RED, "f")
-            _draw_sign(f, "landmark:post_office", w * .5, 2.95, .118, w - .6, .34, WHITE)
+            # Distinctive green + red fascia band (split vertically to avoid z-fighting) and dark projecting canopy.
+            f.box("paint", .15, w - .15, 2.68, 3.14, 0.0, .10, FOREST_GREEN, "flrtb")
+            f.box("paint", .15, w - .15, 3.14, 3.35, 0.0, .10, POST_RED, "flrtb")
+            _draw_sign(f, "landmark:post_office", w * .5, 2.94, .122, w - .6, .34, WHITE)
             f.quad("paint", [(.2, 2.38, .65), (w - .2, 2.38, .65), (w - .2, 2.70, 0.0), (.2, 2.70, 0.0)], CHARCOAL)
-            f.rect("inside", .25, w - .25, .42, 2.65, .015, (.22, .20, .18))
-            f.rect("shopglass", .25, w - .25, .42, 2.65, .03)
+            f.rect("inside", .25, w - .25, .42, 2.65, .025, (.14, .12, .10))
+            f.rect("shopglass", .25, w - .25, .42, 2.65, .052)
             f.box("paint", .15, w - .15, 0.0, .42, 0.0, .05, CHARCOAL, "ft")
+            # Red Post Office door & crisp shopfront mullions matching photo.
+            f.box("paint", w * .42, w * .62, .02, 2.28, .054, .085, POST_RED, "flrt")
+            f.rect("shopglass", w * .45, w * .59, .85, 2.15, .092)
+            for mu in (.25, w * .42, w * .62, w - .25):
+                f.box("paint", mu - .04, mu + .04, .42, 2.65, .054, .085, POST_RED, "flr")
             # Round red Post Office projecting sign on left edge.
             _hanging_pub_sign(f, .42, 4.15, .52, .52, POST_RED, WHITE, None, WHITE)
         elif w >= 6.0 and i in (1, 11):
@@ -816,8 +941,8 @@ def wakelings_butchers(batch, b, ground, height=None):
     # Front facing Nightingale Rd: edge 5 (8.0 m, out=74 deg N); red-brick east flank: edge 4 (7.3 m, out=-16 deg E).
     d = pts[6] - pts[5]
     axis = d / np.linalg.norm(d)
-    eaves_h, rise = 5.45, 2.05
-    _poly_roof_ridge(batch, poly, ground + eaves_h, rise, axis, "slate", SLATE_COL, hip=True)
+    eaves_h, rise = 5.45, 2.95
+    _poly_roof_ridge(batch, poly, ground + eaves_h, rise, axis, "slate", SLATE_DARK, hip=True)
     # Prominent red-brick flank chimney rising right from the east corner of edge 4 (exact detail in Wakeling's 2014 photo!).
     ch_pos = (pts[4] + pts[5]) * .5 + np.array([-.35, -.15])
     _chimney(batch, ch_pos, axis, ground + eaves_h + 1.2, "brick_old", (.88, .66, .56), w=1.05, d=.62, h=1.85, pots=2)
@@ -835,13 +960,14 @@ def wakelings_butchers(batch, b, ground, height=None):
             # Signature dark forest-green fascia with gold "C.H. WAKELING Ltd" lettering.
             f.box("paint", 0.0, w, 2.65, 3.40, 0.0, .12, FOREST_GREEN, "flrtb")
             f.box("paint", 0.0, w, 3.40, 3.48, 0.0, .16, GOLD, "ftb")
-            _draw_sign(f, "landmark:wakelings", w * .5, 3.02, .13, w - .7, .42, GOLD)
+            _draw_sign(f, "landmark:wakelings", w * .5, 3.02, .142, w - .7, .42, GOLD)
             # Traditional butcher shopfront with white stallriser & recessed door.
             f.box("plain", 0.0, w, -.8, .58, 0.0, .06, WHITE, "ft")
-            f.rect("inside", .28, w * .68, .58, 2.62, .015, (.12, .11, .10))
-            f.rect("shopglass", .28, w * .68, .58, 2.62, .03)
+            f.rect("inside", .28, w * .68, .58, 2.62, .025, (.12, .11, .10))
+            f.rect("shopglass", .28, w * .68, .58, 2.62, .052)
             f.box("paint", w * .72, w - .28, .04, 2.55, 0.0, .05, FOREST_GREEN, "flrt")
-            f.rect("shopglass", w * .75, w - .34, .95, 2.35, .055)
+            f.rect("inside", w * .75, w - .34, .95, 2.35, .058, (.12, .11, .10))
+            f.rect("shopglass", w * .75, w - .34, .95, 2.35, .078)
             # Upper white multi-pane casement windows.
             _sash(f, w * .5 - 1.15, w * .5 + 1.15, 3.90, 4.95, WHITE, WHITE, None, (4, 2), extra=.15)
         elif i == 4:
@@ -849,8 +975,8 @@ def wakelings_butchers(batch, b, ground, height=None):
             f.rect("brick_old", 0.0, w, -.8, eaves_h, 0.0, (.88, .66, .56))
             _eaves_trim(f, w, eaves_h, WHITE)
             f.box("brick_old", w * .5 - .65, w * .5 + .65, -.8, eaves_h + .3, 0.0, .38, (.84, .62, .52), "flr")
-            f.box("paint", .35, w * .5 - .78, 1.55, 2.75, 0.0, .05, FOREST_GREEN, "flrtb")
-            _draw_sign(f, "landmark:wakelings", (.35 + w * .5 - .78) * .5, 2.15, .058, w * .5 - 1.3, .36, GOLD)
+            f.box("paint", .35, w * .5 - .78, 1.55, 2.75, 0.0, .06, FOREST_GREEN, "flrtb")
+            _draw_sign(f, "landmark:wakelings", (.35 + w * .5 - .78) * .5, 2.15, .082, w * .5 - 1.3, .36, GOLD)
             _sash(f, w * .78 - .48, w * .78 + .48, 3.85, 4.85, WHITE, ASHLAR, None, (2, 2), extra=.25)
         else:
             f.rect("render", 0.0, w, -.8, eaves_h, 0.0, (.93, .92, .88))
