@@ -24,7 +24,7 @@ page.on('pageerror', (e) => console.log('pageerror', e.message.slice(0, 300)));
 await page.goto(`http://localhost:${process.env.PORT ?? 5173}/?still&ratio=1&road=town&s=300`);
 await page.waitForFunction(() => document.documentElement.dataset.complete === 'yes', null, { timeout: 180000 });
 await page.evaluate(async () => {
-  for (const id of ['hud', 'help', 'credits']) document.getElementById(id).style.display = 'none';
+  for (const id of ['hud', 'help', 'credits', 'map', 'cog']) document.getElementById(id).style.display = 'none';
   const read = async (file) => (await fetch(`/assets/world/${file}.json`)).json();
   const [{ routes }, { roads }] = [await read('world'), await read('map')];
   // Join up each street's pieces, starting from the longest.

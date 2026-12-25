@@ -8,7 +8,7 @@ const page = await browser.newPage({ viewport: { width: 900, height: 620 } });
 page.on('console', (m) => m.type() === 'error' && console.log('error', m.text().slice(0, 300)));
 await page.goto(`http://localhost:${process.env.PORT ?? 5173}/?still&ratio=1${process.env.ROAD ? `&road=${process.env.ROAD}` : ''}&s=${at}&eye=${eye}&target=${target}&fov=${fov}`);
 await page.waitForFunction(() => document.documentElement.dataset.complete === 'yes', null, { timeout: 90000 });
-await page.evaluate(() => { for (const id of ['hud', 'help', 'credits', 'map']) document.getElementById(id).style.display = 'none'; });
+await page.evaluate(() => { for (const id of ['hud', 'help', 'credits', 'map', 'cog']) document.getElementById(id).style.display = 'none'; });
 for (const look of looks) {
   const cut = look.indexOf('=');
   await page.evaluate(`(() => { const game = window.game; ${look.slice(cut + 1)}; })()`);

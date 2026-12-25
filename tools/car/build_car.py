@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ex90
 import glb
 import fittings as F
+import occlusion
 import parts as P
 from ex90 import AXLE, WHEEL_Z, body
 
@@ -18,7 +19,7 @@ TRACK = 1.675
 
 
 # Error in metres allowed when simplifying, and how much a change of angle counts, as slim.mjs describes.
-FULL_LIMITS = dict(default=(.0004, .010), paint=(.0003, .060), gloss=(.0005, .025), glass=(.0010, .030), glass_dark=(.0010, .030), lens=(.0008, .015), lamp_dark=(.0008, .008),
+FULL_LIMITS = dict(default=(.0004, .010), paint=(.0002, .080), gloss=(.0003, .045), glass=(.0010, .030), glass_dark=(.0010, .030), lens=(.0008, .015), lamp_dark=(.0008, .008),
                    cloth=(.0020, .015), lining=(.010, .005), gap=(.0006, .003), trim=(.006, .005), shadow=(.0025, .001), satin=(.0008, .010))
 LITE_LIMITS = dict(default=(.0010, .008), paint=(.0005, .030), gloss=(.0007, .018), glass=(.0020, .012), glass_dark=(.0020, .012), lamp_dark=(.0020, .005),
                    cloth=(.0060, .010), gap=(.0008, .002), trim=(.010, .004), shadow=(.0025, .001), satin=(.0020, .008), plate_text=(.0005, .001))
@@ -52,10 +53,13 @@ def shadow():
 
 
 def assemble(cell, lite=False):
-    shell, out = ex90.build(cell, .012 if lite else .006), {}
+    # Only the left side has the charging flap.
+    left, right = (ex90.build(cell, .012 if lite else .006, flap) for flap in (True, False))
+    out = {}
     if lite:
-        shell.depth[np.isin(shell.label.astype(str), ["gap"])] = 0
-        shell.depth = np.minimum(shell.depth, .010)
+        for shell in (left, right):
+            shell.depth[np.isin(shell.label.astype(str), ["gap"])] = 0
+            shell.depth = np.minimum(shell.depth, .010)
 
     def add(label, part, mirror=False):
         if not all(np.isfinite(a).all() for a in part[:2]):
@@ -64,16 +68,18 @@ def assemble(cell, lite=False):
         if mirror:
             out[label].append(P.moved(part, np.diag([1, -1, 1, 1])))
 
-    for label, part in shell.parts().items():
-        add(label, part, True)
-    add("lens", ex90.lenses(shell), True)
+    for label, part in left.parts().items():
+        add(label, part)
+    for label, part in right.parts().items():
+        add(label, P.moved(part, np.diag([1, -1, 1, 1])))
+    add("lens", ex90.lenses(left), True)
     add("lining", ex90.lining(), True)
     for label, part in F.mirrors().items():
         add(label, part, True)
     for label, group in F.lamps().items():
         for part in group:
             add(label, part, True)
-    for group in (F.badges(), F.tail_fittings(), F.plates(), F.wiper(), F.roof_fittings(), F.cabin(), {} if lite else F.underside()):
+    for group in (F.badges(), F.tail_fittings(), F.plates(), F.wiper(), F.roof_fittings(), F.cabin(), F.driver(), {} if lite else F.underside()):
         for label, parts in group.items():
             for part in parts:
                 add(label, part)
@@ -90,12 +96,12 @@ def assemble(cell, lite=False):
     for part in (slash[:6], slash[8:]):
         add("chrome", P.tube(part, .0055, 8))
     groups = {name: {k: welded(F.merge(v)) for k, v in group.items()} for name, group in (("body", out), ("wheel", F.wheel()), ("hub", F.hub()), ("wheel_blur", F.wheel_blur()))}
-    return {**groups, "shadow": {"shadow": shadow()}}
+    return occlusion.add({**groups, "shadow": {"shadow": shadow()}}, TRACK)
 
 
 def export(name, groups, limits):
     names = sorted({str(k) for group in groups.values() for k in group})
-    pack = lambda group: {str(k): dict(position=v, normal=n, index=t) for k, (v, n, t) in group.items()}
+    pack = lambda group: {str(k): dict(position=v, normal=n, index=t, **({} if c is None else dict(colour=c))) for k, (v, n, t, c) in group.items()}
     raw = ROOT / "out" / f"{name}_raw.glb"
     glb.write(raw, [dict(name=k, parts=pack(group)) for k, group in groups.items()], {n: dict(pbrMetallicRoughness=dict(baseColorFactor=[.5, .5, .5, 1])) for n in names})
     subprocess.run(["node", ROOT / "tools" / "car" / "slim.mjs", raw, ROOT / "public" / "assets" / f"{name}.glb", json.dumps(limits)], check=True)
@@ -107,14 +113,14 @@ def main():
     (ROOT / "out").mkdir(exist_ok=True)
     data = {}
     for prefix, group in groups.items():
-        for label, (v, n, t) in group.items():
+        for label, (v, n, t, _) in group.items():
             data[f"{prefix}|{label}|v"], data[f"{prefix}|{label}|n"], data[f"{prefix}|{label}|t"] = v.astype("f4"), n.astype("f4"), t.astype("i4")
     np.savez(ROOT / "out" / "car.npz", axle=AXLE, wheel_z=WHEEL_Z, track=TRACK, **data)
     if "--glb" in sys.argv:
         export("ex90", groups, FULL_LIMITS)
         export("ex90-lite", assemble(.014, lite=True), LITE_LIMITS)
     for name, group in groups.items():
-        print(name, sum(len(t) for _, _, t in group.values()), {str(k): len(t) for k, (_, _, t) in group.items()})
+        print(name, sum(len(t) for _, _, t, _ in group.values()), {str(k): len(t) for k, (_, _, t, _) in group.items()})
 
 
 if __name__ == "__main__":

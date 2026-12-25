@@ -22,7 +22,7 @@ A photorealistic browser driving game on an M2 Pro MacBook (16 GB) in Chrome. On
 | Textures | `uv run python tools/fetch_textures.py` | `public/assets/textures` |
 | Phone-sized textures | `uv run python tools/small_textures.py` | `public/assets/textures/small`; run after changing any texture, the signs or the sky |
 | Sky | `.venv-bpy/bin/python tools/build_sky.py` | `sky.webp`, `sky.json`; needs `assets-src/hdri/sky8k.hdr`, the 8k .hdr of Poly Haven's kloofendal_48d_partly_cloudy_puresky |
-| Car | `uv run python tools/car/build_car.py .010 --glb` | `ex90.glb`, `ex90-lite.glb` (about a minute) |
+| Car | `uv run python tools/car/build_car.py .010 --glb` | `ex90.glb`, `ex90-lite.glb` (about seven minutes) |
 | Ordinary cars, parked and moving | `uv run python tools/car/traffic.py` | `parked.glb` (two minutes) |
 | Traffic lanes | `uv run python tools/world/traffic_data.py [--plot OUT.png]` | `traffic.json` (about a minute). Run it after rebuilding the streets, as the lanes go round the parked cars |
 | The map | `uv run python tools/world/map_data.py` | `map.json` |
@@ -39,7 +39,8 @@ World coordinates are metres east (x) and north (y) of British National Grid 497
 ## How it works
 
 - `tools/car/surface.py`: the car body is an implicit surface built from profile curves in `ex90.py`. Lamps, glass and shut lines are 2D outlines cut into the mesh, and normals come from the maths, so reflections stay clean. `fittings.py` makes the lamps, badges, seats, mirrors and wheels, and `slim.mjs` thins the meshes without making glossy panels ripple.
-- `tools/car/photos.py` solves the camera position of three reference photos, using wheel sizes and left-right symmetry. `overlay.py` draws the model's outline over them, and `trace.py` says which point on the model lies under a pixel. Measure from these rather than by eye: a photo's perspective makes the tail look about 8% too wide. `look.sh OUT.jpg press,rear34 .014` renders check views.
+- `tools/car/photos.py` solves the camera position of the reference photos, using wheel sizes and left-right symmetry. `overlay.py` draws the model's outline over them, and `trace.py` says which point on the model lies under a pixel. Measure from these rather than by eye: a photo's perspective makes the tail look about 8% too wide. `look.sh OUT.jpg press,rear34 .014` renders check views.
+- `tools/car/occlusion.py` bakes two things into each vertex of the player's car: how much light gets past the rest of the car, and how dusty it is. `src/car/model.ts` reads them as `baked`.
 - `tools/world/facade.py` builds one street front from a `Style`. `styles.py` picks styles: `KNOWN` holds buildings matched to photos by OpenStreetMap id, and the rest are seeded random. Improving realism building by building means adding to `KNOWN`. `interiors.py` has a shop interior per trade, `landmarks.py` the Pepperpot, the churches and other buildings that locals know, `landmarks_route.py` more of those along the rest of the route, and `mass.py` everything off the High Street.
 - `sidewalls.py` runs once everything else is built. It finds walls in the finished geometry, traces rays to learn which of them a driver can see and what's already on them, and fills the blank ones: windows, doors, flues, pipes, damp, old signs, ivy, and sheets on metal sheds. It prints how many of each it made.
 - `ground.py` lays out roads, pavements and water, and puts back the bridges that the LIDAR terrain has had removed. It also makes the driven roads level from side to side, changes their width gradually, smooths the kerbs (`flowing`) and rounds them at junctions. `suburb.py` adds street lights and parked cars outside the town, leaving passing places for the traffic. Parked cars have to keep clear of junctions, or `traffic_data.py` can't fit the turns.
@@ -49,7 +50,7 @@ World coordinates are metres east (x) and north (y) of British National Grid 497
 - `build_street.py` sorts everything into sections by the nearest road. The town and a distant backdrop load first; the rest streams in while driving.
 - `tools/frontage.py` lists the buildings along the route with their real widths. Eaves and ridge heights come from LIDAR in `build_street.py`.
 - `tools/world/bake.py` traces sky light and bounced sunlight to every vertex (`COLOR_1`). Direct sun is live, with cascaded shadows. The sun's bearing is set in both `bake.py` and `src/render/sky.ts` and must match.
-- `src/render/reflections.ts` redraws one face of a cube map each frame, for the car's paint and all street glass. Shadows are held during that pass, and the main view must render first, because the cascades follow whichever camera draws first.
+- `src/render/reflections.ts` redraws one face of a cube map each frame, for the car's paint and all street glass. Shadows are held during that pass, and the main view must render first, because the cascades follow whichever camera draws first. Its alpha holds distances, so `near` can follow each ray that the player's car reflects to where it lands. Anything see-through has to leave alpha alone, which `refresh` arranges for every material in the scene by then.
 - `src/car/vehicle.ts` is the physics, tested against published figures in `vehicle.test.ts`.
 
 - `tools/world/traffic_data.py` works out the lanes: a smooth path for the rear axle along every road and every turn, clear of kerbs and parked cars, which it checks. It also lists the zones where two paths get in each other's way (narrow stretches and junctions) and what can be seen from where.
@@ -75,6 +76,8 @@ WebGPU needs HTTPS, which Tailscale provides. `npm run serve` builds and serves 
 
 - `tools/views.sh OUT.jpg spawn,kings,costa` screenshots fixed viewpoints into one sheet and prints the frame rate. Views are metres along the High Street, or another road as in `farncombe:560`; negative faces back.
 - `node tools/look.mjs OUT.png 300 '-6,3,1.5' '0,0,.8' 36` points a camera anywhere relative to the car.
+- `uv run python tools/car/compare.py OUTDIR` puts the player's car beside each photo from the same camera, and shows it as the player sees it on several roads. `refs/ex90/Volvo_EX90_MY2026_IMG02.jpg` is the same car in the same blue in sunlight, so judge paint and glass from that one.
+- `node tools/cost.mjs 300 5184,5185` compares what a frame costs in builds served on those ports, with the frame rate unlocked. Run it while nothing else is busy.
 - `node tools/tour.mjs OUTDIR town:60,town:-60,wey:120` photographs any number of views in one sitting, at about a second and a half each. It takes cameras like `look.mjs` too.
 - `node tools/drive.mjs 215 'ArrowUp:4,ArrowDown:2' OUT.png` drives with real key presses and reports speed, pose and frame times.
 - `node tools/eval.mjs 60 'game.vehicle.z'` evaluates an expression inside the running game.
