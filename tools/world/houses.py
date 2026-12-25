@@ -353,11 +353,12 @@ def _classify_archetype(ctx, bid, poly, b, tags, street_name, cluster):
 
 def sign_names():
     """Collect (key -> (display_text, font_idx)) for road-visible suburban shops, pubs, stations, supermarkets and offices."""
+    from landmarks import LANDMARKS
     ctx = get_context()
     out = {}
     for bid, (poly, b, d_route) in ctx["by_id"].items():
         limit = 45.0 if poly.area > 300.0 else 24.0
-        if d_route >= limit or bid in ctx["slabs_ids"]:
+        if d_route >= limit or bid in ctx["slabs_ids"] or bid in LANDMARKS:
             continue
         tags = ctx["eff_tags"].get(bid, b["tags"])
         name = tags.get("name", "").strip()
