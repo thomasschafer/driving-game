@@ -58,35 +58,34 @@ async function start(): Promise<void> {
 
   const spawn = parseSpawn(params.get('at')) ?? alongRoute(params.get('s'), ground.meta.routes[params.get('road') ?? 'town']) ?? ground.meta.spawn;
   let vehicle = new Vehicle(EX90, ground, spawn);
-  let chase = new ChaseCamera(vehicle, ground);
+  const chase = new ChaseCamera(vehicle, ground);
   // Views that are frozen for comparing leave the traffic out unless they ask for it.
   const traffic = { count: Number(params.get('traffic') ?? (params.has('still') ? 0 : quality.traffic)), shapes: trafficShapes(cars, parked.cars), random: Math.random };
   if (!(traffic.count >= 0 && traffic.count <= quality.traffic)) throw new Error(`?traffic= should be from 0 to ${quality.traffic}`);
   let others = new Traffic(roads, ground, traffic, playerOf(vehicle));
   const fleet = new Fleet(cars, ground, quality, parked.cars, Math.random);
   scene.add(fleet.root);
-  const sun = createSun(scene, sky, quality, () => chase.camera);
+  const sun = createSun(scene, sky, quality, chase.camera);
   const environment = new THREE.PMREMGenerator(renderer);
   const skyOnly = new THREE.Scene();
   skyOnly.add(sky.dome.clone());
   scene.environment = environment.fromScene(skyOnly, 0, 1, 5000).texture;
+  environment.dispose();
 
-  let pipeline = createPipeline(renderer, scene, chase.camera, quality.effects);
+  const pipeline = createPipeline(renderer, scene, chase.camera, quality.effects);
   const probe = new THREE.Vector3();
   const place = () => probe.set(vehicle.x, vehicle.z + 1.1, -vehicle.y);
 
   const reset = () => {
     vehicle = new Vehicle(EX90, ground, spawn);
-    const { aspect } = chase.camera;
-    chase = new ChaseCamera(vehicle, ground);
-    chase.camera.aspect = aspect;
-    chase.snap();
+    chase.follow(vehicle);
     others = new Traffic(roads, ground, traffic, playerOf(vehicle));
-    pipeline = createPipeline(renderer, scene, chase.camera, quality.effects);
-    sun.rebuild();
+    sun.withShadowsHeld(() => reflections.refresh(place(), [model.root]));
   };
   if (import.meta.env.DEV) Object.assign(window, { game: { look: LOOK, brick: BRICK, sunlight: sun.light, scene, model, sun, renderer, get vehicle() { return vehicle; }, get traffic() { return others; } } });
-  let ratio = Math.min(devicePixelRatio, Number(params.get('ratio') ?? quality.pixelRatio));
+  const asked = Number(params.get('ratio') ?? quality.pixelRatio);
+  if (!(asked > 0)) throw new Error(`Bad ?ratio= value: ${params.get('ratio')}`);
+  let ratio = Math.min(devicePixelRatio, asked);
   const adaptive = new AdaptiveResolution(ratio, (lower) => {
     ratio = lower;
     resize();
@@ -98,6 +97,8 @@ async function start(): Promise<void> {
   input.onReset = reset;
 
   const resize = () => {
+    // Some browsers report no size at all for a moment while a phone turns.
+    if (innerWidth < 1 || innerHeight < 1) return;
     renderer.setPixelRatio(ratio);
     renderer.setSize(innerWidth, innerHeight);
     chase.camera.aspect = innerWidth / innerHeight;
@@ -141,7 +142,7 @@ async function start(): Promise<void> {
     const keys = input.read(dt);
     const controls = touch?.merge(keys) ?? keys;
     if (!frozen) adaptive.frame(dt);
-    others.update(dt, playerOf(vehicle), { x: chase.camera.position.x, y: -chase.camera.position.z });
+    if (dt > 0) others.update(dt, playerOf(vehicle), { x: chase.camera.position.x, y: -chase.camera.position.z });
     vehicle.obstacles = others.cars.filter((c) => Math.hypot(c.x - vehicle.x, c.y - vehicle.y) < 12);
     if (!frozen) vehicle.update(dt, controls);
     audio.update(vehicle, controls.throttle, others.cars);
@@ -160,6 +161,10 @@ async function start(): Promise<void> {
     document.documentElement.dataset.frames = String(++frames);
   };
   renderer.setAnimationLoop(frame);
+  stop = () => {
+    renderer.setAnimationLoop(null);
+    audio.silence();
+  };
   await street.loadRest();
   document.documentElement.dataset.complete = 'yes';
 }
@@ -209,7 +214,11 @@ function showProgress(share: number): void {
   element('progress').setAttribute('aria-valuenow', String(percent));
 }
 
+/** Stops the game, once it's running. */
+let stop: () => void = () => {};
+
 function fail(error: unknown): void {
+  stop();
   console.error(error);
   report(`failed: ${describe(error)}`);
   const message = element('message');

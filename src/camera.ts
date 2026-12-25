@@ -16,10 +16,16 @@ export class ChaseCamera {
   private distance = LANDSCAPE.distance;
   private height: number;
 
-  constructor(private readonly vehicle: Vehicle, private readonly ground: Ground) {
+  constructor(private vehicle: Vehicle, private readonly ground: Ground) {
     this.yaw = vehicle.heading;
     this.height = vehicle.z;
     this.camera.layers.enable(DETAIL_LAYER);
+  }
+
+  /** Move to another car, straight away. */
+  follow(vehicle: Vehicle): void {
+    this.vehicle = vehicle;
+    this.snap();
   }
 
   /** Hold the camera at a point relative to the car, looking at another, for inspecting things. */

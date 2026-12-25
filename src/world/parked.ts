@@ -36,6 +36,9 @@ export async function loadParked(assets: Pick<Assets, 'json'>, quality: Quality,
     root.add(group);
     return { car, group, distant: false };
   });
+  // They never move, so there's no need to keep working out where they are.
+  root.updateMatrixWorld(true);
+  root.matrixWorldAutoUpdate = false;
   return {
     root,
     cars,

@@ -20,10 +20,13 @@ export interface GroundMeta {
   readonly spawn: { readonly x: number; readonly y: number; readonly heading: number };
 }
 
+type Wall = readonly [number, number, number, number];
+
 const BUCKET = 8;
 
 export class Ground {
-  private readonly buckets = new Map<number, (readonly [number, number, number, number])[]>();
+  private readonly buckets = new Map<number, Wall[]>();
+  private readonly neighbourhoods = new Map<number, readonly Wall[]>();
 
   /** `raised` has a 1 for each cell of pavement. */
   constructor(readonly meta: GroundMeta, private readonly heights: Uint16Array, private readonly raised: Uint8Array) {
@@ -66,20 +69,19 @@ export class Ground {
     return bilinear(this.raised, kerb.cols, kerb.rows, across, up) > 0.5;
   }
 
-  /** Walls that might touch a circle of up to one bucket's radius. */
-  *wallsNear(x: number, y: number): Generator<readonly [number, number, number, number]> {
+  /** Walls that might touch a circle of up to one bucket's radius. Each neighbourhood is worked out once, the first time. */
+  wallsNear(x: number, y: number): readonly Wall[] {
     const ci = Math.floor(x / BUCKET);
     const cj = Math.floor(y / BUCKET);
-    const seen = new Set<readonly number[]>();
-    for (let i = ci - 1; i <= ci + 1; i++) {
-      for (let j = cj - 1; j <= cj + 1; j++) {
-        for (const wall of this.buckets.get(this.key(i, j)) ?? []) {
-          if (seen.has(wall)) continue;
-          seen.add(wall);
-          yield wall;
-        }
-      }
+    const key = this.key(ci, cj);
+    let near = this.neighbourhoods.get(key);
+    if (!near) {
+      const found = new Set<Wall>();
+      for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) for (const wall of this.buckets.get(this.key(i, j)) ?? []) found.add(wall);
+      near = [...found];
+      this.neighbourhoods.set(key, near);
     }
+    return near;
   }
 
   private key(i: number, j: number): number {

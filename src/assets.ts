@@ -11,6 +11,7 @@ export const LATER = ['flambard', 'link', 'wey', 'nightingale', 'farncombe'] as 
 const AT_ONCE = 5;
 MeshoptDecoder.useWorkers(2);
 const ATTEMPTS = 4;
+const STALLED_AFTER = 15_000;
 
 /** Downloads the game's files a few at a time, retrying failures and reporting progress in bytes. */
 export class Assets {
@@ -123,7 +124,15 @@ export class Assets {
   }
 
   private async download(file: string): Promise<ArrayBuffer> {
-    const response = await fetch(`${this.base}/${file}`);
+    // A connection can go quiet without closing, as when a phone changes network.
+    const stalled = new AbortController();
+    let timer = 0;
+    const wait = () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(() => stalled.abort(new Error('the connection stalled')), STALLED_AFTER);
+    };
+    wait();
+    const response = await fetch(`${this.base}/${file}`, { signal: stalled.signal });
     if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
     if (!response.body) throw new Error('empty response');
     const chunks: Uint8Array<ArrayBuffer>[] = [];
@@ -132,8 +141,10 @@ export class Assets {
     for (let part = await reader.read(); !part.done; part = await reader.read()) {
       chunks.push(part.value);
       size += part.value.length;
+      wait();
       this.progress(file, size);
     }
+    clearTimeout(timer);
     return new Blob(chunks).arrayBuffer();
   }
 

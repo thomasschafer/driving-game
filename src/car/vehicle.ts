@@ -239,7 +239,7 @@ export class Vehicle {
     const radius = s.width / 2;
     const reach = s.length / 2 - radius;
     const centre = s.cgToFront - s.wheelbase / 2;
-    for (const along of [reach - centre, 0, -reach - centre]) {
+    for (const along of [centre + reach, centre, centre - reach]) {
       const c = Math.cos(this.heading);
       const n = Math.sin(this.heading);
       const px = this.x + along * c;

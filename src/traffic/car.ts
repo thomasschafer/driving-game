@@ -81,7 +81,6 @@ export class TrafficCar implements MovingObstacle {
   heading = 0;
   readonly halfLength: number;
   readonly halfWidth: number;
-  readonly inertia: number;
   /** Movement once it's been knocked off its line. */
   private loose = { vx: 0, vy: 0, spin: 0 };
   /** Against something that it can't be pushed through. */
@@ -93,7 +92,6 @@ export class TrafficCar implements MovingObstacle {
     this.v = start.speed(s) * temper;
     this.halfLength = (shape.front + shape.back) / 2;
     this.halfWidth = shape.half;
-    this.inertia = (shape.mass * (this.halfLength ** 2 + this.halfWidth ** 2)) / 3;
     this.settle();
   }
 
@@ -115,6 +113,10 @@ export class TrafficCar implements MovingObstacle {
     return this.wedged ? Infinity : this.shape.mass;
   }
 
+  get inertia(): number {
+    return (this.mass * (this.halfLength ** 2 + this.halfWidth ** 2)) / 3;
+  }
+
   get vx(): number {
     return this.onRoute ? this.v * Math.cos(this.heading) : this.loose.vx;
   }
@@ -133,8 +135,8 @@ export class TrafficCar implements MovingObstacle {
       this.v = this.a = 0;
     }
     this.mode = { kind: 'struck', still: 0 };
-    this.loose.vx += ix / this.shape.mass;
-    this.loose.vy += iy / this.shape.mass;
+    this.loose.vx += ix / this.mass;
+    this.loose.vy += iy / this.mass;
     this.loose.spin += ((x - this.x) * iy - (y - this.y) * ix) / this.inertia;
   }
 
@@ -252,7 +254,9 @@ export class TrafficCar implements MovingObstacle {
     const turned = wrap(this.axle.angle - angle);
     if (Math.abs(offset) > 1.4 || Math.abs(turned) > 0.3) return false;
     this.s += near.along;
-    if (this.s < 0) this.s += this.route[--this.leg]!.length;
+    while (this.s < 0 && this.leg > 0) this.s += this.route[--this.leg]!.length;
+    while (this.s > this.path.length && this.leg < this.route.length - 1) this.s -= this.route[this.leg++]!.length;
+    this.s = Math.max(0, Math.min(this.s, this.path.length));
     this.odometer += near.along;
     this.shifts = [shift(this.odometer, 10 + 4 * Math.abs(offset), offset, Math.tan(turned), 0)];
     this.mode = { kind: 'driving' };

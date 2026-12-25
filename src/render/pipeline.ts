@@ -125,7 +125,9 @@ export function createPipeline(renderer: THREE.WebGPURenderer, scene: THREE.Scen
       quad.render(renderer);
       renderer.setRenderTarget(previous);
       renderer.readRenderTargetPixelsAsync(target, 0, 0, METER.width, METER.height).then((pixels) => {
-        wanted = Math.min(Math.max(EXPOSURE * (METER.typical / brightness(pixels as Uint16Array)) ** METER.strength, EXPOSURE * 0.5), EXPOSURE * 1.3);
+        const level = brightness(pixels as Uint16Array);
+        // One broken pixel would otherwise black out the picture for good.
+        if (Number.isFinite(level) && level > 0) wanted = Math.min(Math.max(EXPOSURE * (METER.typical / level) ** METER.strength, EXPOSURE * 0.5), EXPOSURE * 1.3);
       }).catch((error: unknown) => console.warn('Could not read the light meter:', error)).finally(() => (reading = false));
     },
   };

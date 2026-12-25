@@ -11,12 +11,11 @@ const SUN_STRENGTH = 1.15;
 export interface Sun {
   readonly light: THREE.DirectionalLight;
   update(): void;
-  rebuild(): void;
   /** Run something that renders the scene for another camera, without redrawing the shadows for it. */
   withShadowsHeld(render: () => void): void;
 }
 
-export function createSun(scene: THREE.Scene, sky: Sky, quality: Quality, camera: () => THREE.PerspectiveCamera): Sun {
+export function createSun(scene: THREE.Scene, sky: Sky, quality: Quality, camera: THREE.PerspectiveCamera): Sun {
   const light = new THREE.DirectionalLight(sky.sunColour, SUN_STRENGTH);
   light.castShadow = true;
   light.shadow.mapSize.set(quality.shadowSize, quality.shadowSize);
@@ -28,16 +27,13 @@ export function createSun(scene: THREE.Scene, sky: Sky, quality: Quality, camera
   light.shadow.camera.layers.enable(SHADOW_LAYER);
   scene.add(light, light.target);
 
-  let cascades: CSMShadowNode;
-  const build = () => {
-    cascades = new CSMShadowNode(light, { cascades: quality.shadowCascades, maxFar: quality.shadowDistance, mode: 'practical', lightMargin: 60 });
-    cascades.fade = true;
-    light.shadow.shadowNode = cascades;
-  };
-  build();
+  // Three.js keeps the first shadow node it sees for as long as the light lives, so this one has to last too.
+  const cascades = new CSMShadowNode(light, { cascades: quality.shadowCascades, maxFar: quality.shadowDistance, mode: 'practical', lightMargin: 60 });
+  cascades.fade = true;
+  light.shadow.shadowNode = cascades;
+  const lens = { aspect: 0, fov: 0 };
   return {
     light,
-    rebuild: build,
     withShadowsHeld(render) {
       const { lights } = cascades as unknown as { lights: { shadow: THREE.LightShadow }[] };
       for (const { shadow } of lights) shadow.autoUpdate = false;
@@ -45,7 +41,12 @@ export function createSun(scene: THREE.Scene, sky: Sky, quality: Quality, camera
       for (const { shadow } of lights) shadow.autoUpdate = true;
     },
     update() {
-      const { position } = camera();
+      const { position, aspect, fov } = camera;
+      const ready = (cascades as unknown as { camera: THREE.Camera | null }).camera !== null;
+      if (ready && (Math.abs(aspect - lens.aspect) > 0.01 || Math.abs(fov - lens.fov) > 0.5)) {
+        Object.assign(lens, { aspect, fov });
+        cascades.updateFrustums();
+      }
       light.target.position.copy(position);
       light.position.copy(position).addScaledVector(sky.sunDirection, 150);
       light.target.updateMatrixWorld();

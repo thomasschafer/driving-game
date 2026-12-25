@@ -167,7 +167,11 @@ export class Traffic {
     for (const id of this.busy) this.approaching[id]![0].length = this.approaching[id]![1].length = 0;
     this.busy.clear();
     for (const car of this.cars) {
-      if (!car.onRoute) continue;
+      if (!car.onRoute) {
+        // Others steer by where it is now, so it no longer has a claim on where it was going.
+        for (const crossing of [...car.held]) this.release(car, crossing);
+        continue;
+      }
       this.plan(car);
       this.onPath[car.path.id]!.push(car);
     }
@@ -242,6 +246,7 @@ export class Traffic {
   private follow(dt: number): void {
     const { player, roads } = this;
     const speed = Math.hypot(player.vx, player.vy);
+    const backwards = player.vx * Math.cos(player.heading) + player.vy * Math.sin(player.heading) < 0;
     this.playerStill = speed < 0.3 ? this.playerStill + dt : 0;
     this.playerAt.clear();
     this.forecast.length = 0;
@@ -274,7 +279,7 @@ export class Traffic {
     const { halfLength, halfWidth, heading } = player;
     for (const t of FORESIGHT) {
       const d = speed * t;
-      if (!lane) {
+      if (!lane || backwards) {
         this.forecast.push({ t, box: { x: player.x + player.vx * t, y: player.y + player.vy * t, heading, halfLength, halfWidth } });
         continue;
       }
@@ -535,7 +540,7 @@ export class Traffic {
     const target = room > 0.05 ? -Math.min(REVERSE_SPEED, Math.sqrt(2 * 0.8 * room)) : 0;
     const before = car.v;
     car.v = target < car.v ? Math.max(target, car.v - 1.0 * dt) : Math.min(target, car.v + 3 * dt);
-    car.a = (car.v - before) / dt;
+    car.a = dt > 0 ? (car.v - before) / dt : 0;
     if (left <= 0.08 || (car.v > -0.05 && room <= 0.05)) {
       car.v = car.a = 0;
       car.shifts = car.mode.then?.() ?? car.shifts;

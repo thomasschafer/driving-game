@@ -10,21 +10,46 @@ function assetSizes(): Record<string, number> {
   return Object.fromEntries(files.map((f) => [relative(PUBLIC, join(f.parentPath, f.name)), statSync(join(f.parentPath, f.name)).size]));
 }
 
-/** Writes what browsers report to out/client.log, for debugging on devices that aren't to hand. Only in `npm run serve`. */
+const LOG = 'out/client.log';
+const LONGEST_REPORT = 4_000;
+const LARGEST_LOG = 5_000_000;
+
+/**
+ * Writes what browsers report to out/client.log, for debugging on devices that aren't to hand. Only builds made by
+ * `npm run serve` and tools/publish.sh send anything. It takes short reports from the game's own page and nothing else.
+ */
 function clientLog(): Plugin {
   return {
     name: 'client-log',
     configurePreviewServer(server) {
       mkdirSync('out', { recursive: true });
       server.middlewares.use('/client-log', (req, res) => {
-        let body = '';
-        req.on('data', (chunk: Buffer) => {
-          if (body.length < 20_000) body += chunk.toString();
-        });
-        req.on('end', () => {
-          appendFileSync('out/client.log', `${new Date().toISOString()} ${JSON.stringify(body)}\n`);
-          res.statusCode = 204;
+        const refuse = (status: number) => {
+          res.statusCode = status;
           res.end();
+        };
+        if (req.method !== 'POST') return refuse(405);
+        const site = req.headers['sec-fetch-site'];
+        if (site !== undefined && site !== 'same-origin') return refuse(403);
+        const chunks: Buffer[] = [];
+        let size = 0;
+        req.on('data', (chunk: Buffer) => {
+          size += chunk.length;
+          if (size > LONGEST_REPORT) {
+            refuse(413);
+            req.destroy();
+          } else chunks.push(chunk);
+        });
+        req.on('error', (error) => console.warn('client-log:', error.message));
+        req.on('end', () => {
+          try {
+            if ((statSync(LOG, { throwIfNoEntry: false })?.size ?? 0) > LARGEST_LOG) return refuse(507);
+            appendFileSync(LOG, `${new Date().toISOString()} ${JSON.stringify(Buffer.concat(chunks).toString())}\n`);
+            refuse(204);
+          } catch (error) {
+            console.error('client-log:', error);
+            refuse(500);
+          }
         });
       });
     },

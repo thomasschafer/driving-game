@@ -34,14 +34,28 @@ export class CarAudio {
   private squeal!: GainNode;
   private noise!: AudioBuffer;
   private voices: Voice[] = [];
+  private silenced = false;
 
   constructor() {
     // Browsers only allow sound after the player does something.
     const begin = () => {
       if (!this.context) this.build();
+      // Phones suspend it when the page goes into the background, and it needs waking by hand.
+      else if (this.context.state !== 'running' && !this.silenced) void this.context.resume();
     };
-    addEventListener('keydown', begin, { once: true });
-    addEventListener('pointerdown', begin, { once: true });
+    addEventListener('keydown', begin);
+    addEventListener('pointerdown', begin);
+    addEventListener('gamepadconnected', begin);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) void this.context?.suspend();
+      else if (!this.silenced) void this.context?.resume();
+    });
+  }
+
+  /** For good, when the game has stopped. */
+  silence(): void {
+    this.silenced = true;
+    void this.context?.suspend();
   }
 
   update(vehicle: Vehicle, throttle: number, others: readonly PassingCar[]): void {
