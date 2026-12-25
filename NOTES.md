@@ -16,8 +16,8 @@ A photorealistic browser driving game on an M2 Pro MacBook (16 GB) in Chrome. On
 
 | Step | Command | Output |
 | --- | --- | --- |
-| Raw data | `python3 tools/fetch_data.py` | `data/osm`, `data/lidar` (ignored) |
-| World description | `uv run python tools/extract_world.py` | `data/world.json`, `data/terrain.npz` |
+| Raw data | `uv run python tools/fetch_data.py` | `data/osm`, `data/lidar` (ignored) |
+| World description | `uv run python tools/extract_world.py` | `data/world.json`, `data/terrain.npz` (ignored) |
 | Reference photos | `python3 tools/fetch_refs.py [ex90] [highstreet]` | `refs/` (ignored; slow, as Wikimedia rate-limits) |
 | Textures | `uv run python tools/fetch_textures.py` | `public/assets/textures` |
 | Phone-sized textures | `uv run python tools/small_textures.py` | `public/assets/textures/small`; run after changing any texture, the signs or the sky |

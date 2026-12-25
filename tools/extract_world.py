@@ -43,9 +43,19 @@ class Raster:
         shifted = rasterio.Affine(1, 0, self.x0, 0, -1, self.y1)
         return ~geometry_mask([mapping(poly)], self.a.shape, shifted, all_touched=False)
 
+    def around(self, poly, margin=3):
+        """The part of the raster round a shape, as looking for one building in all of it is slow."""
+        x0, y0, x1, y1 = poly.bounds
+        left, right = max(int(x0 - self.x0) - margin, 0), int(np.ceil(x1 - self.x0)) + margin
+        top, bottom = max(int(self.y1 - y1) - margin, 0), int(np.ceil(self.y1 - y0)) + margin
+        part = object.__new__(Raster)
+        part.a, part.x0, part.y1 = self.a[top:bottom, left:right], self.x0 + left, self.y1 - top
+        return part
+
 
 def building(el, poly, dtm, dsm):
     """Eaves come from a ring just inside the walls, the ridge from the highest interior cells."""
+    dtm, dsm = dtm.around(poly), dsm.around(poly)
     core = dsm.a[dsm.inside(poly.buffer(-0.6))]
     if core.size < 6:
         return None

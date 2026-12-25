@@ -2,10 +2,14 @@
 import urllib.parse, urllib.request
 from pathlib import Path
 
+from rasterio.merge import merge
+
 DATA = Path(__file__).resolve().parent.parent / "data"
 UA = {"User-Agent": "driving-game-dev/0.1"}
-BBOX = "(51.181,-0.622,51.200,-0.598)"
-GRID = (496400, 498100, 143300, 145500)
+# All of Godalming and Farncombe: Charterhouse and Binscombe to Busbridge, and Ockford Ridge to Catteshall.
+BBOX = "(51.1680,-0.6400,51.2075,-0.5890)"
+GRID = (495100, 498700, 142050, 146500)
+SQUARE = 1500
 WAYS = ("highway", "building", "natural", "waterway", "landuse", "leisure", "barrier", "railway")
 NODES = ('"natural"="tree"', '"highway"', '"shop"', '"amenity"')
 LIDAR = {
@@ -28,7 +32,17 @@ query = "[out:json][timeout:100];(" + "".join(f'way["{k}"]{BBOX};' for k in WAYS
 query += f'relation["building"]{BBOX};);out body geom;'
 download("https://overpass-api.de/api/interpreter", DATA / "osm" / "raw.json", urllib.parse.urlencode({"data": query}).encode())
 for name, (service, coverage) in LIDAR.items():
-    params = [("service", "WCS"), ("version", "2.0.1"), ("request", "GetCoverage"), ("CoverageId", coverage), ("format", "image/tiff"),
-              ("subset", "E({},{})".format(*GRID[:2])), ("subset", "N({},{})".format(*GRID[2:]))]
-    download(f"https://environment.data.gov.uk/spatialdata/lidar-composite-digital-{service}-1m/wcs?" + urllib.parse.urlencode(params),
-             DATA / "lidar" / f"{name}.tif")
+    whole = DATA / "lidar" / f"{name}.tif"
+    if whole.exists():
+        continue
+    # The server turns down areas much bigger than this.
+    squares = [(x, min(x + SQUARE, GRID[1]), y, min(y + SQUARE, GRID[3])) for x in range(GRID[0], GRID[1], SQUARE) for y in range(GRID[2], GRID[3], SQUARE)]
+    pieces = []
+    for x0, x1, y0, y1 in squares:
+        params = [("service", "WCS"), ("version", "2.0.1"), ("request", "GetCoverage"), ("CoverageId", coverage), ("format", "image/tiff"),
+                  ("subset", f"E({x0},{x1})"), ("subset", f"N({y0},{y1})")]
+        pieces.append(DATA / "lidar" / "pieces" / f"{name}_{x0}_{y0}.tif")
+        download(f"https://environment.data.gov.uk/spatialdata/lidar-composite-digital-{service}-1m/wcs?" + urllib.parse.urlencode(params), pieces[-1])
+    merge(pieces, dst_path=whole)
+    for piece in pieces:
+        piece.unlink()

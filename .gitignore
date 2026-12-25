@@ -11,3 +11,5 @@ __pycache__/
 out/
 /assets-src
 /public/assets/
+/data/world.json
+/data/terrain.npz

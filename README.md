@@ -25,7 +25,7 @@ Road layouts and building footprints come from OpenStreetMap, and terrain, roof 
 The code is under the MIT licence (see `LICENSE`). The data has its own terms:
 
 - Surface textures and the sky are from [Poly Haven](https://polyhaven.com), under CC0. `public/assets/textures/textures.json` links to each one.
-- Map data © OpenStreetMap contributors, under the [Open Database Licence](https://www.openstreetmap.org/copyright). `data/world.json` is derived from it and is under the same licence.
+- Map data © OpenStreetMap contributors, under the [Open Database Licence](https://www.openstreetmap.org/copyright). The world is derived from it by the scripts in `tools/`, and what they derive is under the same licence.
 - Terrain and surface heights: © Environment Agency copyright and/or database right 2022. All rights reserved. Used under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
 
 This is an unofficial hobby project with no connection to Volvo Cars or to any business shown in it. Names and trademarks belong to their owners.
