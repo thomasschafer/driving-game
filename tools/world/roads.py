@@ -317,7 +317,7 @@ def level_crossings(layout):
         for street in layout.streets:
             for rail in layout.rails if street.name == name else ():
                 hit = rail.intersection(street.line)
-                out += [p for p in getattr(hit, "geoms", [hit]) if p.geom_type == "Point" and decks.distance(p) > 1 and layout.region.contains(p)]
+                out += [p for p in getattr(hit, "geoms", [hit]) if p.geom_type == "Point" and not decks.intersects(p.buffer(1)) and layout.region.contains(p)]
     return out
 
 

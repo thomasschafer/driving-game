@@ -20,6 +20,12 @@ def block_of(points):
     return np.floor(np.asarray(points)[..., :2] / BLOCK).astype(int)
 
 
+def across(a, b):
+    """The cross product of two vectors, many times quicker than numpy's for one pair."""
+    (ax, ay, az), (bx, by, bz) = a.tolist(), b.tolist()
+    return np.array([ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx])
+
+
 class Batch:
     """
     Collects quads and triangles per material. With a tile, everything around it is built as well, for the light and the walls
@@ -106,17 +112,17 @@ class Frame:
         """Four (u, v, w) corners, anticlockwise seen from the front."""
         c = np.asarray(corners, float)
         p = self.at(c[:, 0], c[:, 1], c[:, 2])
-        n = np.cross(p[1] - p[0], p[3] - p[0])
-        size = np.linalg.norm(n)
+        n = across(p[1] - p[0], p[3] - p[0])
+        size = np.sqrt(n @ n)
         if size < 1e-10:
-            n = np.cross(p[2] - p[1], p[3] - p[1])
-            size = max(np.linalg.norm(n), 1e-10)
+            n = across(p[2] - p[1], p[3] - p[1])
+            size = max(np.sqrt(n @ n), 1e-10)
         n = n / size
         if uv is None:
             # Project on to the axes that best face the quad, so textures keep their scale.
             a, b = p[1] - p[0], p[3] - p[0]
-            a = a / max(np.linalg.norm(a), 1e-9)
-            b = np.cross(n, a)
+            a = a / max(np.sqrt(a @ a), 1e-9)
+            b = across(n, a)
             uv = np.stack([(p - self.o) @ a + c[0, 0] * (abs(a @ self.u) > .5), (p - self.o) @ b + c[0, 1] * 0], 1)
         self.batch.add(material, p, np.repeat(n[None], 4, 0), uv, [[0, 1, 2], [0, 2, 3]], tint, extra)
 

@@ -6,7 +6,13 @@ by more than is allowed there. A split on one side of an edge always forces one 
 """
 import numpy as np
 
+FOLD = .016                   # Metres by which the ground inside a cell may differ from two flat triangles.
 HALVINGS = 7                  # A tile's side is this many halvings of its largest square, down to one cell.
+
+
+def twist(z):
+    """How far the middle of each cell is from where two flat triangles would put it, for heights at the cells' corners."""
+    return np.abs(z[1:, 1:] + z[:-1, :-1] - z[1:, :-1] - z[:-1, 1:]) / 4
 
 
 class Tin:
@@ -21,18 +27,39 @@ class Tin:
         for size, stage in self.levels():
             for r, c, a, b, _ in self.middles(size, stage):
                 bend[r, c] = np.abs(self.z[r, c] - (self.z[a] + self.z[b]) / 2) / allowed[r, c]
-        # A triangle can only split if those that it's half of have, so each corner needs whatever the finer ones round it need.
-        for size, stage in reversed(list(self.levels())):
-            for r, c, _, _, parents in self.middles(size, stage):
-                for pr, pc in parents:
-                    inside = (pr >= 0) & (pr < rows) & (pc >= 0) & (pc < cols)
-                    np.maximum.at(bend, (pr[inside], pc[inside]), bend[r, c][inside])
-        self.used = bend > 1
+        self.used = self.supported(bend) > 1
         self.used[side // 2::side, side // 2::side] = True
         for size, stage in self.levels():
             for r, c, a, b, _ in self.middles(size, stage):
                 flat = ~self.used[r, c]
                 self.z[r[flat], c[flat]] = (self.z[a][flat] + self.z[b][flat]) / 2
+
+        self.untwist()
+
+    def supported(self, need):
+        """A triangle can only split if those that it's half of have, so each corner needs whatever the finer ones round it need."""
+        rows, cols = need.shape
+        for size, stage in reversed(list(self.levels())):
+            for r, c, _, _, parents in self.middles(size, stage):
+                for pr, pc in parents:
+                    inside = (pr >= 0) & (pr < rows) & (pc >= 0) & (pc < cols)
+                    np.maximum.at(need, (pr[inside], pc[inside]), need[r, c][inside])
+        return need
+
+    def untwist(self):
+        """
+        Where a fold in the ground runs across a cell, use the smallest triangles there. The heights stay as they are, but whoever
+        draws them can then cut that cell finer still.
+        """
+        folded = twist(self.z) > FOLD
+        need = np.zeros_like(self.z)
+        for dr in (0, 1):
+            for dc in (0, 1):
+                r, c = (v + d for v, d in zip(np.nonzero(folded), (dr, dc)))
+                # Every corner but the one on the coarser grid.
+                fine = (r % 2 == 1) | (c % 2 == 1)
+                need[r[fine], c[fine]] = 1
+        self.used |= self.supported(need) > 0
 
     def levels(self):
         for k in range(HALVINGS, 0, -1):

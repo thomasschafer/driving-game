@@ -2,13 +2,21 @@
 import mapbox_earcut as earcut
 import numpy as np
 import shapely
+from ground import (
+    BANK,
+    CELL,
+    KERB,
+    SETTS_FROM,
+    SETTS_REACH,
+    measured,
+    polylines,
+    walked,
+)
+from kit import Frame, flat_polygon, polygons
 from shapely import STRtree, prepare
 from shapely.geometry import Point, box
 from shapely.ops import substring, unary_union
-
-from ground import BANK, CELL, KERB, SETTS_FROM, SETTS_REACH, measured, polylines, walked
-from kit import Frame, flat_polygon, polygons
-
+from tin import FOLD, twist
 
 LOOKS = {"woodland": ("grass", (.52, .40, .24)), "crop": ("grass", (1.12, 1.02, .62)), "rough": ("grass", (.98, .92, .66)), "yard": ("asphalt_old", (.92, .92, .93)), "channel": ("concrete", (.66, .64, .60)), "footway": ("asphalt_old", (.80, .79, .78)), "ballast": ("asphalt_old", (1.05, .88, .72)), "gravel": ("asphalt_old", (1.75, 1.42, 1.02)),
          "bricks": ("pavers", (.80, .72, .68)), "tarmac": ("asphalt_old", (.55, .55, .56)), "slabs": ("asphalt_old", (1.35, 1.28, 1.15)), "blocks": ("pavers", (.95, .92, .90)), "blocks grey": ("pavers", (.62, .78, .92))}
@@ -30,7 +38,7 @@ def surfaces(layout):
     level = walk.difference(brick).difference(slabs)
     out = [(setts.difference(channel), "setts", 0, .14), (channel, "channel", 0, .14), (lanes.difference(setts), "asphalt", 0, 0),
            (brick.difference(course), "bricks", KERB, .14), (course, "channel", KERB, .14), (slabs, "paving", KERB, .14), (level.difference(unary_union(slopes).buffer(.001)), "footway", KERB, 0),
-           (layout.yard.difference(unary_union([d[0] for d in layout.drives])), "yard", 0, 0), (scraps, "tarmac", .012, 0)]
+           (layout.yard.difference(unary_union([d[0] for d in layout.drives])), "yard", 0, 0), (scraps, "tarmac", .008, 0)]
     # What grows on the open ground.
     left = beds
     for zone, name in ((layout.woods, "woodland"), (layout.crops, "crop"), (layout.rough, "rough")):
@@ -38,9 +46,9 @@ def surfaces(layout):
         out.append((part, name, 0, 0))
         left = left.difference(part)
     out.append((left, "grass", 0, 0))
-    out += [(piece.intersection(shapely.clip_by_rect(level, *piece.bounds)), "footway", layout.pavement, 0) for piece in slopes]
+    out += [(piece.intersection(level.intersection(box(*piece.bounds))), "footway", layout.pavement, 0) for piece in slopes]
     open_ = unary_union([layout.gardens, layout.yard])
-    return out + [(shape.intersection(shapely.clip_by_rect(open_, *shape.bounds)), material, .012, angle) for shape, material, angle in layout.drives if not shape.is_empty]
+    return out + [(shape.intersection(open_.intersection(box(*shape.bounds))), material, .008, angle) for shape, material, angle in layout.drives if not shape.is_empty]
 
 
 def squares(bounds, step):
@@ -60,20 +68,19 @@ class Draped:
         self.shapes = shapely.polygons(self.triangles)
         self.tree = STRtree(self.shapes)
 
-    def bent(self, triangles, most=.02):
+    def bent(self, triangles):
         """
         The game works out heights inside a cell from all four of its corners, and two flat triangles only match that where the cell
-        isn't twisted. Cells twisted by more than `most` are cut into smaller squares.
+        isn't twisted. Cells twisted by more than FOLD are cut into smaller squares.
         """
-        z = self.surface.z
-        twist = np.abs(z[1:, 1:] + z[:-1, :-1] - z[1:, :-1] - z[:-1, 1:]) / 4
+        folds = twist(self.surface.z)
         edges = np.linalg.norm(triangles - np.roll(triangles, -1, 1), axis=2).max(1)
         middle = triangles.mean(1)
         c, r = ((middle[:, 0] - self.surface.x0) // CELL).astype(int), ((middle[:, 1] - self.surface.y0) // CELL).astype(int)
-        odd = (edges < CELL * 1.5) & (twist[r, c] > most)
+        odd = (edges < CELL * 1.5) & (folds[r, c] > FOLD)
         out = [triangles[~odd]]
         for k in np.flatnonzero(odd):
-            n = 2 if twist[r[k], c[k]] < most * 4 else 3
+            n = 2 if folds[r[k], c[k]] < FOLD * 4 else 3
             a, b, d = triangles[k]
             grid = {(i, j): a + (b - a) * i / n + (d - a) * j / n for i in range(n + 1) for j in range(n + 1 - i)}
             out.append(np.array([t for i in range(n) for j in range(n - i) for t in ([grid[i, j], grid[i + 1, j], grid[i, j + 1]], *([[grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]]] if i + j < n - 1 else ()))]))
@@ -113,7 +120,7 @@ def lay(batch, layout, surface, triangles, tile):
     dry = unary_union([layout.water, layout.ballast])
     for shape, name, up, angle in surfaces(layout):
         material, tint = LOOKS.get(name, (name, (1, 1, 1)))
-        for part in polygons(shapely.clip_by_rect(shape, *tile.bounds).difference(dry) if name in ("grass", "woodland", "crop", "rough", "yard") else shapely.clip_by_rect(shape, *tile.bounds)):
+        for part in polygons(unary_union(polygons(shape.intersection(tile))).difference(dry) if name in ("grass", "woodland", "crop", "rough", "yard") else shape.intersection(tile)):
             draped.lay(batch, material, part, up, tint, angle)
     under = lambda p: surface.low(p)
     for shape, material, lift, tint in ((layout.water, "under", 0, (1, 1, 1)), (layout.ballast.difference(layout.water), "asphalt_old", .06, LOOKS["ballast"][1])):
@@ -123,8 +130,10 @@ def lay(batch, layout, surface, triangles, tile):
         flat_polygon(batch, "water", layout.water.buffer(.6).difference(layout.solid).intersection(cell).intersection(tile), surface.water)
     skirts(batch, layout, surface, tile)
     around = layout.region.difference(tile.buffer(.5))
+    batch.owned = False
     for cell in squares(layout.region.bounds, 12.0):
         flat_polygon(batch, "around", cell.intersection(around).difference(layout.water), surface)
+    batch.owned = None
     kerbs(batch, layout, surface)
     rails = []
     for bridge in surface.bridges:

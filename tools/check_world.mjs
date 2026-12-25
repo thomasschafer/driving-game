@@ -2,7 +2,8 @@
 //   - the ground that's drawn is as high as the ground that's driven on, at random points
 //   - neighbouring tiles have the same heights along their shared edge
 //   - no tile, nor all of them, is over budget
-// Points within a cell of a kerb are left out, as the game ramps kerbs over one cell, and so are the railway and rivers, which cars can't reach.
+// Points within a cell of a kerb are left out, as the game ramps kerbs over one cell, and so are buildings, the railway and rivers,
+// which cars can't reach.
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
@@ -13,6 +14,8 @@ const option = (name, otherwise) => (args.includes(name) ? Number(args[args.inde
 const [POINTS, WORST] = [option('--points', 4000), option('--worst', 5)];
 const WORLD = new URL('../public/assets/world/', import.meta.url).pathname;
 const [SIZE, N, M, CLOSE] = [256, 129, 513, 0.03];
+// As in src/world/materials.ts.
+const KNOWN = new Set(['asphalt', 'asphalt_old', 'cutout', 'decal', 'field', 'glass', 'grass', 'inside', 'lamp', 'lantern', 'marking', 'masonry', 'pavers', 'paving', 'setts', 'shopglass', 'sign', 'solid', 'under', 'water']);
 const LAID = new Set(['asphalt', 'asphalt_old', 'grass', 'setts', 'pavers', 'paving']);
 const given = args.filter((a) => /^-?\d+,-?\d+$/.test(a));
 const tiles = given.length ? given : readdirSync(WORLD).filter((f) => /^-?\d+_-?\d+\.glb$/.test(f)).map((f) => f.slice(0, -4).replace('_', ','));
@@ -55,6 +58,7 @@ async function drawn(i, j) {
       const index = prim.getIndices().getArray();
       triangles += index.length / 3;
       draws++;
+      if (!KNOWN.has(prim.getMaterial().getName())) throw new Error(`${i},${j} uses a material that the game doesn't have: ${prim.getMaterial().getName()}`);
       if (!LAID.has(prim.getMaterial().getName())) continue;
       const position = prim.getAttribute('POSITION');
       const [m, p] = [node.getWorldMatrix(), []];
@@ -89,6 +93,27 @@ async function drawn(i, j) {
   return { height, triangles, draws };
 }
 
+const survey = JSON.parse(readFileSync(new URL('../data/world.json', import.meta.url)));
+const outlines = [...survey.buildings.map((b) => b.poly), ...survey.areas.filter((a) => a.tags.natural === 'water').map((a) => a.pts)];
+const rails = survey.lines.filter((l) => l.tags.railway === 'rail').flatMap((l) => l.pts.slice(1).map((p, k) => [l.pts[k], p]));
+const onTrack = (near, x, y) => near.some(([[ax, ay], [bx, by]]) => {
+  const t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2)));
+  return Math.hypot(x - ax - t * (bx - ax), y - ay - t * (by - ay)) < 5.2;
+});
+const homes = outlines.map((poly) => {
+  const [xs, ys] = [poly.map((p) => p[0]), poly.map((p) => p[1])];
+  return { poly, x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+});
+const indoors = (near, x, y) => near.some(({ poly, x0, x1, y0, y1 }) => {
+  if (x < x0 || x > x1 || y < y0 || y > y1) return false;
+  let inside = false;
+  for (let k = 0, l = poly.length - 1; k < poly.length; l = k++) {
+    const [[ax, ay], [bx, by]] = [poly[k], poly[l]];
+    if (ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) inside = !inside;
+  }
+  return inside;
+});
+
 let seed = 1;
 const random = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
 let [failed, bytes, all, draws] = [0, 0, 0, 0];
@@ -104,12 +129,14 @@ for (const tile of tiles) {
     const other = driven(i + di, j + dj);
     if (other && Array.from({ length: N }, (_, k) => Math.abs(ground.heights[mine(k)] - other.heights[theirs(k)])).some((d) => d > 1e-6)) problems.push(`edge differs from ${i + di},${j + dj}`);
   }
+  const near = homes.filter((h) => h.x1 > i * SIZE && h.x0 < (i + 1) * SIZE && h.y1 > j * SIZE && h.y0 < (j + 1) * SIZE);
+  const tracks = rails.filter(([a, b]) => Math.max(a[0], b[0]) > i * SIZE - 6 && Math.min(a[0], b[0]) < (i + 1) * SIZE + 6 && Math.max(a[1], b[1]) > j * SIZE - 6 && Math.min(a[1], b[1]) < (j + 1) * SIZE + 6);
   const off = [];
   let [tried, bare] = [0, 0];
   while (tried < POINTS) {
     const [x, y] = [random() * SIZE, random() * SIZE];
     tried++;
-    if (ground.kerb(x, y)) continue;
+    if (ground.kerb(x, y) || indoors(near, x + i * SIZE, y + j * SIZE) || onTrack(tracks, x + i * SIZE, y + j * SIZE)) continue;
     const seen = model.height(x, y);
     if (seen === -Infinity) bare++;
     else if (Math.abs(seen - ground.height(x, y)) > CLOSE) off.push([seen - ground.height(x, y), x + i * SIZE, y + j * SIZE]);

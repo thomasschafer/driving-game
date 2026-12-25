@@ -110,6 +110,8 @@ def outline(car, grow=0.0):
 
 def blockers(cars):
     """Boxes standing in for the cars while light is baked."""
+    if not cars:
+        return {}
     position, index = [], []
     for car in cars:
         tall, k = SIZES[car["type"]][2], len(position)

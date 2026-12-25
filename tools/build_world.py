@@ -14,6 +14,7 @@ import os
 import pickle
 import sys
 import time
+import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,7 +83,8 @@ def main():
     cut_out(whole, key)
     wanted = chosen(whole, args)
     code = plan.digest(*sorted(p for p in plan.HERE.glob("*.py") if p.name not in APART), ROOT / "tools" / "glb.py", ROOT / "tools" / "optimise.mjs")
-    rays, built, late = DRAFT if args.draft else FINAL, 0, 0
+    rays, built, broken, late = DRAFT if args.draft else FINAL, 0, 0, 0
+    print(f"building {len(wanted)} tiles", flush=True)
     def jobs():
         for t in wanted:
             if time.time() - started > args.minutes * 60:
@@ -105,14 +107,23 @@ def main():
                 time.sleep(.05)
                 continue
             waiting.remove(ready)
-            t, made, fresh = ready.get()
+            try:
+                t, made, fresh = ready.get()
+            except Exception:
+                # The other tiles can still be built, so say what went wrong and carry on.
+                traceback.print_exc()
+                broken += 1
+                top_up()
+                continue
             built += fresh
             if fresh:
                 print(f"{t[0]},{t[1]}: {made['triangles']} triangles, {made['draws']} draws, {made['bytes'] / 1e6:.2f} MB, {made['seconds']} s", flush=True)
             top_up()
-    print(f"{built} tiles built, {len(wanted) - built - late} already up to date, {late} left for later, in {(time.time() - started) / 60:.1f} minutes")
+    print(f"{built} tiles built, {len(wanted) - built - broken - late} already up to date, {broken} failed, {late} left for later, in {(time.time() - started) / 60:.1f} minutes")
     import shared
     shared.write(whole, WORLD)
+    if broken:
+        raise SystemExit(f"{broken} tiles failed")
     if late:
         sys.exit(3)
 

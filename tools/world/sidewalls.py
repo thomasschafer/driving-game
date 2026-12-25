@@ -460,7 +460,9 @@ def limewash(wall):
 def spare_draws(batch, before):
     """Leave out stains and lamps in blocks that had none, as each would need a draw of its own."""
     for name in ("decal", "lantern", "cutout"):
-        items = batch.data.get(name, [])
+        items = batch.data.get(name)
+        if not items:
+            continue
         had = {tuple(block_of(p[t].mean(1).mean(0))) for p, *_, t in items[:before.get(name, 0)]}
         batch.data[name] = items[:before.get(name, 0)] + [i for i in items[before.get(name, 0):] if tuple(block_of(i[0].mean(0))) in had]
 

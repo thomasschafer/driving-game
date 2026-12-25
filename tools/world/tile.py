@@ -17,6 +17,7 @@ import glb
 import houses
 import pedestrians
 import plots
+import railway
 import roads
 import sidewalls
 import signage
@@ -31,6 +32,7 @@ from parking import blockers, outline, park
 
 ROOT = Path(__file__).resolve().parents[2]
 KERB_CELL, SCALE = .5, .001
+MOST = 360_000                # Triangles in a tile. The busiest have fewer corners for the light to vary between.
 # Too small or too plain to need extra vertices for the baked light.
 PLAIN = ("plain", "inside", "lamp", "sign", "glass", "shopglass", "metal", "paint", "marking", "lantern", "under", "field", "water", "hedge", "cutout", "decal")
 # Surfaces that are just a colour: their roughness, and what their tint is multiplied by. They're drawn as one, "solid".
@@ -95,7 +97,7 @@ def build(window, atlases, signs, out, rays):
     roads.markings(batch, world, layout, height, gives)
     roads.surface(batch, world, layout, height, gives)
     posts += signage.erect(batch, world, layout, height, gives, posts, cars)
-    rails += signage.railway_fence(batch, layout, height)
+    rails += railway.build(batch, layout, height)
     rails += plots.dress(batch, layout, height, window["plots"], window["empty"])
     plots.riverside(batch, layout, height)
     trunks = window["trunks"]
@@ -108,10 +110,12 @@ def build(window, atlases, signs, out, rays):
     def detail(centres):
         points = shapely.points(centres[:, :2])
         near, busy = shapely.distance(points, streets), shapely.distance(points, loop)
-        return np.select([busy < 13, near < 10, busy < 40, near < 30], [1.8, 3.2, 5.0, 8.0], 25.0)
-    for name, part in parts.items():
-        if name not in PLAIN:
-            subdivide(part, detail)
+        return np.select([busy < 13, near < 10, busy < 40, near < 30], [2.3, 4.0, 6.0, 10.0], 25.0)
+    for coarser in (1, 1.35, 1.8, 2.6, 4, 8):
+        cut = {name: subdivide(part | {"normal": part["normal"].copy()}, lambda c: detail(c) * coarser) if name not in PLAIN else part for name, part in parts.items()}
+        if sum(len(part["index"]) for part in cut.values()) < MOST:
+            break
+    parts = cut
     samples = bake(parts, [*batch.parts(batch.around).items(), *blockers(cars).items()], height, rays, seed=(i + 50) * 1000 + j)
     merge(parts)
     for name, part in parts.items():
@@ -119,7 +123,7 @@ def build(window, atlases, signs, out, rays):
     nodes = [dict(name=f"{name}@{k}", parts={name: block}) for name, part in sorted(parts.items()) for k, block in enumerate(blocks(part, tile))]
     raw = ROOT / "out" / "world" / f"{i}_{j}_raw.glb"
     glb.write(raw, nodes, {name: {} for name in sorted(parts)})
-    subprocess.run(["node", ROOT / "tools" / "optimise.mjs", raw, out / f"{i}_{j}.glb"], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["node", ROOT / "tools" / "optimise.mjs", raw, out / f"{i}_{j}.glb"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     raw.unlink()
     base = drivable(layout, height, tile, out / f"{i}_{j}.bin")
     mine = [c for c in cars if batch.holds(c["x"], c["y"])]
@@ -139,12 +143,18 @@ def drivable(layout, height, tile, path):
         raise ValueError(f"heights don't fit in the file for the tile at {x0}, {y0}")
     m = int(TILE / KERB_CELL) + 1
     gx, gy = np.meshgrid(x0 + np.arange(m) * KERB_CELL, y0 + np.arange(m) * KERB_CELL)
-    raised = layout.walk.difference(unary_union(layout.slopes())) if layout.ramps else layout.walk
     setts = layout.lanes.intersection(shapely.ops.substring(layout.town, SETTS_FROM, layout.town.length).buffer(SETTS_REACH, cap_style="flat"))
-    bits = b""
-    for shape in (raised, setts):
+    points, on = np.column_stack([gx.ravel(), gy.ravel()]), []
+    for shape in (layout.walk, setts):
         shapely.prepare(shape)
-        bits += np.packbits(shapely.intersects_xy(shape, gx.ravel(), gy.ravel())).tobytes()
+        on.append(shapely.intersects_xy(shape, *points.T))
+    # Where the kerb is dropped, so is the pavement behind it.
+    if layout.ramps:
+        dropped = unary_union(layout.slopes())
+        shapely.prepare(dropped)
+        near = np.flatnonzero(on[0] & shapely.intersects_xy(dropped, *points.T))
+        on[0][near] = layout.pavement(points[near]) > KERB * .6
+    bits = b"".join(np.packbits(o).tobytes() for o in on)
     path.write_bytes(np.round((z - base) / SCALE).astype("<u2").tobytes() + bits)
     return base
 
