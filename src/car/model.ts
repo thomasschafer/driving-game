@@ -113,14 +113,16 @@ function materials(environment: THREE.Texture, lamps: Lamps, smear: Glow): Recor
 
   const rubber = make({ color: 0x0b0b0c, roughness: 0.78, specularIntensity: 0.45 });
   const bright = plain(0xc3c6ca, 0.25, 1);
+  // Shared with the part that casts the shadow, whose colour is never seen.
+  const gap = plain(0x020202, 0.95);
+  gap.shadowSide = THREE.DoubleSide;
   return {
     paint, gloss, glass: glass(0.42), glass_dark: glass(rearWindow()), lens: glass(0.1, 0x020202),
-    chrome: plain(0xd4d6da, 0.13, 1), trim: rubber, wiper: rubber, gap: plain(0x020202, 0.95), mirror: mirrorGlass(plain(0xffffff, 0.02, 1)),
+    chrome: plain(0xd4d6da, 0.13, 1), trim: rubber, wiper: rubber, gap, shadow: gap, mirror: mirrorGlass(plain(0xffffff, 0.02, 1)),
     lining: plain(0x2b2b2c, 0.95), cloth: plain(0x8d8f8c, 0.8), lamp_dark: housing, satin: plain(0x0c0c0d, 0.34),
     tail_glow: lamp(0x2a0205, [1, 0.018, 0.05], lamps.tail), brake_glow: brakes,
     indicator: lamp(0x3a3836, [1, 0.3, 0.012], side.mul(5)), reverse: lamp(0x55575a, [1, 0.98, 0.93], lamps.reverse.mul(5)),
     head_glow: lamp(0x9a9c9e, [1, 0.97, 0.92], 2.6), reflector: make({ color: 0x5c0406, roughness: 0.15, clearcoat: 1 }),
-    shadow: new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide }),
     screen: screens(make({ color: 0x050607, roughness: 0.12 })),
     plate_rear: plain(0xe3b51a, 0.4), plate_front: plain(0xe8e8e4, 0.4), plate_text: plain(0x050505, 0.5),
     tyre: tread(plain(0x171717, 0.82)), rim_black: make({ color: 0x08080a, roughness: 0.2, clearcoat: 1 }), rim_bright: bright, blade: bright, rim_blur: smeared(make({ transparent: true }), smear),
@@ -141,7 +143,7 @@ function rearWindow(): Float {
   const dots = spot.sub(size).div(blur).add(0.5).clamp().oneMinus().mul(inside.greaterThan(-0.017).select(1, 0));
   const lines = thin(up.div(0.0182).fract().sub(0.5).mul(0.0182), 0.0005).mul(inside.lessThan(-0.008).select(0.6, 0));
   const back = mix(float(0.62), float(1), dots.max(lines));
-  return positionGeometry.x.lessThan(-2.1).select(back, float(0.8));
+  return positionGeometry.x.lessThan(-2.1).select(back, float(0.88));
 }
 
 /** Door mirrors show the flank of the car itself along their inner edge, which the live reflections leave out. */

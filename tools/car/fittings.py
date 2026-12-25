@@ -523,4 +523,4 @@ def hub():
 
 def wheel_blur():
     """A dish that stands in for the blades once they're too fast to see. The shader works out what they smear into."""
-    return {"rim_blur": [P.lathe([(.0301, .0800), (.060, .0850), (.088, .0930), (.120, .1080), (.146, .1185), (.2595, .1190)], 72)]}
+    return {"rim_blur": [P.lathe([(.0301, .0800), (.060, .0850), (.088, .0930), (.120, .1080), (.146, .1185), (.2595, .1190)][::-1], 72)]}
