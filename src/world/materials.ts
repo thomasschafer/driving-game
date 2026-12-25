@@ -1,7 +1,9 @@
 import * as THREE from 'three/webgpu';
-import { attribute, cameraPosition, cameraViewMatrix, Fn, fract, mix, mx_noise_float, normalMap, normalView, pmremTexture, positionViewDirection, positionWorld, specularColor, specularColorBlended, specularF90, step, texture, time, uniform, uv, vec2, vec3 } from 'three/tsl';
+import { attribute, cameraViewMatrix, Fn, fract, mix, mx_noise_float, normalMap, normalView, normalWorldGeometry, pmremTexture, positionViewDirection, positionWorld, specularColor, specularColorBlended, specularF90, step, texture, time, uniform, uv, vec2, vec3 } from 'three/tsl';
 import type { Assets } from '../assets';
 import type { Quality } from '../quality';
+import { towardsSun } from '../render/air';
+import { noise } from '../render/noise';
 import { leafNormal } from '../render/geometry';
 import { clearOfCamera } from './trees';
 
@@ -32,7 +34,7 @@ const MASONRY = ['brick_old', 'brick_red', 'brick_dark', 'stone', 'ashlar', 'ren
 const WALLS = 6;
 
 /** How deep brick and clay tile print, and their colour; tunable as `game.brick`. */
-export const BRICK = { depth: uniform(1.15), tint: uniform(new THREE.Color(0.94, 1.05, 1.08)), bump: uniform(1.6) };
+export const BRICK = { depth: uniform(1.15), tint: uniform(new THREE.Color(1.36, 1.50, 1.52)), bump: uniform(1.6) };
 
 type Surfaces = Record<string, { source: string; size: [number, number] }>;
 
@@ -76,33 +78,56 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
     return m;
   };
 
+  const ground = positionWorld.xz;
+  /** Metres along a wall or up a roof, and height, so that patterns run level whichever way it faces. */
+  const upright = vec2(positionWorld.xz.dot(vec2(normalWorldGeometry.z.negate(), normalWorldGeometry.x).normalize()), positionWorld.y);
+  /** From 0 in the open to 1 where walls or trees hide most of the sky. */
+  const enclosed = openness.smoothstep(0.2, 0.75).oneMinus();
+
   /** Dirt splashed up from the pavement, rain streaks running down, and damp green patches low in the shade. */
   const weathered = Fn(([clean, streaky]: [THREE.Node<'vec3'>, THREE.Node<'float'>]) => {
-    const patchy = mx_noise_float(positionWorld.mul(0.9)).mul(0.5).add(0.5);
-    const splash = above.mul(-2.6).exp().mul(patchy.mul(0.6).add(0.4)).mul(0.55);
-    const along = positionWorld.x.add(positionWorld.z);
-    const streaks = mx_noise_float(vec3(along.mul(4.5), positionWorld.y.mul(0.28), 3)).smoothstep(0.12, 0.75).mul(streaky);
-    const damp = baked.g.smoothstep(0.25, 0.9).oneMinus().mul(above.mul(-0.9).exp()).mul(mx_noise_float(positionWorld.mul(2.3)).smoothstep(-0.1, 0.6)).mul(0.4);
+    const blots = noise(upright.mul(0.9)).toVar();
+    const splash = above.mul(-2.6).exp().mul(blots.r.mul(0.3).add(0.7)).mul(0.55);
+    const streaks = noise(upright.mul(vec2(4.5, 0.28))).b.smoothstep(0.12, 0.75).mul(streaky);
+    const damp = baked.g.smoothstep(0.25, 0.9).oneMinus().mul(above.mul(-0.9).exp()).mul(blots.b.smoothstep(-0.1, 0.6)).mul(0.4);
     const dirty = mix(clean, clean.mul(vec3(0.42, 0.38, 0.33)), splash.add(streaks).clamp(0, 0.75));
     return mix(dirty, clean.dot(vec3(0.33)).mul(vec3(0.42, 0.52, 0.26)), damp);
   });
 
-  /** Grass isn't one green: lush and thin patches metres across, tufts, and dry ends where it's thinnest. */
+  /** Grass isn't one green: lush and thin patches metres across, clumps, blades from the photo, dry ends and, up close, daisies and clover. */
   const lawn = Fn(([photo]: [THREE.Node<'vec3'>]) => {
-    const at = positionWorld.xz;
-    const patch = mx_noise_float(at.mul(0.16)).mul(0.6).add(mx_noise_float(at.mul(0.7)).mul(0.4));
-    const tufts = mx_noise_float(at.mul(3.1)).mul(0.5).add(0.5);
-    const lush = photo.mul(vec3(0.19, 0.40, 0.12));
-    const dry = photo.mul(vec3(0.42, 0.56, 0.22));
-    return mix(lush, dry, patch.smoothstep(-0.35, 0.5).mul(0.75).add(tufts.smoothstep(0.45, 1).mul(0.25))).mul(tufts.mul(0.35).add(0.8));
+    const wide = noise(ground.mul(0.13)).toVar();
+    const clumps = noise(ground.mul(1.3)).toVar();
+    const blades = photo.dot(vec3(0.33)).div(0.2).pow(1.5).mul(0.75).add(0.25);
+    const thin = wide.b.mul(1.2).add(clumps.r.mul(0.5)).smoothstep(-0.35, 0.55);
+    const green = mix(vec3(0.046, 0.076, 0.014), vec3(0.098, 0.124, 0.030), thin);
+    const dry = mix(green, vec3(0.170, 0.150, 0.070), clumps.b.add(wide.g.mul(0.8)).smoothstep(0.30, 0.80).mul(0.55));
+    const flowers = ground.mul(5.5);
+    const cell = flowers.floor();
+    const chance = fract(cell.dot(vec2(127.1, 311.7)).sin().mul(43758.5453));
+    const off = flowers.fract().sub(vec2(chance.mul(7).fract(), chance.mul(13).fract()).mul(0.7).add(0.15)).length();
+    const size = flowers.fwidth().length();
+    const daisy = off.smoothstep(0.07, size.mul(0.5).add(0.09)).oneMinus().mul(step(0.80, chance.add(wide.r.mul(0.55)))).mul(size.smoothstep(0.1, 0.45).oneMinus());
+    return mix(dry.mul(blades).mul(clumps.a.mul(0.5).add(clumps.b.mul(0.35)).add(1)), vec3(0.62, 0.62, 0.54), daisy);
+  });
+
+  /** Carriageway: worn aggregate, patches of different ages, spots of oil, and damp and moss where the sun seldom gets. */
+  const carriageway = Fn(([photo]: [THREE.Node<'vec3'>]) => {
+    const wide = noise(ground.mul(0.09)).toVar();
+    const near = noise(ground.mul(0.8)).toVar();
+    const stones = photo.div(0.225).pow(1.7).mul(0.225);
+    const bleached = wide.b.mul(0.30).add(near.b.mul(0.16)).add(near.a.mul(0.10)).add(1);
+    const oil = near.g.smoothstep(0.42, 0.62).mul(wide.r.smoothstep(-0.1, 0.5)).mul(0.35);
+    const damp = enclosed.mul(near.b.mul(0.5).add(0.6)).clamp(0, 1).mul(0.30);
+    return mix(stones.mul(bleached).mul(vec3(1.03, 1.0, 0.95)), vec3(0.020, 0.020, 0.017), oil.add(damp));
   });
 
   /** Footway tarmac: faded grey, with newer, darker trenches and stains. */
   const footway = Fn(([photo]: [THREE.Node<'vec3'>]) => {
-    const at = positionWorld.xz;
-    const stained = mx_noise_float(at.mul(0.45)).smoothstep(0.1, 0.55).mul(0.3);
-    const speckle = mx_noise_float(at.mul(5.5)).mul(0.09);
-    return photo.mul(vec3(0.90, 0.99, 1.08)).mul(speckle.sub(stained).add(1));
+    const wide = noise(ground.mul(0.21)).toVar();
+    const near = noise(ground.mul(1.9)).toVar();
+    const stained = wide.r.smoothstep(0.1, 0.55).mul(0.3);
+    return photo.mul(vec3(0.93, 0.99, 1.03)).mul(near.a.mul(0.22).add(near.b.mul(0.14)).add(wide.b.mul(0.2)).sub(stained).add(1));
   });
 
   /** A photographed surface at its real size, with slow brightness drift so repeats don't show. */
@@ -112,7 +137,8 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
     const [colour, normal, surfaceMap] = await Promise.all([load(`${name}_c`, true), load(`${name}_n`, false), load(`${name}_r`, false)]);
     const m = new THREE.MeshStandardNodeMaterial();
     const at = uv().div(vec2(...surface.size));
-    const drift = mx_noise_float(positionWorld.mul(0.35)).mul(0.6).add(mx_noise_float(positionWorld.mul(1.7)).mul(0.4)).mul(options.drift ?? 0.14).add(options.gain ?? 1);
+    const slow = noise(ground.mul(0.35));
+    const drift = slow.r.mul(0.6).add(slow.b.mul(0.4)).mul(options.drift ?? 0.14).add(options.gain ?? 1);
     const photo = texture(colour, at).rgb;
     m.colorNode = (options.finish?.(photo) ?? photo).mul(tint.rgb).mul(drift);
     m.normalMap = normal;
@@ -166,10 +192,11 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   // Painted joinery, ironwork, timber, lead and clay pots: a colour, with the roughness in the vertex alpha.
   const solid = plain(0.5);
   solid.roughnessNode = tint.a;
-  solid.colorNode = tint.rgb.mul(mx_noise_float(positionWorld.mul(3)).mul(0.08).add(mx_noise_float(positionWorld.mul(14)).mul(tint.a.mul(0.3))).add(0.97));
+  const wood = noise(upright.mul(3));
+  solid.colorNode = tint.rgb.mul(wood.r.mul(0.08).add(wood.a.mul(tint.a.mul(0.3))).add(0.97));
 
   const stack = async (suffix: string, colour: boolean, size: number) => {
-    const map = await assets.stack(MASONRY.map((name) => (name === 'hedge' && suffix === 'r' ? null : `textures/${name}_${suffix}`)), size);
+    const map = await assets.stack(MASONRY.map((name) => (`textures/${name}_${suffix}`)), size);
     map.colorSpace = colour ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     map.anisotropy = quality.anisotropy;
     return map;
@@ -179,34 +206,42 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   const masonry = new THREE.MeshStandardNodeMaterial();
   const layer = tint.a.mul(15).round().toInt();
   const isWall = step(tint.a.mul(15), WALLS - 0.5);
-  const drift = mx_noise_float(positionWorld.mul(0.35)).mul(0.6).add(mx_noise_float(positionWorld.mul(1.7)).mul(0.4)).mul(0.17).add(0.97);
+  const uneven = noise(upright.mul(0.35)).toVar();
+  const drift = uneven.r.mul(0.6).add(uneven.b.mul(0.4)).mul(0.17).add(0.97);
   const photo = texture(stackColour, uv()).depth(layer).rgb;
   // Brick is the first three layers, and clay tile the seventh.
   const index = tint.a.mul(15);
   const isLayer = (name: string) => step(index.sub(MASONRY.indexOf(name)).abs(), 0.5);
   const fired = step(index, 2.5).add(isLayer('tiles'));
   // Old roofs: lichen and soot have browned the clay, and slate has lost its shine.
-  const aged = mix(vec3(1), vec3(0.80, 0.84, 0.88), isLayer('tiles'));
+  const aged = mix(vec3(1), vec3(0.62, 0.64, 0.66), isLayer('tiles'));
   const bare = mix(photo, photo.pow(vec3(BRICK.depth)).mul(BRICK.tint), fired).mul(aged).mul(tint.rgb).mul(drift);
   // Smooth, pale render shows every streak, so it gets fainter ones.
-  masonry.colorNode = mix(bare, weathered(bare, mix(0.30, 0.11, isLayer('render'))), isWall);
+  const isHedge = isLayer('hedge');
+  // Clipped hedges: dense and dark low down, thin in places, with this year's paler shoots on top.
+  const shoots = normalWorldGeometry.y.smoothstep(0.1, 0.8).mul(0.7).add(uneven.g.smoothstep(-0.1, 0.5).mul(0.4));
+  const foliage = photo.mul(mix(vec3(1.25, 1.2, 1.0), vec3(1.9, 1.6, 0.9), shoots)).mul(tint.rgb).mul(uneven.b.mul(0.5).add(1)).mul(above.smoothstep(0, 0.09).mul(0.55).add(0.45));
+  masonry.colorNode = mix(mix(bare, weathered(bare, mix(0.30, 0.11, isLayer('render'))), isWall), foliage, isHedge);
   masonry.normalNode = normalMap(texture(stackNormal, uv()).depth(layer), vec2(BRICK.bump));
   const arm = texture(stackSurface, uv()).depth(layer);
   masonry.roughnessNode = arm.g.max(isLayer('slate').mul(0.82)).clamp(0.05, 1);
   masonry.aoNode = arm.r;
+  // Leaves glow where the sun is behind them.
+  masonry.emissiveNode = foliage.mul(vec3(1.0, 1.1, 0.25)).mul(arm.r).mul(openness).mul(towardsSun.pow(2).mul(0.35)).mul(isHedge);
   dull(masonry, 0.3);
 
   const names = ['setts', 'pavers', 'paving', 'asphalt', 'asphalt_old', 'grass'];
   const options: Record<string, Parameters<typeof scanned>[1]> = {
-    asphalt: { drift: 0.22, gain: 0.4 }, asphalt_old: { drift: 0.2, gain: 1.45, finish: footway }, paving: { drift: 0.18, gain: 0.72 }, setts: { drift: 0.2, gain: 1.5, bump: 1.2 },
-    pavers: { drift: 0.16, gain: 1.1 }, grass: { drift: 0.2, gain: 1, finish: lawn, glare: 0.05 },
+    asphalt: { drift: 0.1, gain: 0.27, finish: carriageway }, asphalt_old: { drift: 0.2, gain: 1.45, finish: footway }, paving: { drift: 0.18, gain: 0.72 }, setts: { drift: 0.2, gain: 1.5, bump: 1.2 },
+    pavers: { drift: 0.16, gain: 1.1 }, grass: { drift: 0.2, gain: 1, finish: lawn, glare: 0.12 },
   };
   const loaded = await Promise.all(names.map(async (n) => [n, await scanned(n, options[n])] as const));
   const marking = plain(0.7);
   marking.polygonOffset = true;
   marking.polygonOffsetFactor = -1;
   // Paint worn away in patches.
-  marking.colorNode = tint.rgb.mul(mx_noise_float(positionWorld.mul(6)).mul(0.35).add(0.8));
+  const worn = noise(ground.mul(6));
+  marking.colorNode = tint.rgb.mul(worn.b.mul(0.35).add(worn.a.mul(0.2)).add(0.8));
   // The Wey is slow and green-brown, with just enough ripple to break up what it reflects.
   const water = new THREE.MeshPhysicalNodeMaterial({ roughness: 0.06, metalness: 0, ior: 1.33 });
   water.colorNode = vec3(0.022, 0.030, 0.018);
@@ -223,7 +258,7 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   cutout.opacityNode = sprite.a.mul(mix(1, clearOfCamera, tint.a));
   cutout.normalNode = leafNormal;
   cutout.roughnessNode = mix(0.4, 0.75, tint.a);
-  const backlit = positionWorld.sub(cameraPosition).normalize().dot(vec3(0.41, 0.74, 0.53)).max(0).pow(2);
+  const backlit = towardsSun.pow(2);
   cutout.emissiveNode = sprite.rgb.mul(tint.rgb).mul(backlit.mul(0.3).add(0.02)).mul(tint.a);
 
   // Repairs, cracks, ironwork and dirt lying on the road, with the vertex alpha as their strength.
@@ -237,7 +272,7 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   const under = plain(0.95);
   under.colorNode = vec3(0.06, 0.058, 0.055);
   const field = dull(plain(0.95), 0.05);
-  field.colorNode = mix(vec3(0.045, 0.075, 0.022), vec3(0.09, 0.12, 0.04), mx_noise_float(positionWorld.mul(0.02)).mul(0.5).add(0.5));
+  field.colorNode = mix(vec3(0.050, 0.080, 0.018), vec3(0.098, 0.124, 0.032), noise(ground.mul(0.02)).b.mul(0.7).add(0.5));
   const lantern = plain(0.15);
   const all: Record<string, THREE.MeshStandardNodeMaterial> = { ...Object.fromEntries(loaded), inside, sign, solid, marking, cutout, decal, under, field, lantern, masonry };
   for (const m of Object.values(all)) lit(m);

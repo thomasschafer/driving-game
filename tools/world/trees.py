@@ -16,7 +16,6 @@ if __name__ == "__main__":
 import glb
 from sprites import bled
 
-GREENS = [(68, 92, 40), (78, 100, 44), (58, 80, 34), (88, 108, 48), (72, 94, 46)]
 KINDS = ("lime", "oak", "birch", "conifer", "willow", "plum")
 # 4 x 4 grid of 512 x 512 cells on a 2048 x 2048 power-of-two sheet so mipmap levels never mix across cells.
 GRID = 4
@@ -639,33 +638,67 @@ def leaf_texture(path, root=None):
     sheet.save(path, quality=92, method=6, exact=True)
 
 
-def hedge_texture(folder, size=512, seed=8):
-    """Clipped hedge, seamless and 1 m square: hedge_c.webp and hedge_n.webp."""
-    rng, k = random.Random(seed), 2
-    s = size * k
-    colour, height = Image.new("RGB", (s, s), (12, 16, 7)), Image.new("L", (s, s), 0)
-    paint, relief = ImageDraw.Draw(colour), ImageDraw.Draw(height)
-    count = 5200
-    for i in range(count):
-        depth = i / count
-        x, y, a = rng.uniform(0, s), rng.uniform(0, s), rng.uniform(0, 2 * np.pi)
-        long, wide = s * rng.uniform(.022, .036), s * rng.uniform(.010, .016)
-        along, across = np.array([np.cos(a), np.sin(a)]), np.array([-np.sin(a), np.cos(a)])
-        base = np.array(rng.choice(GREENS)) * (.28 + .75 * depth) * rng.uniform(.8, 1.2)
-        for dx in (-s, 0, s):
-            for dy in (-s, 0, s):
-                c = np.array([x + dx, y + dy])
-                if not (-long < c[0] < s + long and -long < c[1] < s + long):
-                    continue
-                for side, light in ((1, 1.1), (-1, .85)):
-                    paint.polygon([tuple(c - along * long), tuple(c + across * wide * side), tuple(c + along * long)], fill=tuple(np.clip(base * light, 0, 255).astype(int)))
-                relief.polygon([tuple(c - along * long), tuple(c + across * wide), tuple(c + along * long), tuple(c - across * wide)], fill=int(60 + 190 * depth))
-    colour.resize((size, size), Image.LANCZOS).save(folder / "hedge_c.webp", quality=88, method=6)
-    z = ndimage.gaussian_filter(np.asarray(height.resize((size, size), Image.LANCZOS)).astype(float), 1, mode="wrap") / 255 * 14
+def hedge_texture(root, folder, size=1024, seed=8):
+    """
+    Clipped hedge, seamless and 1 m square, from photographed leaves on sprigs laid from the dark inside outwards: hedge_c.webp,
+    hedge_n.webp and hedge_r.webp (how open to the sky each point is, and roughness).
+    """
+    rng = random.Random(seed)
+    small = lambda im, long: np.asarray(im.resize((long, max(6, round(long * im.height / im.width * .8))), Image.LANCZOS), "f4")
+    leaves = [[small(im, long) for long in (26, 32, 38)] for im in _extract_photo_leaves(root, "birch")]
+    colour = np.zeros((size, size, 3), "f4") + (9, 11, 6)
+    normal = np.zeros((size, size, 2), "f4")
+    height = np.zeros((size, size), "f4")
+    # Sprigs crowd together in places and leave gaps in others.
+    crowd = ndimage.gaussian_filter(np.random.default_rng(seed).normal(size=(size, size)), size * .035, mode="wrap")
+    crowd = (crowd - crowd.min()) / np.ptp(crowd)
+
+    def lay(patch, alpha, x, y, tilt, level):
+        h, w = alpha.shape
+        at = np.ix_((np.arange(h) + round(y) - h // 2) % size, (np.arange(w) + round(x) - w // 2) % size)
+        # Each leaf shades what's just below it.
+        under = np.ix_((np.arange(h) + round(y) - h // 2 + 5) % size, (np.arange(w) + round(x) - w // 2 + 2) % size)
+        colour[under] *= 1 - .42 * alpha[..., None]
+        colour[at] = colour[at] * (1 - alpha[..., None]) + patch * alpha[..., None]
+        normal[at] = normal[at] * (1 - alpha[..., None]) + np.array(tilt) * alpha[..., None]
+        height[at] = np.maximum(height[at], level * (alpha > .5))
+
+    count, laid = 1500, 0
+    while laid < count:
+        x, y = rng.uniform(0, size), rng.uniform(0, size)
+        depth = laid / count
+        if rng.random() > .25 + 1.1 * crowd[int(y), int(x)] ** (1 + depth):
+            laid += .35
+            continue
+        laid += 1
+        turn, long = rng.uniform(0, 2 * np.pi), rng.uniform(45, 85)
+        way = np.array([np.cos(turn), np.sin(turn)])
+        light = .20 + .86 * depth ** 1.25
+        young = rng.random() < .22 * depth
+        tone = np.array((1.28, 1.20, .92) if young else (rng.uniform(.84, 1.08), rng.uniform(.92, 1.06), rng.uniform(.75, 1))) * light
+        for k in range(int(long)):
+            px, py = np.array([x, y]) + way * (k - long / 2)
+            twig = np.ones((3, 3), "f4")
+            lay(np.zeros((3, 3, 3), "f4") + np.array((92, 74, 52)) * light, twig * .8, px, py, (0, 0), depth)
+        for k in range(rng.randint(5, 9)):
+            along, side = (k / 7 - .5) * long, 1 if k % 2 else -1
+            spin = turn + side * rng.uniform(.5, 1.2)
+            sprite = rng.choice(leaves)[rng.randrange(3)]
+            turned = np.asarray(Image.fromarray(sprite.astype("u1"), "RGBA").rotate(-np.degrees(spin), expand=True, resample=Image.BICUBIC), "f4")
+            reach = sprite.shape[1] * .5
+            px, py = np.array([x, y]) + way * along + np.array([np.cos(spin), np.sin(spin)]) * reach
+            tilt = (rng.gauss(0, .34), rng.gauss(.12, .34))
+            lay(turned[..., :3] * tone * rng.uniform(.82, 1.18), turned[..., 3] / 255, px, py, tilt, min(depth + .04 * k / 7, 1))
+    save = lambda a, name, quality: Image.fromarray(np.clip(a, 0, 255).astype("u1")).save(folder / f"hedge_{name}.webp", quality=quality, method=6)
+    save(colour, "c", 86)
+    z = ndimage.gaussian_filter(height, 1.2, mode="wrap") * 9
     gx, gy = (np.roll(z, -1, 1) - np.roll(z, 1, 1)) / 2, (np.roll(z, -1, 0) - np.roll(z, 1, 0)) / 2
-    n = np.stack([-gx, gy, np.ones_like(z)], 2)
+    n = np.dstack([normal[..., 0] - gx, normal[..., 1] + gy, np.ones_like(z)])
     n /= np.linalg.norm(n, axis=2, keepdims=True)
-    Image.fromarray((n * 127.5 + 127.5).astype("u1")).save(folder / "hedge_n.webp", quality=88, method=6)
+    save(n * 127.5 + 127.5, "n", 86)
+    buried = ndimage.gaussian_filter(height, 14, mode="wrap") - height
+    open_ = np.clip(.35 + .75 * height - 1.3 * np.maximum(buried, 0), .12, 1)
+    save(np.dstack([open_ * 255, 150 + 60 * (1 - height), np.zeros_like(height)]), "r", 82)
 
 
 def branch_tube(out, pts, radii, sides=6, flare=0.0, ao_ends=(0.55, 0.40)):
@@ -1117,7 +1150,7 @@ def build_models(root, write_hedge=False):
     assets = root / "public" / "assets"
     leaf_texture(assets / "textures" / "leaves.webp", root=root)
     if write_hedge:
-        hedge_texture(assets / "textures")
+        hedge_texture(root, assets / "textures")
     nodes = []
     for i, (kind, (cards, size, few, big)) in enumerate(MODELS.items()):
         nodes.append(dict(name=f"near_{kind}", parts=tree(kind, 100 + i, cards, size, detailed=True, shape=0)))
@@ -1170,6 +1203,8 @@ if __name__ == "__main__":
     root = Path(__file__).resolve().parent.parent.parent
     if "--build" in sys.argv:
         build_models(root)
+    elif "--hedge" in sys.argv:
+        hedge_texture(root, root / "public" / "assets" / "textures")
     else:
         leaf_texture("/tmp/leaves.webp", root=root)
         image = Image.open("/tmp/leaves.webp")

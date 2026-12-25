@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { atan, float, positionWorldDirection, texture, vec2 } from 'three/tsl';
+import { atan, float, mix, positionWorldDirection, texture, vec2, vec3 } from 'three/tsl';
 import type { Assets } from '../assets';
 
 interface SkyMeta {
@@ -14,6 +14,10 @@ interface SkyMeta {
 const SUN_BEARING = (142 * Math.PI) / 180;
 /** The panorama's own sun is clipped by the camera that shot it, so bring it back up to a clear day's ratio to the sky. */
 const SUN_BOOST = 1.45;
+
+/** The sky's saturation and brightness, set against photos of the area on clear days. */
+const DEPTH = 1.35;
+const BRIGHTNESS = 0.72;
 
 export interface Sky {
   readonly dome: THREE.Mesh;
@@ -34,7 +38,8 @@ export async function loadSky(assets: Assets): Promise<Sky> {
   // The image runs from straight up to the horizon.
   const v = direction.y.clamp(-1, 1).acos().div(Math.PI / 2).oneMinus();
   const encoded = texture(map, vec2(u, v.max(0.003))).level(float(0)).rgb;
-  material.colorNode = encoded.pow(meta.gamma).mul(meta.scale);
+  const light = encoded.pow(meta.gamma).mul(meta.scale);
+  material.colorNode = mix(vec3(light.dot(vec3(0.2126, 0.7152, 0.0722))), light, DEPTH).max(0).mul(BRIGHTNESS);
   const dome = new THREE.Mesh(new THREE.SphereGeometry(4000, 48, 24), material);
   dome.frustumCulled = false;
   dome.renderOrder = -1;

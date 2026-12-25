@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { attribute, cameraPosition, cameraViewMatrix, cos, float, Fn, fract, mix, mx_noise_float, normalGeometry, positionGeometry, positionPrevious, positionViewDirection, positionWorld, screenCoordinate, sin, step, texture, time, uv, varying, vec2, vec3 } from 'three/tsl';
+import { towardsSun } from '../render/air';
 import { dequantised } from '../render/geometry';
 import type { Assets } from '../assets';
 import type { Quality } from '../quality';
@@ -37,8 +38,6 @@ const ALPHA_TEST = 0.44;
 const ATLAS_GRID = 4;
 /** The share of the sun that reaches the outermost leaves through others. */
 const FILTERED = 0.5;
-/** Sun direction matching src/render/sky.ts, for backlit leaf translucency. */
-const SUN_DIR = vec3(0.41, 0.74, 0.53);
 
 /**
  * 1 or 0 for each pixel, with fewer 1s the closer a leaf is to the camera and none within CLEAR metres, so that a crown the
@@ -366,12 +365,17 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
     // Sunlit outside, green shaded interior (light transmits and bounces between leaves instead of crushing to black).
     const worldN = vWorldNorm.normalize();
     const depth = vOpenness.mul(0.64).add(0.34);
-    const outerWarm = mix(vec3(0.95, 0.99, 0.98), vec3(1.03, 1.01, 0.94), vOpenness);
-    const green = leaf.rgb.mul(depth).mul(outerWarm);
+    const outerWarm = mix(vec3(1.02, 0.94, 0.85), vec3(1.12, 0.96, 0.80), vOpenness);
+    // Leaves face every way, so some catch the sun and others are nearly black, which a crown's smooth shape doesn't show by itself.
+    const crisp = leaf.g.div(0.125).clamp(0.1, 2.4).pow(0.6);
+    const green = leaf.rgb.mul(crisp).mul(depth).mul(outerWarm);
     const toned = attribute<'vec3'>('instTone', 'vec3');
     material.colorNode = mix(green, trunk, isBark).mul(varying(toned, 'vTreeTone'));
     // Sun filters through a crown, so leaves in its shade keep some, more of it further out. All or nothing would pick out single cards.
     material.receivedShadowNode = Fn(([shade]: [THREE.Node<'vec3'>]) => mix(shade, vec3(1), vOpenness.mul(FILTERED).mul(isBark.oneMinus()))) as unknown as typeof material.receivedShadowNode;
+    // Light from the sky above and, greener and dimmer, from sunlit grass and other leaves below.
+    material.lightMapNode = mix(vec3(0.62, 0.78, 0.30), vec3(1.35, 1.55, 1.75), worldN.y.mul(0.5).add(0.5));
+    material.setupEnvironment = () => null;
     material.aoNode = mix(vOpenness.mul(0.46).add(0.30), vOpenness.mul(0.65).add(0.28), isBark);
     material.opacityNode = mix(leaf.a.mul(clearOfCamera), 1, isBark).mul(shown);
 
@@ -381,7 +385,7 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
     material.roughnessNode = mix(float(0.80), float(0.95), isBark);
 
     // Warm chlorophyll-filtered translucency towards the sun plus subtle green multi-scatter bounce in shaded crowns.
-    const backlit = positionWorld.sub(cameraPosition).normalize().dot(SUN_DIR).max(0).pow(2.4);
+    const backlit = towardsSun.pow(2.4);
     const thin = vOpenness.smoothstep(0.18, 0.90);
     const scatter = vec3(0.95, 1.12, 0.32).mul(backlit.mul(0.26).mul(thin)).add(vec3(0.025, 0.038, 0.016));
     material.emissiveNode = green.mul(scatter).mul(isBark.oneMinus());
