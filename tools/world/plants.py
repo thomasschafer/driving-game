@@ -50,6 +50,22 @@ def tuft(batch, sprite, at, z, wide, tall, rng, tint=(.74, .74, .70), cards=1, t
 ROUNDED = .75                 # Metres over which a hedge rounds off at each end.
 
 
+def thinned(points, ground, stray=.05):
+    """Fewer points along a hedge where it runs straight and level."""
+    line = np.column_stack([points, ground])
+    keep, start = [0], 0
+    for end in range(2, len(line)):
+        chord = line[end] - line[start]
+        long = np.linalg.norm(chord)
+        between = line[start + 1:end] - line[start]
+        off = np.linalg.norm(between - np.outer(between @ chord, chord) / max(long ** 2, 1e-9), axis=1).max()
+        if off > stray or long > 3.2:
+            keep.append(end - 1)
+            start = end - 1
+    keep.append(len(line) - 1)
+    return points[keep], ground[keep]
+
+
 def capped(points, ground, reach):
     """Extra points near both ends of a line, and how full the hedge is at each point: 1 along its length, less towards its ends."""
     along = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))])
@@ -62,6 +78,8 @@ def capped(points, ground, reach):
 
 def hedge(batch, points, ground, tall, rng, deep=.36, sprite="hedge", tone=1.0):
     """A clipped hedge along a line: a rounded body that wavers and rounds off at its ends, with loose leaves breaking its outline."""
+    if not batch.fine:
+        points, ground = thinned(np.asarray(points, float), np.asarray(ground, float))
     points, ground, size = capped(np.asarray(points, float), np.asarray(ground, float), min(ROUNDED, tall * .7))
     d = np.gradient(points, axis=0)
     d /= np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-9)
@@ -72,6 +90,8 @@ def hedge(batch, points, ground, tall, rng, deep=.36, sprite="hedge", tone=1.0):
     # Nobody clips a long hedge quite level.
     swell = np.array([np.sin(s * .21 + phase * 3) * .05 + np.sin(s * .47 + phase) * .03 for s in along])
     outline = [(-.95, -.12), (-1.04, .45), (-1.0, .80), (-.78, .95), (0, 1.03), (.78, .95), (1.0, .80), (1.04, .45), (.95, -.12)]
+    if not batch.fine:
+        outline = [outline[k] for k in (0, 2, 3, 5, 6, 8)]
     rows = []
     for i, p in enumerate(points):
         w, h = deep * (1 + .10 * wave[i]) * size[i], tall * (1 + .035 * wave[i] + swell[i]) * (.55 + .45 * size[i])

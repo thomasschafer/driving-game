@@ -56,6 +56,8 @@ RENDER_TINTS = (
     (.90, .90, .86),
     (.93, .87, .78),
 )
+# What the clay tiles' own colour is multiplied by to make them brown, grey-brown, dark grey, dark red, and left as they are.
+CONCRETE_TILES = ((.60, .80, .92), (.50, .86, 1.10), (.36, .74, 1.05), (.74, .70, .72), (.92, .86, .82))
 DOOR_COLOURS = (
     (.008, .042, .020),  # racing green
     (.014, .026, .075),  # navy
@@ -656,9 +658,13 @@ def _window_in_opening(f, u0, u1, v0, v1, kind, trim, sill_col, lintel_kind, wal
                [(0, 0), (1, 0), (1, 1), (0, 1)], room_id)
         f.box("plain", u0 + fw, u1 - fw, v0 + fw + open_h - 0.01, v0 + fw + open_h + 0.036, back - 0.008, back + 0.034, trim, "ftb")
     else:
-        f.rect("glass", u0 + 0.03, u1 - 0.03, v0 + 0.03, v1 - 0.03, back - 0.008, (rng.uniform(0.92, 1.08),) * 3,
+        edge = 0.03 if f.batch.fine else fw
+        f.rect("glass", u0 + edge, u1 - edge, v0 + edge, v1 - edge, back - 0.008 if f.batch.fine else back + 0.004, (rng.uniform(0.92, 1.08),) * 3,
                [(0, 0), (1, 0), (1, 1), (0, 1)], room_id)
-    if recessed:
+    if recessed and not f.batch.fine:
+        # The frame is one sheet with the glass laid on it.
+        f.rect("plain", u0, u1, v0, v1, back - 0.012, trim)
+    elif recessed:
         f.rect("plain", u0, u0 + fw, v0, v1, back + 0.028, trim)
         f.rect("plain", u1 - fw, u1, v0, v1, back + 0.028, trim)
         f.rect("plain", u0, u1, v0, v0 + fw * 1.15, back + 0.028, trim)
@@ -1310,8 +1316,8 @@ def _build_residential(batch, bid, poly, pts, info, cluster, ground, eaves, ridg
     rk = crng.uniform(0.82, 1.04)
     if archetype in ("council", "estate_1970s", "estate_modern", "interwar_1930s") and roof_mat == "tiles":
         # Concrete tiles, which have gone brown or grey, all alike down the road. Clay stays redder.
-        rk = erng.uniform(0.62, 0.92) * crng.uniform(0.95, 1.05)
-        roof_tint = tuple(rk * c for c in erng.choice(((1.0, 0.90, 0.84), (0.86, 0.90, 0.92), (1.0, 0.80, 0.70), (0.80, 0.82, 0.84))))
+        rk = erng.uniform(0.82, 1.08) * crng.uniform(0.95, 1.05)
+        roof_tint = tuple(rk * c for c in erng.choice(CONCRETE_TILES))
     else:
         roof_tint = (rk, rk * 0.96, rk * 0.92) if roof_mat == "tiles" else (rk * 0.94, rk * 0.96, rk * 1.02)
     base_trim = crng.choice(TRIMS[:2])
