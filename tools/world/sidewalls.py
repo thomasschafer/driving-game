@@ -27,6 +27,8 @@ from sprites import DECAL, corners
 BRICKS = ("brick_old", "brick_red", "brick_dark")
 WALLS = (*BRICKS, "stone", "render", "metal")
 NEAR, CELL, EYE = 62.0, .4, 2.0
+# Landmarks whose other walls are left for this.
+ONE_SIDED = {403694872, 403382370, 385030712, 952336130, 419752052, 1034175625, 401690802, 158722399, 258076739, 403943774}
 # How much of a driver's view a wall must fill (in steradians, where it looks largest) to be worth the triangles.
 LEAST_SEEN = .02
 STONE, WHITE, CLAY = (.72, .68, .60), (.86, .85, .81), (.44, .19, .11)
@@ -492,8 +494,8 @@ def dress(batch, world, height, driven):
         behind = wall.f.at((wall.u0 + wall.u1) / 2, 0, -.6)[:2]
         hit = next(((footprints[i][1], footprints[i][2]) for i in tree.query(Point(behind), predicate="intersects")), ({}, None))
         owner, owner_id = hit
-        # Bridges and garden walls have no owner, and landmarks are finished already.
-        if owner_id is None or owner_id in LANDMARKS:
+        # Bridges and garden walls have no owner, and most landmarks are finished already. The rest have photos of only one side.
+        if owner_id is None or owner_id in LANDMARKS and owner_id not in ONE_SIDED:
             continue
         # Whatever's added stays with its wall.
         batch.owned, batch.fine = True, houses.get_context()["driven"].distance(Point(wall.f.o[:2])) < 24
@@ -506,7 +508,7 @@ def dress(batch, world, height, driven):
                 cladding(wall, rng)
                 done["sheds"] += 1
             continue
-        if trade and brick and wall.glazed == 0 and not wall.shape.interiors and wall.blank() > 3 and rng.random() < .3:
+        if owner_id not in ONE_SIDED and trade and brick and wall.glazed == 0 and not wall.shape.interiors and wall.blank() > 3 and rng.random() < .3:
             limewash(wall)
             done["limewashed"] += 1
             brick = False
