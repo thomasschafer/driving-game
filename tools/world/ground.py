@@ -26,6 +26,7 @@ CROWN = .055                  # How much higher the middle of a road is than its
 SETTS_FROM = 205.0            # Block paving starts where the High Street does.
 WIDTHS = {"primary": 6.8, "tertiary": 6.0, "unclassified": 5.4, "residential": 5.2, "service": 3.4, "living_street": 4.5}
 PAVEMENT = 1.9
+BANK = 5.0                    # Metres to either side of a bridge over which its height gives way to the ground's.
 ISLAND = 420.0                # Square metres below which ground with road all round it is a traffic island.
 GREEN_USES = ("grass", "recreation_ground", "village_green", "cemetery", "meadow", "churchyard")
 
@@ -143,9 +144,12 @@ class Terrain:
         p = np.atleast_2d(np.asarray(p, float))
         z = self.bare(p)
         for bridge in self.bridges:
-            on = shapely.dwithin(bridge.shape, shapely.points(p), .02)
+            # Pavements can be wider than the bridge where it meets the bank, so its height gives way to the bank's gradually.
+            gap = shapely.distance(bridge.shape, shapely.points(p))
+            on = gap < BANK
             if on.any():
-                z[on] = bridge.height(p[on])
+                share = np.clip(1 - (gap[on] - .02) / (BANK - .02), 0, 1)
+                z[on] += (bridge.height(p[on]) - z[on]) * share * share * (3 - 2 * share)
         if self.roads is not None:
             points = shapely.points(p)
             who, road = self.roads.query(points, predicate="dwithin", distance=self.halves.max())
@@ -243,6 +247,11 @@ class Layout:
         self.greens = unary_union([Polygon(a["pts"]).buffer(0) for a in world["areas"] if a["tags"].get("landuse") in GREEN_USES
                                    or a["tags"].get("leisure") in ("park", "garden", "pitch", "nature_reserve") or a["tags"].get("natural") in ("scrub", "wood", "grassland")])
         rest = region.difference(unary_union([lanes, walk, decks, self.ballast])).difference(solid.buffer(-.4))
+        # Strips of ground too narrow for grass are paved.
+        slivers = rest.difference(rest.buffer(-.45).buffer(.5)).intersection(lanes.buffer(PAVEMENT + 4))
+        slivers = unary_union([s.buffer(.01) for s in polygons(slivers) if s.area > .3 and s.distance(walk) < .05])
+        self.walk = walk = walk.union(slivers).difference(lanes)
+        rest = rest.difference(slivers)
         self.yard = rest.intersection(self.town.buffer(48)).difference(self.greens)
         self.gardens = rest.difference(self.yard)
         self.ramps, self.drives = [], []
@@ -309,6 +318,12 @@ LOOKS = {"channel": ("concrete", (.66, .64, .60)), "footway": ("asphalt_old", (.
          "tarmac": ("asphalt_old", (.55, .55, .56)), "slabs": ("asphalt_old", (1.35, 1.28, 1.15)), "blocks": ("pavers", (.95, .92, .90)), "blocks grey": ("pavers", (.62, .78, .92))}
 
 
+def lowest(terrain, p, reach):
+    """The lowest ground around each point, so that a coarse surface at this height stays below the ground where it dips."""
+    around = [(0, 0), *((np.cos(a) * reach, np.sin(a) * reach) for a in np.arange(8) * np.pi / 4)]
+    return np.min([terrain.bare(np.asarray(p) + d) for d in around], 0)
+
+
 def lay(batch, layout, terrain):
     """Turn the layout into geometry."""
     cutting = unary_union(layout.rails).buffer(14)
@@ -335,7 +350,7 @@ def lay(batch, layout, terrain):
         hollow = unary_union([cutting, layout.water]) if material == "under" else Polygon()
         for cell in squares((terrain.x0, terrain.y1 - terrain.z.shape[0], terrain.x0 + terrain.z.shape[1] - 1, terrain.y1), step):
             if inner <= cell.centroid.distance(layout.everything) <= outer and not (material == "under" and (cell.intersects(layout.decks) or cell.intersects(hollow))):
-                flat_polygon(batch, material, cell, lambda p: terrain.bare(p) - drop)
+                flat_polygon(batch, material, cell, lambda p: lowest(terrain, p, step * .75) - drop if material == "under" else terrain.bare(p) - drop)
     kerbs(batch, layout, terrain)
     rails = []
     for bridge in terrain.bridges:

@@ -172,7 +172,7 @@ class Paint:
         """Lettering to be read by somebody driving `forward`, the first word nearest to them."""
         side = -left(forward)
         for r, word in enumerate(rows):
-            wide, gap = .42, .20
+            wide, gap = .37, .17
             x0 = -(len(word) * (wide + gap) - gap) / 2
             for i, letter in enumerate(word):
                 if letter == " ":
@@ -321,7 +321,7 @@ def lettering(paint, layout):
         """The middle of the lane for somebody going one way along a road."""
         line = layout.lines[name]
         p, d = along(line, s, 3)
-        return p + left(d * sign) * 1.45, d * sign
+        return p + left(d * sign) * (layout.lanes.boundary.distance(Point(p)) / 2 - .08), d * sign
     def put(name, s, sign, rows):
         line = layout.lines[name]
         if 8 < s < line.length - 8:
