@@ -2,7 +2,8 @@
 import urllib.parse, urllib.request
 from pathlib import Path
 
-from rasterio.merge import merge
+import numpy as np
+import rasterio
 
 DATA = Path(__file__).resolve().parent.parent / "data"
 UA = {"User-Agent": "driving-game-dev/0.1"}
@@ -28,6 +29,22 @@ def download(url, path, data=None):
     print(path.name, path.stat().st_size)
 
 
+def join(pieces, whole):
+    """One raster for all of GRID, a cell to the metre, from squares that share edges."""
+    wide, tall = GRID[1] - GRID[0], GRID[3] - GRID[2]
+    out = np.full((tall, wide), np.nan, "f4")
+    for piece in pieces:
+        with rasterio.open(piece) as src:
+            top, left = round(GRID[3] - src.transform.f), round(src.transform.c - GRID[0])
+            a = src.read(1)
+        part = out[max(top, 0):top + a.shape[0], max(left, 0):left + a.shape[1]]
+        part[:] = a[max(-top, 0):, max(-left, 0):][:part.shape[0], :part.shape[1]]
+    if not np.isfinite(out).all() or out.min() < -10 or np.ptp(out) < 1:
+        raise ValueError(f"{whole.name} has gaps in it, or no heights")
+    with rasterio.open(whole, "w", driver="GTiff", width=wide, height=tall, count=1, dtype="float32", crs="EPSG:27700", transform=rasterio.Affine(1, 0, GRID[0], 0, -1, GRID[3])) as dst:
+        dst.write(out, 1)
+
+
 query = "[out:json][timeout:100];(" + "".join(f'way["{k}"]{BBOX};' for k in WAYS) + "".join(f"node[{k}]{BBOX};" for k in NODES)
 query += f'relation["building"]{BBOX};);out body geom;'
 download("https://overpass-api.de/api/interpreter", DATA / "osm" / "raw.json", urllib.parse.urlencode({"data": query}).encode())
@@ -43,6 +60,6 @@ for name, (service, coverage) in LIDAR.items():
                   ("subset", f"E({x0},{x1})"), ("subset", f"N({y0},{y1})")]
         pieces.append(DATA / "lidar" / "pieces" / f"{name}_{x0}_{y0}.tif")
         download(f"https://environment.data.gov.uk/spatialdata/lidar-composite-digital-{service}-1m/wcs?" + urllib.parse.urlencode(params), pieces[-1])
-    merge(pieces, dst_path=whole)
+    join(pieces, whole)
     for piece in pieces:
         piece.unlink()

@@ -137,9 +137,25 @@ function lightDownloads(): Plugin {
   };
 }
 
-export default defineConfig({
-  plugins: [clientLog(), lightDownloads()],
-  define: { __ASSETS__: JSON.stringify(assetList()) },
+/** While developing, the list of files is made afresh each time the game loads, as builds change them at any time. */
+function freshList(): Plugin {
+  return {
+    name: 'fresh-list',
+    configureServer(server) {
+      server.middlewares.use('/asset-list.json', (_req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'no-store');
+        res.end(JSON.stringify(assetList()));
+      });
+    },
+  };
+}
+
+export default defineConfig(({ command }) => ({
+  // Worktrees share node_modules, where this would otherwise go, and would spoil each other's.
+  cacheDir: 'out/vite',
+  plugins: [clientLog(), lightDownloads(), freshList()],
+  define: { __ASSETS__: command === 'build' ? JSON.stringify(assetList()) : 'undefined' },
   // Lets `tailscale serve` pass requests on under the machine's tailnet name.
   preview: { host: '127.0.0.1', allowedHosts: ['.ts.net'] },
-});
+}));

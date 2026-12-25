@@ -68,6 +68,35 @@ describe('EX90 dynamics', () => {
     expect(setts).toBeLessThan(0.12);
   });
 
+  it('leans about 3 degrees in the hardest corner it can take', () => {
+    const car = new Vehicle(EX90, flat(), start);
+    car.forward = 15;
+    drive(car, 2.5, { steer: 1, throttle: 0.25 });
+    const g = (car.forward * car.yawRate) / 9.81;
+    const degreesPerG = (car.roll * 180) / Math.PI / g;
+    expect(degreesPerG).toBeGreaterThan(2);
+    expect(degreesPerG).toBeLessThan(3.6);
+  });
+
+  it('takes its wheels with it when it leaves the ground, and lands on them', () => {
+    const car = new Vehicle(EX90, flat(), start);
+    car.z += 0.6;
+    let lowest = Infinity;
+    let airborne = 0;
+    drive(car, 3, {}, () => {
+      for (const wheel of car.wheels) expect(wheel.travel).toBeGreaterThanOrEqual(-EX90.suspension.droop);
+      if (car.wheels.every((w) => w.load === 0)) airborne++;
+      lowest = Math.min(lowest, car.z);
+      return false;
+    });
+    // Half a metre takes a third of a second to fall.
+    expect(airborne / 60).toBeGreaterThan(0.25);
+    expect(airborne / 60).toBeLessThan(0.45);
+    // It lands on its springs, not on the road, and settles.
+    expect(lowest).toBeGreaterThan(20 - 0.2);
+    expect(Math.abs(car.z - 20)).toBeLessThan(0.03);
+  });
+
   it('dives under braking and squats under power', () => {
     const car = new Vehicle(EX90, flat(), start);
     drive(car, 1, { throttle: 1 });

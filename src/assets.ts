@@ -3,8 +3,9 @@ import { type GLTF, GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { describe, report } from './report';
 
-/** Every file's size and a fingerprint of its contents, from vite.config.ts. */
-declare const __ASSETS__: Record<string, readonly [size: number, version: string]>;
+type AssetList = Readonly<Record<string, readonly [size: number, version: string]>>;
+/** Every file's size and a fingerprint of its contents, from vite.config.ts, which the dev server gives out instead. */
+declare const __ASSETS__: AssetList | undefined;
 
 /** Parts of the street that load once the player is driving, in this order. */
 export const LATER = ['flambard', 'link', 'wey', 'nightingale', 'farncombe'] as const;
@@ -22,12 +23,17 @@ export class Assets {
   private active = 0;
   private total = 0;
 
+  static async open(base: string, small: boolean, carModel: string, onProgress: (share: number) => void): Promise<Assets> {
+    const list = __ASSETS__ ?? ((await (await fetch(`${import.meta.env.BASE_URL}asset-list.json`)).json()) as AssetList);
+    return new Assets(list, base, small, carModel, onProgress);
+  }
+
   /**
    * @param small use the phone-sized textures
    * @param onProgress called with the share downloaded, 0 to 1
    */
-  constructor(private readonly base: string, private readonly small: boolean, carModel: string, private readonly onProgress: (share: number) => void) {
-    for (const [file, [size]] of Object.entries(__ASSETS__)) {
+  private constructor(private readonly list: AssetList, private readonly base: string, private readonly small: boolean, carModel: string, private readonly onProgress: (share: number) => void) {
+    for (const [file, [size]] of Object.entries(list)) {
       const later = LATER.some((section) => file === `street-${section}.glb`);
       const otherCar = /^ex90.*\.glb$/.test(file) && file !== carModel;
       const isSmall = file.startsWith('textures/small/');
@@ -133,7 +139,7 @@ export class Assets {
       timer = window.setTimeout(() => stalled.abort(new Error('the connection stalled')), STALLED_AFTER);
     };
     wait();
-    const known = __ASSETS__[file];
+    const known = this.list[file];
     if (!known) throw new Error('no such file in this build');
     const response = await fetch(`${this.base}/${file}?version=${known[1]}`, { signal: stalled.signal });
     if (response.status === 410) throw new Error('the game has been updated since this page loaded');
