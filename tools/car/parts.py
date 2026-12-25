@@ -1,4 +1,4 @@
-"""Everything on the car that isn't its body shell: wheels, mirrors, badges, trim and a simple interior."""
+"""Building blocks for whatever isn't a car's body shell: turned, extruded and tubular parts, lettering and rounded boxes."""
 import numpy as np
 import trimesh
 from matplotlib.font_manager import FontProperties
@@ -6,7 +6,7 @@ from matplotlib.textpath import TextPath
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
-from surface import Surface, smax
+from surface import Surface
 
 
 def lathe(profile, segments, crease=30):
@@ -56,7 +56,7 @@ def moved(part, matrix):
     m = np.array(matrix, float)
     nn = n @ np.linalg.inv(m[:3, :3])
     t = t[:, [0, 2, 1]] if np.linalg.det(m[:3, :3]) < 0 else t
-    return v @ m[:3, :3].T + m[:3, 3], nn / np.linalg.norm(nn, axis=1, keepdims=True), t
+    return v @ m[:3, :3].T + m[:3, 3], nn / np.maximum(np.linalg.norm(nn, axis=1, keepdims=True), 1e-9), t
 
 
 def frame(x_axis, y_axis, origin):
@@ -111,66 +111,8 @@ def text_shape(text, height, font="Helvetica Neue", weight="bold", spacing=0.0):
     return scale(translate(joined, -(x0 + x1) / 2, -(y0 + y1) / 2), k, k, origin=(0, 0))
 
 
-def tyre(radius=.382, rim=.268, width=.275):
-    w = width / 2
-    side = [(rim, w - .030), (rim + .006, w - .016), (rim + .020, w - .006), (rim + .045, w), (radius - .040, w - .004), (radius - .018, w - .016), (radius - .006, w - .030)]
-    tread = []
-    for centre in (.078, .028, -.028, -.078):
-        for dy, dr in ((.0055, 0), (.0045, -.007), (-.0045, -.007), (-.0055, 0)):
-            tread.append((radius + dr - .0045 * (abs(centre) / .1) ** 2, centre + dy))
-    return lathe((side + tread + [(r, -y) for r, y in reversed(side)])[::-1], 96)
-
-
-def wheel():
-    """A 21-inch nine-blade wheel facing +y, centred on the hub."""
-    out = {"tyre": [tyre()]}
-    outer = .122
-    out["rim_black"] = [
-        lathe([(.254, outer - .012), (.247, outer - .030), (.243, .0), (.246, -.10), (.262, -.118)], 96),
-        lathe([(.235, .012), (.10, .020), (.05, .03)], 48),
-        lathe([(.0001, -.085), (.12, -.085), (.262, -.112)], 48),
-        lathe([(.052, .052), (.052, .080), (.046, .088), (.0001, .090)], 48),
-    ]
-    out["rim_bright"] = [lathe([(.270, outer - .012), (.268, outer - .004), (.2645, outer), (.258, outer), (.254, outer - .004), (.254, outer - .012)], 96)]
-    out["chrome"] = [lathe([(.026, .0895), (.026, .0925), (.0215, .0925), (.0215, .0895)], 32)]
-    out["disc"] = [lathe([(.20, -.012), (.20, .004), (.11, .004), (.10, .012)], 64)]
-    blade = Polygon([(.2525, -.012), (.2490, .046), (.150, .040), (.128, -.012)]).buffer(.003).buffer(-.003)
-    arm = Polygon([(.2530, -.036), (.2470, .050), (.150, .044), (.105, .012), (.03, .030), (.03, -.026), (.10, -.038), (.16, -.034)])
-    pieces = []
-    for i in range(9):
-        for shape, label, low, high in ((blade, "rim_bright", .096, .1165), (arm, "rim_black", .062, .108)):
-            m = extrude(shape, high - low)
-            v = m.vertices.copy()
-            # Dish the wheel: blades rise from the hub to the rim.
-            r = np.hypot(v[:, 0], v[:, 1])
-            v[:, 2] += low - .030 * np.clip((.25 - r) / .22, 0, 1) ** 1.3
-            a = i * 2 * np.pi / 9
-            m = trimesh.Trimesh(np.stack([v[:, 0] * np.cos(a) - v[:, 1] * np.sin(a), v[:, 2], v[:, 0] * np.sin(a) + v[:, 1] * np.cos(a)], 1), m.faces, process=False)
-            if m.volume < 0:
-                m.invert()
-            pieces.append((label, flat(m)))
-    for label, p in pieces:
-        out[label].append(p)
-    return out
-
-
-def mirror():
-    """Left door mirror, as its own small surface."""
-    c = np.array([.690, 1.035, 1.238])
-
-    def shell(x, y, z):
-        u, v, w = (x - c[0]) / .086, (y - c[1]) / .118, (z - c[2]) / .066
-        ball = (np.abs(u) ** 2.4 + np.abs(v) ** 3.0 + np.abs(w) ** 2.8) ** (1 / 2.7) - 1
-        arm = smax(np.hypot((x - .735) / 1.9, (z - 1.168 + .06 * (y - .95)) / .7) - .020, np.maximum(.80 - y, y - 1.02), .008)
-        return np.minimum(smax(ball * .085, c[0] - .052 - x, .006), arm)
-
-    s = Surface(shell, (.55, .79, 1.11), (.86, 1.19, 1.33), .008, "gloss")
-    s.paint(lambda p: np.maximum(p[:, 0] - (c[0] - .046), np.maximum(np.abs(p[:, 1] - c[1] - .004) - .096, np.abs(p[:, 2] - c[2]) - .048)), "mirror", .003)
-    return s.parts()
-
-
 def box(centre, size, r):
-    """A rounded box; used for the seats and dashboard."""
+    """A rounded box."""
     c, h = np.array(centre), np.array(size) / 2 - r
 
     def f(x, y, z):
@@ -179,10 +121,3 @@ def box(centre, size, r):
 
     pad = np.array(size) / 2 + .03
     return Surface(f, c - pad, c + pad, max(min(size) / 7, .02), "x").parts()["x"]
-
-
-def interior():
-    seat = [box((.10, .40, .66), (.52, .52, .20), .07), box((-.20, .40, .98), (.16, .50, .66), .07), box((-.235, .40, 1.37), (.10, .27, .20), .045),
-            box((-.86, .40, .68), (.50, .62, .20), .07), box((-1.14, .40, .98), (.16, .60, .62), .07), box((-1.18, .40, 1.34), (.10, .26, .17), .045),
-            box((-1.95, .34, .98), (.14, .46, .56), .06), box((-1.98, .34, 1.30), (.09, .25, .15), .04)]
-    return {"cloth": seat, "trim": [box((.93, .0, 1.02), (.36, 1.44, .16), .05), box((-.6, 0, .45), (3.4, 1.5, .10), .03)]}

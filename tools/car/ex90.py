@@ -124,7 +124,7 @@ def curved(points, reach=.07):
 
 def mirrored(points):
     """An outline that crosses the centre line, given its y >= 0 half from bottom to top."""
-    return [(-y, z) for y, z in reversed(points)] + list(points)
+    return [(-y, z) for y, z in reversed(points) if y > 0] + list(points)
 
 
 def both(points):
@@ -142,13 +142,14 @@ REAR_DOOR = [(-.385, 1.40), (-.275, 1.16), (-.197, .90), (-.200, .40), (-1.02, .
 REAR_BUMPER = [(-3, .935), (-2.36, .906), (-1.93, .855), (-1.70, .795), (-1.70, -.3), (-3, -.3)]
 TAILGATE = mirrored([(.578, .744), (.634, .80), (.634, 1.00), (.634, 1.20), (.600, 1.30), (.52, 1.60), (.48, 1.72), (.0, 1.74)])
 REAR_WINDOW = mirrored([(.617, 1.240), (.573, 1.459), (.545, 1.546), (.505, 1.566), (.0, 1.573)])
-REAR_CLEAR = mirrored([(.445, 1.262), (.470, 1.280), (.452, 1.42), (.430, 1.452), (.40, 1.460), (.0, 1.470)])
+# The clear part rises over the wiper motor in the middle.
+REAR_CLEAR = mirrored([(.0, 1.306), (.100, 1.304), (.150, 1.288), (.185, 1.270), (.215, 1.265), (.430, 1.264), (.476, 1.274), (.491, 1.290), (.494, 1.334), (.478, 1.430), (.462, 1.458), (.430, 1.470), (.0, 1.478)])
+SPOILER_FIN = mirrored([(.6015, 1.467), (.566, 1.640), (.0, 1.69)])
 PILLAR_LAMP = [(.617, 1.239), (.657, 1.239), (.600, 1.465), (.571, 1.465)]
 STRIP = mirrored([(.640, 1.147), (.640, 1.181), (.0, 1.196), ])
 TAIL_LAMP = [(1.05, 1.180), (.634, 1.180), (.634, 1.146), (.672, 1.142), (.688, 1.122), (.696, .994), (.682, .979), (.410, .961), (.460, .910), (1.05, .908)]
-TAIL_GLOW = [(.655, 1.164), (.748, 1.163), (.763, 1.146), (.781, .950), (.768, .934), (.480, .933)]
-TAIL_GLOW_INNER = [(.655, 1.138), (.718, 1.137), (.731, 1.124), (.742, .984), (.729, .971), (.55, .953)]
 PLATE_RECESS = mirrored([(.553, .528), (.428, .698), (.0, .700)])
+REFLECTOR_RED = [(.782, .6575), (.512, .6765), (.494, .6930), (.782, .6645)]
 REFLECTOR = [(.802, .652), (.505, .673), (.480, .698), (.800, .668)]
 WINDSCREEN = [(1.115, 0), (1.09, .30), (.985, .56), (.885, .715), (.80, .775), (.56, .705), (.335, .640), (.350, .4), (.375, 0)]
 WINDSCREEN_CLEAR = [(1.045, 0), (1.02, .30), (.925, .54), (.835, .665), (.77, .705), (.55, .648), (.375, .590), (.385, .4), (.41, 0)]
@@ -160,6 +161,13 @@ GRILLE = mirrored([(.640, .372), (.665, .385), (.605, .46), (.525, .540), (.445,
 bonnet_edge = curve([(.6, 1.080), (.80, 1.072), (1.29, 1.050), (1.70, 1.004), (1.78, .992), (2.03, .930), (2.22, .898), (2.33, .903), (2.5, .905)])
 cowl = curve([(0, 1.15), (.30, 1.125), (.56, 1.02), (.74, .91), (.86, .80), (1.0, .78)])
 PAINT = ("paint",)
+
+
+def skirt_top(p):
+    """Height of the top of the dark skirt round the back, which drops towards the corners and along the sides."""
+    behind = .485 + .043 * np.clip((.86 - p[:, 1]) / .20, 0, 1)
+    beside = .455 + .03 * np.clip((-1.9 - p[:, 0]) / .3, 0, 1)
+    return np.where(p[:, 0] < -2.2, behind, beside)
 
 
 def stripes(q, axis, pitch, width):
@@ -176,9 +184,53 @@ def headlamp(field):
     return lambda p: np.maximum(field(p[:, [1, 2]]), (1.784 + (1.0 - p[:, 2]) * .915 - p[:, 0]) * .74)
 
 
-def build(cell):
+def glaze(s):
+    """Windows, with their black borders."""
+    s.paint(side(poly(curved(WINDOWS))), "gloss", .004, PAINT)
+    for glass in (FRONT_GLASS, REAR_GLASS, QUARTER_GLASS):
+        s.paint(side(poly(curved(glass, .05))), "glass" if glass is FRONT_GLASS else "glass_dark", .007, ("gloss",))
+    # Windscreen and glass roof.
+    s.paint(above(poly(both(WINDSCREEN), .02)), "gloss", .003, PAINT)
+    s.paint(above(poly(both(WINDSCREEN_CLEAR), .02)), "glass", .003, ("gloss",))
+    s.paint(above(poly(both(GLASS_ROOF), .02), 1.5), "gloss", .003, PAINT)
+    s.paint(rear(poly(REAR_WINDOW, .015)), "gloss", .003, PAINT)
+    s.paint(rear(poly(curved(REAR_CLEAR, .03))), "glass_dark", .003, ("gloss",))
+
+
+LAMPS = (rear(poly(TAIL_LAMP, .006), -2.31), rear(poly(PILLAR_LAMP)), headlamp(poly(HEADLAMP, .008)), front(poly(RUNNING_LIGHT, .012), 1.98))
+
+
+def lenses(s, depth=.0025):
+    """Clear covers over the lamps, flush with the body around them."""
+    chosen = np.any([s.select(f) for f in LAMPS], 0) & np.isin(s.label.astype(str), ["lamp_dark", "head_glow"])
+    used, t = np.unique(s.t[chosen], return_inverse=True)
+    n = s.normals(s.v[used])
+    return s.v[used] - n * depth, n, t.reshape(-1, 3)
+
+
+def lining(cell=.035):
+    """The inside of the shell above the floor, with holes for the windows. Coarser than the outside, as it's only seen through tinted glass."""
     s = Surface(body, (-2.72, 0.0, .15), (2.5, 1.06, 1.8), cell, "paint")
-    fine = min(cell, .006)
+    glaze(s)
+    middle = s.v[s.t].mean(1)
+    chosen = ~np.isin(s.label.astype(str), ["glass", "glass_dark"]) & (middle[:, 2] > .55) & (middle[:, 0] < 1.25)
+    used, t = np.unique(s.t[chosen], return_inverse=True)
+    n = s.normals(s.v[used])
+    return s.v[used] - n * .035, -n, t.reshape(-1, 3)[:, [0, 2, 1]]
+
+
+def shadow_caster(cell=.055):
+    """A coarse stand-in for the body that sits just inside it, so that it can cast the car's shadow without shading its panels."""
+    s = Surface(body, (-2.72, 0.0, .15), (2.5, 1.06, 1.8), cell, "paint")
+    glaze(s)
+    used, t = np.unique(s.t[~np.isin(s.label.astype(str), ["glass", "glass_dark"])], return_inverse=True)
+    v = s.v[used] - s.normals(s.v[used]) * .015
+    return v, np.tile([0., 0, 1], (len(v), 1)), t.reshape(-1, 3)
+
+
+def build(cell, fine=.006):
+    s = Surface(body, (-2.72, 0.0, .15), (2.5, 1.06, 1.8), cell, "paint")
+    fine = min(cell, fine)
     s.refine(lambda p: np.maximum(polygon_sdf(p[:, [1, 2]], [(.44, .86), (1.1, .86), (1.1, 1.24), (.68, 1.24), (.68, 1.55), (.6, 1.55), (.66, 1.24), (.68, 1.0), (.44, 1.0)]), p[:, 0] + 2.0), fine)
     edge = poly(curved(WINDOWS))
     s.refine(side(lambda q: np.abs(edge(q)) - .012), fine * 1.6)
@@ -188,33 +240,30 @@ def build(cell):
     s.paint(lambda p: p[:, 2] - .285, "trim", 0, PAINT)
     # Sills, and the dark skirt that carries on round the back.
     s.paint(side(poly([(1.12, .10), (1.12, .412), (-1.12, .418), (-1.12, .10)])), "gloss", .005, PAINT)
-    s.paint(lambda p: np.maximum(p[:, 2] - (.485 + .043 * np.clip((.86 - p[:, 1]) / .20, 0, 1)) * (p[:, 0] < -2.2) - (.455 + .03 * np.clip((-1.9 - p[:, 0]) / .3, 0, 1)) * (p[:, 0] >= -2.2), p[:, 0] + 1.80), "satin", .004, ("paint", "trim"))
-    # Side glazing.
-    s.paint(side(poly(curved(WINDOWS))), "gloss", .004, PAINT)
-    for glass in (FRONT_GLASS, REAR_GLASS, QUARTER_GLASS):
-        s.paint(side(poly(curved(glass, .05))), "glass" if glass is FRONT_GLASS else "glass_dark", .007, ("gloss",))
-    # Windscreen and glass roof.
-    s.paint(above(poly(both(WINDSCREEN), .02)), "gloss", .003, PAINT)
-    s.paint(above(poly(both(WINDSCREEN_CLEAR), .02)), "glass", .003, ("gloss",))
-    s.paint(above(poly(both(GLASS_ROOF), .02), 1.5), "gloss", .003, PAINT)
+    s.paint(lambda p: np.maximum(p[:, 2] - skirt_top(p), p[:, 0] + 1.80), "gloss", .004, ("paint", "trim"))
+    s.paint(lambda p: np.maximum(p[:, 2] - .418 + .02 * np.clip((p[:, 1] - .5) / .3, 0, 1), p[:, 0] + 1.80), "satin", .012, ("gloss", "trim"))
+    # The bright strip along the top of the skirt and the sills.
+    s.paint(lambda p: np.maximum(np.abs(p[:, 2] - skirt_top(p) + .0065) - .0065, p[:, 0] + 1.80), "chrome", -.002, ("gloss",))
+    s.paint(side(poly([(1.12, .401), (1.12, .412), (-1.12, .418), (-1.12, .407)])), "chrome", -.001, ("gloss",))
+    glaze(s)
     # Back of the car, from the top down.
-    s.paint(rear(poly(REAR_WINDOW, .015)), "gloss", .003, PAINT)
-    s.paint(rear(poly(REAR_CLEAR, .02)), "glass_dark", .003, ("gloss",))
     s.paint(rear(poly([(-.24, 1.556), (.24, 1.556), (.24, 1.565), (-.24, 1.565)])), "brake_glow", .003, ("gloss",))
-    s.paint(rear(poly(PILLAR_LAMP)), "lamp_dark", .003, ("paint", "gloss"))
-    s.paint(rear(lambda q: np.maximum(polygon_sdf(q, PILLAR_LAMP) + .004, np.abs((q[:, 1] - 1.239) / .0377 % 1 - .5) * .0377 - .0110)), "tail_glow", .006, ("lamp_dark",))
+    # The spoiler is black underneath, and so are the fins that join it to the pillars.
+    s.paint(lambda p: np.maximum(rear(poly(SPOILER_FIN))(p), p[:, 2] - (roof(p[:, 0]) - .048 * (np.abs(p[:, 1]) / .62) ** 2.6 - .044)), "gloss", .001, PAINT)
+    s.paint(rear(poly(PILLAR_LAMP)), "lamp_dark", .012, ("paint", "gloss"))
     s.paint(rear(poly(STRIP)), "gloss", .012, PAINT)
-    s.paint(rear(poly(TAIL_LAMP, .006), -2.31), "lamp_dark", .003, PAINT)
-    s.paint(rear(line(soften(TAIL_GLOW), .021), -2.30), "tail_glow", .010, ("lamp_dark",))
-    s.paint(rear(line(soften(TAIL_GLOW_INNER), .006), -2.30), "tail_glow", .010, ("lamp_dark",))
-    s.paint(rear(poly(PLATE_RECESS, .012)), "satin", .018, PAINT)
-    s.paint(rear(poly(REFLECTOR, .006)), "reflector", .004, PAINT)
-    s.paint(rear(lambda q: np.abs(q[:, 1] - .435 - .035 * np.clip((q[:, 0] - .45) / .4, 0, 1) ** 2) - .010, -2.05), "gloss", .012, ("satin",))
+    s.paint(rear(poly(TAIL_LAMP, .006), -2.31), "lamp_dark", .026, PAINT)
+    s.paint(rear(poly(PLATE_RECESS, .012)), "gloss", .018, PAINT)
+    s.paint(rear(poly(REFLECTOR, .006)), "gloss", .004, PAINT)
+    s.paint(rear(poly(REFLECTOR_RED)), "reflector", .006, ("gloss",))
+    s.paint(rear(lambda q: np.abs(q[:, 1] - .441 - .030 * np.clip((q[:, 0] - .45) / .4, 0, 1) ** 2) - .0025, -2.05), "gap", .010, ("gloss",))
+    # Parking sensors.
+    s.groove(lambda p: np.maximum(np.hypot(p[:, 0] + 2.02, p[:, 2] - .610) - .0115, .7 - p[:, 1]), .0022, "gap", .003, PAINT)
     # Front of the car.
-    s.paint(headlamp(poly(HEADLAMP, .008)), "lamp_dark", .004, PAINT)
+    s.paint(headlamp(poly(HEADLAMP, .008)), "lamp_dark", .020, PAINT)
     s.paint(headlamp(lambda q: np.maximum(line(HEAD_GLOW, .022)(q), -stripes(q, 0, .045, .005))), "head_glow", .010, ("lamp_dark",))
     s.paint(headlamp(lambda q: np.maximum(polygon_sdf(q, [(.790, .838), (.862, .838), (.902, .965), (.838, .955)]), .0045 - np.abs((q[:, 1] / .027 + .5) % 1 - .5) * .027)), "head_glow", .010, ("lamp_dark",))
-    s.paint(front(poly(RUNNING_LIGHT, .012), 1.98), "lamp_dark", .008, PAINT)
+    s.paint(front(poly(RUNNING_LIGHT, .012), 1.98), "lamp_dark", .020, PAINT)
     s.paint(front(lambda q: np.maximum(polygon_sdf(q, RUNNING_LIGHT, .012) + .014, stripes(q, 1, .026, .019)), 1.98), "head_glow", .012, ("lamp_dark",))
     s.paint(front(poly(GRILLE, .012)), "gloss", .022, ("paint", "trim"))
     s.paint(front(lambda q: np.maximum(polygon_sdf(q, GRILLE, .012) + .025, np.maximum(stripes(q, 1, .042, .028), q[:, 1] - .52))), "trim", .05, ("gloss",))

@@ -2,15 +2,58 @@ import * as THREE from 'three/webgpu';
 import { float, mix, mx_noise_float, normalView, positionGeometry, positionViewDirection, pmremTexture, uniform, uv, vec2, vec3 } from 'three/tsl';
 import { dequantised } from '../render/geometry';
 import type { Assets } from '../assets';
-import { DETAIL_LAYER } from '../render/layers';
+import { DETAIL_LAYER, SHADOW_LAYER } from '../render/layers';
 import type { CarSpec } from './spec';
 import type { Vehicle } from './vehicle';
 
-const CASTS_SHADOW = new Set(['paint', 'gloss', 'satin', 'tyre', 'rim_black']);
-
 /** Lamp brightness when just lit, and when braking. */
-const TAIL_LEVEL = 0.2;
-const BRAKE_LEVEL = 1.5;
+const TAIL_LEVEL = 0.55;
+const BRAKE_LEVEL = 2.6;
+const FLASHES_PER_SECOND = 1.45;
+/** Seconds that the hazard lights stay on after a crash or an emergency stop. */
+const HAZARD_TIME = 5;
+
+const BLADES = 9;
+/** How far a wheel may turn between frames, in radians, before its blades are drawn as a smear. Beyond this they'd seem to jump. */
+const SMEAR_FROM = 0.13;
+
+type Glow = ReturnType<typeof uniform<'float', number>>;
+type Float = THREE.Node<'float'>;
+type Vec2 = THREE.Node<'vec2'>;
+
+/** How brightly each kind of lamp is lit. */
+interface Lamps {
+  readonly tail: Glow;
+  /** 0 to 1. */
+  readonly brake: Glow;
+  readonly reverse: Glow;
+  readonly left: Glow;
+  readonly right: Glow;
+}
+
+/** Coverage of a line of half-width `half` at distance `d`, that fades instead of breaking up when it's thinner than a pixel. */
+const thin = (d: Float, half: number): Float => {
+  const pixel = d.fwidth().max(1e-5);
+  const soft = pixel.max(half);
+  return d.abs().smoothstep(soft.mul(0.5), soft.mul(1.5)).oneMinus().mul(float(half).div(soft).min(1));
+};
+
+const fromSegment = (p: Vec2, [ax, ay]: readonly [number, number], [bx, by]: readonly [number, number]): Float => {
+  const [dx, dy] = [bx - ax, by - ay];
+  const from = p.sub(vec2(ax, ay));
+  const along = from.dot(vec2(dx, dy)).div(dx * dx + dy * dy).clamp(0, 1);
+  return from.sub(vec2(dx, dy).mul(along)).length();
+};
+
+/** Distance out from the centre line and height, which left and right share. */
+const across = vec2(positionGeometry.z.abs(), positionGeometry.y);
+const behind = positionGeometry.x.lessThan(0).select(1, 0);
+
+/** Distance from the tail lamps' main light guide, seen from behind. */
+const fromGuide = (): Float => {
+  const path = [[0.643, 1.165], [0.748, 1.159], [0.772, 0.927], [0.46, 0.932]] as const;
+  return fromSegment(across, path[0], path[1]).min(fromSegment(across, path[1], path[2])).min(fromSegment(across, path[2], path[3]));
+};
 
 /** Sipes and shoulder blocks round the tread, and a faint band of lettering on the sidewalls. */
 function tread<M extends THREE.MeshPhysicalNodeMaterial>(m: M): M {
@@ -26,9 +69,7 @@ function tread<M extends THREE.MeshPhysicalNodeMaterial>(m: M): M {
   return m;
 }
 
-type Glow = ReturnType<typeof uniform<'float', number>>;
-
-function materials(environment: THREE.Texture, brake: Glow): Record<string, THREE.Material> {
+function materials(environment: THREE.Texture, lamps: Lamps, smear: Glow): Record<string, THREE.Material> {
   const reflections = pmremTexture(environment);
   const make = (options: THREE.MeshPhysicalNodeMaterialParameters) => {
     const m = new THREE.MeshPhysicalNodeMaterial(options);
@@ -43,23 +84,97 @@ function materials(environment: THREE.Texture, brake: Glow): Record<string, THRE
   const flake = mx_noise_float(positionGeometry.mul(700)).mul(0.14).add(1);
   paint.colorNode = mix(vec3(0.007, 0.014, 0.034), vec3(0.027, 0.052, 0.112), facing.pow(1.6)).mul(flake);
 
+  // Hard braking throws a little red on to the paint round the lamps.
+  const lampLight = across.sub(vec2(0.7, 1.0)).length().div(0.26).pow(2).add(1).reciprocal();
+  paint.emissiveNode = vec3(0.035, 0.0006, 0.0012).mul(lampLight).mul(lamps.brake).mul(positionGeometry.x.smoothstep(-2.2, -2.45));
+
   const gloss = make({ color: 0x050506, roughness: 0.07, clearcoat: 1, clearcoatRoughness: 0.02 });
-  const glass = (opacity: number) => make({ color: 0x07090a, roughness: 0.03, metalness: 0, transparent: true, opacity, specularIntensity: 1, ior: 1.52 });
-  const lamp = (r: number, g: number, b: number, glow: THREE.Node<'float'> | number) => {
-    const m = make({ color: new THREE.Color(r * 0.5, g * 0.5, b * 0.5), roughness: 0.25, clearcoat: 1 });
-    m.emissiveNode = vec3(r, g, b).mul(typeof glow === 'number' ? float(glow) : glow);
+  /** Clear or tinted, with reflections that stay at full strength however clear it is. */
+  const glass = (opacity: Float | number, colour = 0x030404) => {
+    const m = make({ color: colour, roughness: 0.02, transparent: true, ior: 1.52, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
+    m.opacityNode = typeof opacity === 'number' ? float(opacity) : opacity;
     return m;
   };
-  const rubber = make({ color: 0x0b0b0c, roughness: 0.78, specularIntensity: 0.45 });
-  return {
-    paint, gloss, glass: glass(0.45), glass_dark: glass(0.78),
-    chrome: plain(0xd4d6da, 0.13, 1), trim: rubber, wiper: rubber, gap: plain(0x020202, 0.95), mirror: plain(0xffffff, 0.02, 1),
-    lining: plain(0x1a1a1b, 0.95), cloth: plain(0x8d8f8c, 0.8), lamp_dark: make({ color: 0x0b0809, roughness: 0.1, clearcoat: 1 }),
-    satin: plain(0x0c0c0d, 0.34), brake_glow: lamp(1, 0, 0, brake.sub(TAIL_LEVEL)),
-    tail_glow: lamp(1, 0, 0, brake), head_glow: lamp(1, 0.97, 0.92, 2.6), reflector: make({ color: 0x5c0406, roughness: 0.15, clearcoat: 1 }),
-    plate_rear: plain(0xe3b51a, 0.4), plate_front: plain(0xe8e8e4, 0.4), plate_text: plain(0x050505, 0.5),
-    tyre: tread(plain(0x171717, 0.82)), rim_black: make({ color: 0x08080a, roughness: 0.2, clearcoat: 1 }), rim_bright: plain(0xc3c6ca, 0.25, 1), disc: plain(0x77787a, 0.4, 1),
+  /** A clear moulding that glows from within: brightest where it's seen face on, and deeper in colour towards its edges. */
+  const lamp = (unlit: number, [r, g, b]: readonly [number, number, number], glow: Float | number) => {
+    const m = make({ color: unlit, roughness: 0.16, clearcoat: 1, clearcoatRoughness: 0.05 });
+    const core = normalView.dot(positionViewDirection).clamp().pow(1.6);
+    m.emissiveNode = mix(vec3(r * 0.35, g * 0.12, b * 0.12), vec3(r, g, b), core).mul(typeof glow === 'number' ? float(glow) : glow);
+    return m;
   };
+  const side = positionGeometry.z.lessThan(0).select(lamps.left, lamps.right);
+  const housing = make({ color: 0x0b0a0b, roughness: 0.32, clearcoat: 0.5, clearcoatRoughness: 0.15 });
+  const ribs = positionGeometry.y.div(0.0042).fract().sub(0.5).abs().smoothstep(0.2, 0.4);
+  housing.colorNode = mix(vec3(0.0035), vec3(0.013, 0.0125, 0.013), ribs);
+  housing.emissiveNode = vec3(1, 0.012, 0.03).mul(fromGuide().div(-0.011).exp()).mul(0.42).mul(lamps.tail).mul(behind);
+
+  const rubber = make({ color: 0x0b0b0c, roughness: 0.78, specularIntensity: 0.45 });
+  const bright = plain(0xc3c6ca, 0.25, 1);
+  return {
+    paint, gloss, glass: glass(0.42), glass_dark: glass(rearWindow()), lens: glass(0.1, 0x020202),
+    chrome: plain(0xd4d6da, 0.13, 1), trim: rubber, wiper: rubber, gap: plain(0x020202, 0.95), mirror: mirrorGlass(plain(0xffffff, 0.02, 1)),
+    lining: plain(0x2b2b2c, 0.95), cloth: plain(0x8d8f8c, 0.8), lamp_dark: housing, satin: plain(0x0c0c0d, 0.34),
+    tail_glow: lamp(0x2a0205, [1, 0.018, 0.05], lamps.tail), brake_glow: lamp(0x1c0c0d, [1, 0.018, 0.05], lamps.brake.mul(BRAKE_LEVEL)),
+    indicator: lamp(0x3a3836, [1, 0.3, 0.012], side.mul(5)), reverse: lamp(0x55575a, [1, 0.98, 0.93], lamps.reverse.mul(5)),
+    head_glow: lamp(0x9a9c9e, [1, 0.97, 0.92], 2.6), reflector: make({ color: 0x5c0406, roughness: 0.15, clearcoat: 1 }),
+    shadow: new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide }),
+    screen: screens(make({ color: 0x050607, roughness: 0.12 })),
+    plate_rear: plain(0xe3b51a, 0.4), plate_front: plain(0xe8e8e4, 0.4), plate_text: plain(0x050505, 0.5),
+    tyre: tread(plain(0x171717, 0.82)), rim_black: make({ color: 0x08080a, roughness: 0.2, clearcoat: 1 }), rim_bright: bright, blade: bright, rim_blur: smeared(make({ transparent: true }), smear),
+    disc: plain(0x77787a, 0.4, 1),
+  };
+}
+
+/** Opacity of the privacy glass. The back window also has heating lines, and dots where its black border fades out. */
+function rearWindow(): Float {
+  const [y, up] = [across.x, across.y];
+  const floor = y.smoothstep(0.1, 0.2).oneMinus().mul(0.04).add(1.265);
+  const inside = floor.sub(up).max(up.sub(1.472)).max(y.sub(up.sub(1.334).mul(-0.17).add(0.494)));
+  const pitch = 0.0085;
+  const cell = vec2(y, up).div(pitch);
+  const spot = cell.sub(cell.floor()).sub(0.5).length().mul(pitch);
+  const size = inside.div(0.026).add(1).clamp(0, 1).mul(0.0052);
+  const blur = across.fwidth().length().max(0.0004);
+  const dots = spot.sub(size).div(blur).add(0.5).clamp().oneMinus().mul(inside.greaterThan(-0.026).select(1, 0));
+  const lines = thin(up.div(0.0182).fract().sub(0.5).mul(0.0182), 0.0006).mul(inside.lessThan(-0.012).select(0.75, 0));
+  const back = mix(float(0.62), float(1), dots.max(lines));
+  return positionGeometry.x.lessThan(-2.1).select(back, float(0.8));
+}
+
+/** Door mirrors show the flank of the car itself along their inner edge, which the live reflections leave out. */
+function mirrorGlass<M extends THREE.MeshPhysicalNodeMaterial>(m: M): M {
+  const flank = across.x.sub(across.y.sub(1.25).mul(0.35)).smoothstep(0.975, 0.985);
+  m.colorNode = mix(vec3(0.05, 0.075, 0.13), vec3(0.62, 0.65, 0.68), flank);
+  return m;
+}
+
+/** Dim rows of icons. */
+function screens<M extends THREE.MeshPhysicalNodeMaterial>(m: M): M {
+  const at = vec2(positionGeometry.z, positionGeometry.y).div(0.042);
+  const icon = at.sub(at.floor()).sub(0.5).length().smoothstep(0.26, 0.2);
+  const tint = mx_noise_float(vec3(at.floor(), 3)).mul(0.5).add(0.5);
+  m.emissiveNode = vec3(0.012, 0.016, 0.024).add(mix(vec3(0.1, 0.3, 0.6), vec3(0.5, 0.45, 0.4), tint).mul(icon).mul(0.35));
+  return m;
+}
+
+/** The blades spread over the angle that they turn through in a frame, as a camera's shutter would record them. */
+function smeared<M extends THREE.MeshPhysicalNodeMaterial>(m: M, smear: Glow): M {
+  const at = positionGeometry.xy;
+  const radius = at.length();
+  const pitch = (2 * Math.PI) / BLADES;
+  // Each blade lies between these distances from its own radius; the inner end is cut at an angle.
+  const from = float(-0.033);
+  const to = mix(float(0.031), radius.sub(0.146).mul(1.035).add(0.031).max(-0.033), radius.lessThan(0.146).select(1, 0));
+  const start = from.div(radius).atan();
+  const wide = to.div(radius).atan().sub(start).max(0);
+  const angle = at.x.atan(at.y).sub(start).add(pitch * BLADES);
+  const covered = (a: Float) => a.div(pitch).floor().mul(wide).add(a.mod(pitch).min(wide));
+  const share = covered(angle.add(smear.mul(0.5))).sub(covered(angle.sub(smear.mul(0.5)))).div(smear.max(0.01)).clamp();
+  m.colorNode = mix(vec3(0.004), vec3(0.52, 0.54, 0.57), share);
+  m.metalnessNode = share;
+  m.roughnessNode = mix(float(0.35), float(0.25), share);
+  m.opacityNode = share.oneMinus().mul(smear.smoothstep(0.1, 0.6).mul(0.85).oneMinus()).oneMinus();
+  return m;
 }
 
 /** The visible car, posed from the physics each frame. */
@@ -67,13 +182,36 @@ export class CarModel {
   readonly root = new THREE.Group();
   private readonly body = new THREE.Group();
   private readonly wheels: { steer: THREE.Group; spin: THREE.Object3D; index: number }[] = [];
+  private readonly blades: THREE.Object3D[] = [];
+  private readonly blurs: THREE.Object3D[] = [];
   private readonly shade: THREE.Mesh;
-  private readonly brake = uniform(TAIL_LEVEL);
+  private readonly spill: THREE.Mesh;
+  private readonly lamps: Lamps = { tail: uniform(TAIL_LEVEL), brake: uniform(0), reverse: uniform(0), left: uniform(0), right: uniform(0) };
+  private readonly smear = uniform(0);
+  private readonly turning = { side: 0, since: 0 };
+  private hazardsUntil = 0;
+  private lastSpeed = 0;
 
   private constructor(private readonly spec: CarSpec) {
     this.shade = CarModel.underside(spec);
+    this.spill = this.brakeSpill();
+    this.shade.add(this.spill);
     this.root.add(this.body, this.shade);
     this.shade.layers.set(DETAIL_LAYER);
+    this.spill.layers.set(DETAIL_LAYER);
+  }
+
+  /** Red light on the road behind when braking hard. */
+  private brakeSpill(): THREE.Mesh {
+    const [length, width] = [2.6, 3.4];
+    const material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5 });
+    const at = uv().sub(vec2(0.92, 0.5)).mul(vec2(length, width));
+    const lampAt = (z: number) => at.sub(vec2(0, z)).length().div(0.62).pow(2).add(1).pow(-2);
+    const edge = uv().sub(0.5).abs().mul(2).oneMinus().smoothstep(0, 0.3);
+    material.colorNode = vec3(0.05, 0.0012, 0.002).mul(lampAt(0.68).add(lampAt(-0.68))).mul(edge.x.mul(edge.y)).mul(this.lamps.brake);
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(length, width).rotateX(-Math.PI / 2), material);
+    mesh.position.set(-2.62 - length * 0.38, 0.002, 0);
+    return mesh;
   }
 
   /** The sky is hidden from the road under the car, which the live shadows (sunlight only) don't show. */
@@ -93,7 +231,7 @@ export class CarModel {
     const { scene } = await assets.model(file);
     scene.updateMatrixWorld(true);
     const car = new CarModel(spec);
-    const library = materials(environment, car.brake);
+    const library = materials(environment, car.lamps, car.smear);
     /** One part of the model at its real size, so that materials can work in metres. */
     const part = (name: string): THREE.Group => {
       const node = scene.getObjectByName(name);
@@ -105,25 +243,42 @@ export class CarModel {
         const material = library[surface];
         if (!material) throw new Error(`No material for "${surface}" in ${file}`);
         const mesh = new THREE.Mesh(dequantised(o.geometry as THREE.BufferGeometry, o.matrixWorld), material);
-        material.shadowSide = THREE.DoubleSide;
-        mesh.castShadow = CASTS_SHADOW.has(surface);
         mesh.receiveShadow = true;
+        mesh.name = surface;
         group.add(mesh);
       });
       return group;
     };
     const body = part('body');
     const wheel = part('wheel');
+    wheel.add(part('wheel_blur'));
+    const hub = part('hub');
     // The model's origin is mid-wheelbase; the physics works from the centre of mass.
     body.position.x = spec.cgToFront - spec.wheelbase / 2;
     car.body.add(body);
+    // One low-detail part casts the whole car's shadow, and only the shadow maps draw it.
+    const caster = part('shadow');
+    caster.position.copy(body.position);
+    caster.traverse((o) => {
+      o.layers.set(SHADOW_LAYER);
+      o.castShadow = true;
+      o.receiveShadow = false;
+    });
+    car.body.add(caster);
     for (let index = 0; index < 4; index++) {
       const steer = new THREE.Group();
       const spin = wheel.clone();
       const holder = new THREE.Group();
       holder.rotation.y = index % 2 === 0 ? 0 : Math.PI;
       holder.add(spin);
-      steer.add(holder);
+      const still = hub.clone();
+      still.scale.z = index % 2 === 0 ? 1 : -1;
+      steer.add(holder, still);
+      for (const [name, list] of [['blade', car.blades], ['rim_blur', car.blurs]] as const) {
+        const found = spin.getObjectByName(name);
+        if (!found) throw new Error(`${file}'s wheel has no ${name}`);
+        list.push(found);
+      }
       car.root.add(steer);
       car.wheels.push({ steer, spin, index });
     }
@@ -139,7 +294,11 @@ export class CarModel {
     const [fl, fr, rl, rr] = vehicle.wheels.map((w, i) => w.travel + (i < 2 ? spec.cgToFront : spec.cgToFront - spec.wheelbase) * vehicle.pitch + ((i % 2 === 0 ? 1 : -1) * spec.track * vehicle.roll) / 2) as [number, number, number, number];
     this.shade.position.y = (fl + fr + rl + rr) / 4 + 0.02;
     this.shade.rotation.set((fl + rl - fr - rr) / 2 / spec.track, 0, (fl + fr - rl - rr) / 2 / spec.wheelbase);
-    this.brake.value += ((braking ? BRAKE_LEVEL : TAIL_LEVEL) - this.brake.value) * 0.35;
+    this.light(vehicle, braking);
+    this.smear.value = Math.min(vehicle.speed / spec.wheelRadius / 60, 2 * Math.PI);
+    const smearing = this.smear.value > SMEAR_FROM;
+    for (const blade of this.blades) blade.visible = !smearing;
+    for (const blur of this.blurs) blur.visible = smearing;
     for (const { steer, spin, index } of this.wheels) {
       const front = index < 2;
       const side = index % 2 === 0 ? 1 : -1;
@@ -151,5 +310,28 @@ export class CarModel {
       steer.rotation.y = front ? vehicle.steerAngle : 0;
       spin.rotation.z = -side * wheel.spin;
     }
+  }
+
+  /** Lamps follow the driving: indicators for slow, tight turns, and hazard lights after a crash or an emergency stop. */
+  private light(vehicle: Vehicle, braking: boolean): void {
+    const { lamps, turning } = this;
+    const now = performance.now() / 1000;
+    const ease = (lamp: Glow, target: number, rate: number) => (lamp.value += (target - lamp.value) * rate);
+    ease(lamps.brake, braking ? 1 : 0, 0.4);
+    lamps.tail.value = TAIL_LEVEL + (BRAKE_LEVEL - TAIL_LEVEL) * lamps.brake.value;
+    this.spill.visible = lamps.brake.value > 0.02;
+    ease(lamps.reverse, vehicle.reversing ? 1 : 0, 0.4);
+
+    const crashed = Math.abs(vehicle.speed - this.lastSpeed) > 3;
+    this.lastSpeed = vehicle.speed;
+    if (crashed || (braking && vehicle.accel < -8 && vehicle.speed > 15)) this.hazardsUntil = now + HAZARD_TIME;
+    const side = vehicle.speed > 0.8 && vehicle.speed < 11 && !vehicle.reversing && Math.abs(vehicle.steerAngle) > 0.13 ? Math.sign(vehicle.steerAngle) : 0;
+    if (side !== 0 && side !== turning.side) Object.assign(turning, { side, since: now });
+    else if (side !== 0) turning.since = Math.max(turning.since, now - 0.6);
+    else if (now - turning.since > 1.2) turning.side = 0;
+    const lit = (now * FLASHES_PER_SECOND) % 1 < 0.5;
+    const hazards = now < this.hazardsUntil;
+    ease(lamps.left, lit && (hazards || turning.side > 0) ? 1 : 0, 0.45);
+    ease(lamps.right, lit && (hazards || turning.side < 0) ? 1 : 0, 0.45);
   }
 }
