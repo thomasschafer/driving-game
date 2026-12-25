@@ -1,7 +1,8 @@
 import type { Box, MovingObstacle } from '../car/obstacle';
 import type { Player } from '../traffic/simulation';
 import type { Ground } from '../world/ground';
-import type { Outfit, PavementLane, PeopleData, Person, TreeTrunk } from './types';
+import type { LaneMeasure, Places } from './places';
+import type { ChatPair, Outfit, PeopleData, Person, StandSpot } from './types';
 
 /** Pedestrian body radius for personal space and wall-like car collision when trapped. */
 export const PERSON_RADIUS = 0.30;
@@ -14,7 +15,6 @@ const KERB_PROBE = 0.24;
 /** Distance from a car's outline at which a pedestrian starts stepping back. */
 const CAR_ALERT_GAP = 2.4;
 const DODGE_SPEED = 2.15;
-const TREE_BUCKET = 12;
 
 /** Where the player is looking from, and which way (anticlockwise from east). */
 export interface Viewer {
@@ -87,23 +87,16 @@ const SHOES: readonly (readonly [number, number, number])[] = [
   [0.16, 0.16, 0.15], // grey trainers
 ];
 
-interface LaneMeasure {
-  readonly lane: PavementLane;
-  readonly cumLen: readonly number[];
-  readonly totalLength: number;
-  readonly midX: number;
-  readonly midY: number;
-  readonly radius: number;
-}
-
 interface InternalPerson extends Person {
-  laneIndex: number;
+  /** The lane a walker keeps to. */
+  readonly lane: LaneMeasure | undefined;
   laneS: number;
   laneDir: 1 | -1;
   homeX: number;
   homeY: number;
   homeHeading: number;
-  spotKey: string | null;
+  /** The spot that someone standing has taken. */
+  readonly spot: StandSpot | ChatPair | undefined;
   dodgeHold: number;
 }
 
@@ -113,27 +106,19 @@ interface InternalPerson extends Person {
  */
 export class Crowd {
   private readonly items: InternalPerson[] = [];
-  private readonly lanes: readonly LaneMeasure[];
-  private readonly treeBuckets = new Map<number, TreeTrunk[]>();
-  private readonly takenSpots = new Set<string>();
+  private readonly takenSpots = new Set<StandSpot | ChatPair>();
   private readonly obstaclePool: ImmovablePerson[] = [];
   private nextId = 1;
   private spawnTimer = 0;
 
   constructor(
     readonly data: PeopleData,
+    private readonly places: Places,
     private readonly ground: Ground,
     private readonly options: PeopleOptions,
     focus: { readonly x: number; readonly y: number },
   ) {
     if (!data.characters.length) throw new Error('people.json has no characters');
-    this.lanes = data.places.lanes.map(measureLane);
-    for (const tree of data.places.trees) {
-      const key = bucketKey(Math.floor(tree[0] / TREE_BUCKET), Math.floor(tree[1] / TREE_BUCKET));
-      const list = this.treeBuckets.get(key);
-      if (list) list.push(tree);
-      else this.treeBuckets.set(key, [tree]);
-    }
     this.populate(focus.x, focus.y, (x, y) => Math.hypot(x - focus.x, y - focus.y) >= 5);
   }
 
@@ -233,8 +218,8 @@ export class Crowd {
         desiredHeading = Math.atan2(player.y - p.y, player.x - p.x);
       } else {
         p.dodging = false;
-        if (p.activity === 'walk') {
-          const lane = this.lanes[p.laneIndex]!;
+        if (p.lane) {
+          const { lane } = p;
           p.laneS += p.laneDir * p.walkSpeed * dt;
           if (p.laneS >= lane.totalLength - 0.6) {
             p.laneS = lane.totalLength - 0.6;
@@ -474,7 +459,7 @@ export class Crowd {
       fx += (dx / dist) * s;
       fy += (dy / dist) * s;
     }
-    for (const [tx, ty, tr] of this.treesNear(x, y)) {
+    for (const [tx, ty, tr] of this.places.treesNear(x, y)) {
       const dx = x - tx;
       const dy = y - ty;
       const dist = Math.hypot(dx, dy);
@@ -493,7 +478,7 @@ export class Crowd {
       const [, , dist] = segmentDelta(x, y, x1, y1, x2, y2);
       if (dist < gap) gap = dist;
     }
-    for (const [tx, ty, tr] of this.treesNear(x, y)) {
+    for (const [tx, ty, tr] of this.places.treesNear(x, y)) {
       const dist = Math.hypot(x - tx, y - ty) - tr;
       if (dist < gap) gap = dist;
     }
@@ -517,7 +502,7 @@ export class Crowd {
         cy += (dy / dist) * push;
       }
     }
-    for (const [tx, ty, tr] of this.treesNear(cx, cy)) {
+    for (const [tx, ty, tr] of this.places.treesNear(cx, cy)) {
       const dx = cx - tx;
       const dy = cy - ty;
       const dist = Math.hypot(dx, dy);
@@ -556,25 +541,12 @@ export class Crowd {
     return false;
   }
 
-  private treesNear(x: number, y: number): TreeTrunk[] {
-    const ci = Math.floor(x / TREE_BUCKET);
-    const cj = Math.floor(y / TREE_BUCKET);
-    const out: TreeTrunk[] = [];
-    for (let i = ci - 1; i <= ci + 1; i++) {
-      for (let j = cj - 1; j <= cj + 1; j++) {
-        const list = this.treeBuckets.get(bucketKey(i, j));
-        if (list) for (const t of list) out.push(t);
-      }
-    }
-    return out;
-  }
-
   private pruneAndPopulate(viewer: Viewer, player: Player): void {
     const removeR = this.options.range + 18;
     for (let i = this.items.length - 1; i >= 0; i--) {
       const p = this.items[i]!;
       if (Math.hypot(p.x - viewer.x, p.y - viewer.y) > removeR) {
-        if (p.spotKey) this.takenSpots.delete(p.spotKey);
+        if (p.spot) this.takenSpots.delete(p.spot);
         this.items.splice(i, 1);
       }
     }
@@ -590,14 +562,13 @@ export class Crowd {
     const range = this.options.range;
 
     // Collect lanes within range and measure total density-weighted length to scale target crowd size.
-    const nearLanes: { index: number; m: LaneMeasure; weight: number }[] = [];
+    const nearLanes: { m: LaneMeasure; weight: number }[] = [];
     let totalWeightedLen = 0;
     let maxDensity = 0;
-    for (let i = 0; i < this.lanes.length; i++) {
-      const m = this.lanes[i]!;
+    for (const m of this.places.lanes) {
       if (Math.hypot(m.midX - fx, m.midY - fy) > range + m.radius) continue;
       const w = m.totalLength * m.lane.density;
-      nearLanes.push({ index: i, m, weight: w });
+      nearLanes.push({ m, weight: w });
       totalWeightedLen += w;
       if (m.lane.density > maxDensity) maxDensity = m.lane.density;
     }
@@ -614,32 +585,28 @@ export class Crowd {
 
     // 1. Place talking pairs first in busy town stretches.
     if (currentStanders + 1 < desiredStanders) {
-      const chats = this.data.places.chats
-        .map((c, idx) => ({ c, key: `chat:${idx}`, d: Math.hypot(c.a[0] - fx, c.a[1] - fy) }))
-        .filter((e) => allowed(e.c.a[0], e.c.a[1]) && allowed(e.c.b[0], e.c.b[1]) && e.d <= range - 4 && !this.takenSpots.has(e.key));
+      const chats = this.places.chats.filter((c) => allowed(c.a[0], c.a[1]) && allowed(c.b[0], c.b[1]) && Math.hypot(c.a[0] - fx, c.a[1] - fy) <= range - 4 && !this.takenSpots.has(c));
       shuffle(chats, this.options.random);
-      for (const { c, key } of chats) {
+      for (const c of chats) {
         if (currentStanders + 2 > desiredStanders || this.items.length + 2 > targetCount) break;
         if (this.options.random() > 0.45) continue;
         if (!this.canSpawnAt(c.a[0], c.a[1], player) || !this.canSpawnAt(c.b[0], c.b[1], player)) continue;
-        this.takenSpots.add(key);
-        this.items.push(this.makePerson('stand', c.a[0], c.a[1], c.a[2], -1, 0, 1, key));
-        this.items.push(this.makePerson('stand', c.b[0], c.b[1], c.b[2], -1, 0, 1, key));
+        this.takenSpots.add(c);
+        this.items.push(this.makePerson('stand', c.a[0], c.a[1], c.a[2], { spot: c }));
+        this.items.push(this.makePerson('stand', c.b[0], c.b[1], c.b[2], { spot: c }));
         currentStanders += 2;
       }
     }
 
     // 2. Place shop-window browsers and bus-stop waiters.
     if (currentStanders < desiredStanders) {
-      const spots = this.data.places.spots
-        .map((s, idx) => ({ s, key: `spot:${idx}`, d: Math.hypot(s.x - fx, s.y - fy) }))
-        .filter((e) => allowed(e.s.x, e.s.y) && e.d <= range - 4 && !this.takenSpots.has(e.key));
+      const spots = this.places.spots.filter((s) => allowed(s.x, s.y) && Math.hypot(s.x - fx, s.y - fy) <= range - 4 && !this.takenSpots.has(s));
       shuffle(spots, this.options.random);
-      for (const { s, key } of spots) {
+      for (const s of spots) {
         if (currentStanders >= desiredStanders || this.items.length >= targetCount) break;
         if (!this.canSpawnAt(s.x, s.y, player)) continue;
-        this.takenSpots.add(key);
-        this.items.push(this.makePerson('stand', s.x, s.y, s.heading, -1, 0, 1, key));
+        this.takenSpots.add(s);
+        this.items.push(this.makePerson('stand', s.x, s.y, s.heading, { spot: s }));
         currentStanders++;
       }
     }
@@ -664,7 +631,7 @@ export class Crowd {
       const dir: 1 | -1 = this.options.random() < 0.5 ? 1 : -1;
       const ahead = sampleLane(chosen.m, Math.max(0, Math.min(chosen.m.totalLength, s + dir * 1.0)));
       const heading = Math.atan2(ahead.y - pt.y, ahead.x - pt.x);
-      this.items.push(this.makePerson('walk', pt.x, pt.y, heading, chosen.index, s, dir, null));
+      this.items.push(this.makePerson('walk', pt.x, pt.y, heading, { lane: chosen.m, laneS: s, laneDir: dir }));
     }
   }
 
@@ -683,10 +650,7 @@ export class Crowd {
     x: number,
     y: number,
     heading: number,
-    laneIndex: number,
-    laneS: number,
-    laneDir: 1 | -1,
-    spotKey: string | null,
+    { lane, laneS = 0, laneDir = 1, spot }: { lane?: LaneMeasure; laneS?: number; laneDir?: 1 | -1; spot?: StandSpot | ChatPair },
   ): InternalPerson {
     const rng = this.options.random;
     const character = Math.floor(rng() * this.data.characters.length);
@@ -713,13 +677,13 @@ export class Crowd {
       idlePhase: rng(),
       walkWeight: activity === 'walk' ? 1 : 0,
       dodging: false,
-      laneIndex,
+      lane,
       laneS,
       laneDir,
       homeX: x,
       homeY: y,
       homeHeading: heading,
-      spotKey,
+      spot,
       dodgeHold: 0,
     };
   }
@@ -760,26 +724,6 @@ function randomOutfit(rng: () => number, dress: boolean): Outfit {
     shoes: jitter(pick(SHOES)),
     skinShift: (rng() - 0.5) * 0.12,
   };
-}
-
-function measureLane(lane: PavementLane): LaneMeasure {
-  const cumLen = [0];
-  let sumX = 0;
-  let sumY = 0;
-  for (let i = 0; i < lane.points.length; i++) {
-    const [x, y] = lane.points[i]!;
-    sumX += x;
-    sumY += y;
-    if (i > 0) {
-      const [px, py] = lane.points[i - 1]!;
-      cumLen.push(cumLen[i - 1]! + Math.hypot(x - px, y - py));
-    }
-  }
-  const midX = sumX / lane.points.length;
-  const midY = sumY / lane.points.length;
-  let radius = 0;
-  for (const [x, y] of lane.points) radius = Math.max(radius, Math.hypot(x - midX, y - midY));
-  return { lane, cumLen, totalLength: cumLen[cumLen.length - 1]!, midX, midY, radius };
 }
 
 function sampleLane(m: LaneMeasure, s: number): { readonly x: number; readonly y: number } {
@@ -856,10 +800,6 @@ function segmentDelta(x: number, y: number, x1: number, y1: number, x2: number, 
 
 function wrapAngle(a: number): number {
   return Math.atan2(Math.sin(a), Math.cos(a));
-}
-
-function bucketKey(i: number, j: number): number {
-  return (i + 32768) * 65536 + (j + 32768);
 }
 
 function shuffle<T>(array: T[], rng: () => number): void {

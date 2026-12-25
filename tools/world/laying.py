@@ -1,0 +1,230 @@
+"""Turning a tile's layout into geometry: roads, pavements, kerbs, water and open ground, all lying on the same triangles."""
+import mapbox_earcut as earcut
+import numpy as np
+import shapely
+from ground import (
+    BANK,
+    CELL,
+    KERB,
+    SETTS_FROM,
+    SETTS_REACH,
+    measured,
+    polylines,
+    walked,
+)
+from kit import Frame, flat_polygon, polygons
+from shapely import STRtree, prepare
+from shapely.geometry import Point, box
+from shapely.ops import substring, unary_union
+from tin import FOLD, twist
+
+LOOKS = {"court": ("asphalt_old", (.46, .66, .52)), "woodland": ("grass", (.52, .40, .24)), "crop": ("grass", (1.12, 1.02, .62)), "rough": ("grass", (.98, .92, .66)), "yard": ("asphalt_old", (.92, .92, .93)), "channel": ("concrete", (.66, .64, .60)), "footway": ("asphalt_old", (.80, .79, .78)), "ballast": ("asphalt_old", (1.05, .88, .72)), "gravel": ("asphalt_old", (1.75, 1.42, 1.02)),
+         "bricks": ("pavers", (.80, .72, .68)), "tarmac": ("asphalt_old", (.55, .55, .56)), "slabs": ("asphalt_old", (1.35, 1.28, 1.15)), "blocks": ("pavers", (.95, .92, .90)), "blocks grey": ("pavers", (.62, .78, .92))}
+
+
+# What grows wild, and how it looks where the ground is too steep to mow: rougher and browner.
+GROWING, STEEP, IVY = ("grass", "woodland", "crop", "rough"), (.56, .58, .42), .81
+
+
+def surfaces(layout):
+    """(shape, material, height above the ground, texture angle, tint) for everything that can be driven over."""
+    lanes, walk = layout.lanes, layout.walk
+    setts = lanes.intersection(substring(layout.town, SETTS_FROM, layout.town.length).buffer(SETTS_REACH, cap_style="flat"))
+    channel = setts.boundary.intersection(lanes.boundary.buffer(.02)).buffer(.30).intersection(setts)
+    # The bricks end square to the kerbs: straight across the street at one end, and in an arc round the junction at the other.
+    brick = walk.intersection(layout.shops(16))
+    # An island is paved in one material all over.
+    central = layout.town.buffer(60)
+    slabs = walk.difference(brick).intersection(unary_union([central, *(i for i in polygons(layout.islands) if i.intersects(central))]))
+    course = brick.intersection(slabs.buffer(.22))
+    beds, scraps = layout.beds()
+    slopes = layout.slopes()
+    level = walk.difference(brick).difference(slabs)
+    out = [(setts.difference(channel), "setts", 0, .14), (channel, "channel", 0, .14), (lanes.difference(setts), "asphalt", 0, 0),
+           (brick.difference(course), "bricks", KERB, .14), (course, "channel", KERB, .14), (slabs, "paving", KERB, .14), (level.difference(unary_union(slopes).buffer(.001)), "footway", KERB, 0),
+           (layout.yard.difference(unary_union([d[0] for d in layout.drives])), "yard", 0, 0), (scraps, "tarmac", .008, 0)]
+    # What grows on the open ground.
+    left = unary_union(polygons(beds))
+    for zone, name in ((layout.courts, "court"), (layout.woods, "woodland"), (layout.crops, "crop"), (layout.rough, "rough")):
+        part = unary_union(polygons(left.intersection(zone)))
+        out.append((part, name, 0, 0))
+        left = unary_union(polygons(left.difference(part)))
+    out.append((left, "grass", 0, 0))
+    out += [(piece.intersection(level.intersection(box(*piece.bounds))), "footway", layout.pavement, 0) for piece in slopes]
+    open_ = unary_union([layout.gardens, layout.yard])
+    return out + [(shape.intersection(open_.intersection(box(*shape.bounds))), material, .008, angle) for shape, material, angle in layout.drives if not shape.is_empty]
+
+
+def squares(bounds, step):
+    x0, y0, x1, y1 = bounds
+    for x in np.arange(np.floor(x0 / step) * step, x1, step):
+        for y in np.arange(np.floor(y0 / step) * step, y1, step):
+            yield box(x, y, x + step, y + step)
+
+
+class Draped:
+    """Lays flat shapes on the ground's own triangles, so that whatever lies on them is exactly as high as they are."""
+
+    def __init__(self, surface, triangles):
+        """`triangles` is (n, 3, 2), in metres."""
+        self.surface = surface
+        self.triangles = self.bent(triangles)
+        self.shapes = shapely.polygons(self.triangles)
+        self.tree = STRtree(self.shapes)
+
+    def bent(self, triangles):
+        """
+        The game works out heights inside a cell from all four of its corners, and two flat triangles only match that where the cell
+        isn't twisted. Cells twisted by more than FOLD are cut into smaller squares.
+        """
+        folds = twist(self.surface.z)
+        edges = np.linalg.norm(triangles - np.roll(triangles, -1, 1), axis=2).max(1)
+        middle = triangles.mean(1)
+        c, r = ((middle[:, 0] - self.surface.x0) // CELL).astype(int), ((middle[:, 1] - self.surface.y0) // CELL).astype(int)
+        odd = (edges < CELL * 1.5) & (folds[r, c] > FOLD)
+        out = [triangles[~odd]]
+        for k in np.flatnonzero(odd):
+            n = min(max(int(np.ceil(np.sqrt(folds[r[k], c[k]] / (FOLD * 1.5)))), 2), 5)
+            a, b, d = triangles[k]
+            grid = {(i, j): a + (b - a) * i / n + (d - a) * j / n for i in range(n + 1) for j in range(n + 1 - i)}
+            out.append(np.array([t for i in range(n) for j in range(n - i) for t in ([grid[i, j], grid[i + 1, j], grid[i, j + 1]], *([[grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]]] if i + j < n - 1 else ()))]))
+        return np.concatenate(out)
+
+    def lay(self, batch, material, shape, raised, tint=(1, 1, 1), angle=0.0, growing=False, lanes=None):
+        if shape.is_empty:
+            return
+        prepare(shape)
+        near = self.tree.query(shape, predicate="intersects")
+        whole = shapely.contains_properly(shape, self.shapes[near])
+        corners, index = [self.triangles[near[whole]].reshape(-1, 2)], [np.arange(whole.sum() * 3).reshape(-1, 3)]
+        base = whole.sum() * 3
+        for piece in shapely.intersection(self.shapes[near[~whole]], shape):
+            for g in polygons(piece):
+                if g.area < 1e-4:
+                    continue
+                rings = [shapely.get_coordinates(r)[:-1] for r in (g.exterior, *g.interiors)]
+                c = np.concatenate(rings)
+                t = earcut.triangulate_float64(c, np.cumsum([len(r) for r in rings]).astype("u4")).reshape(-1, 3).astype("i8")
+                a, b, d = c[t[:, 0]], c[t[:, 1]], c[t[:, 2]]
+                turn = (b[:, 0] - a[:, 0]) * (d[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (d[:, 0] - a[:, 0])
+                t[turn < 0] = t[turn < 0][:, [0, 2, 1]]
+                corners.append(c), index.append(t + base)
+                base += len(c)
+        c, t = np.concatenate(corners), np.concatenate(index)
+        if not len(t):
+            return
+        cos, sin = np.cos(angle), np.sin(angle)
+        uv = np.column_stack([c[:, 0] * cos + c[:, 1] * sin, -c[:, 0] * sin + c[:, 1] * cos])
+        normals = self.surface.normals(c)
+        if growing:
+            steep = np.clip((.94 - normals[:, 2]) / .16, 0, 1)[:, None]
+            tint = np.array(tint) * (1 - steep + steep * np.array(STEEP))
+            # Ivy covers the steepest banks beside the lanes.
+            ivy = self.surface.normals(c[t].mean(1))[:, 2] < IVY
+            ivy[ivy] = shapely.dwithin(shapely.points(c[t[ivy]].mean(1)), lanes, 7.0)
+            if ivy.any():
+                used, own = np.unique(t[ivy], return_inverse=True)
+                shade = .62 + .3 * np.random.default_rng(int(abs(c[used[0]] @ [97, 389]))).random((len(used), 1))
+                batch.add("hedge", np.column_stack([c[used], self.surface(c[used])]), normals[used], uv[used] * .8, own.reshape(-1, 3), np.array([.86, 1.0, .72]) * shade)
+                t = t[~ivy]
+            if not len(t):
+                return
+        batch.add(material, np.column_stack([c, self.surface(c) + (raised(c) if callable(raised) else raised)]), normals, uv, t, tint)
+
+
+def lay(batch, layout, surface, triangles, tile):
+    """Turn the layout into geometry. Only the tile itself gets the real surfaces; its surroundings get what the light needs."""
+    draped = Draped(surface, triangles)
+    dry = unary_union([layout.water, layout.ballast])
+    for shape, name, up, angle in surfaces(layout):
+        material, tint = LOOKS.get(name, (name, (1, 1, 1)))
+        for part in polygons(unary_union(polygons(shape.intersection(tile))).difference(dry) if name in (*GROWING, "yard") else shape.intersection(tile)):
+            draped.lay(batch, material, part, up, tint, angle, name in GROWING, layout.lanes)
+    under = lambda p: surface.low(p)
+    for shape, material, lift, tint in ((layout.water, "under", 0, (1, 1, 1)), (layout.ballast.difference(layout.water), "asphalt_old", .06, LOOKS["ballast"][1])):
+        for cell in squares(tile.bounds, 4.0):
+            flat_polygon(batch, material, shape.intersection(cell), lambda p: under(p) + lift, tint)
+    for cell in squares(tile.bounds, 16.0):
+        flat_polygon(batch, "water", layout.water.buffer(.6).difference(layout.solid).intersection(cell).intersection(tile), surface.water)
+    skirts(batch, layout, surface, tile)
+    around = layout.region.difference(tile.buffer(.5))
+    batch.owned = False
+    for cell in squares(layout.region.bounds, 12.0):
+        flat_polygon(batch, "around", cell.intersection(around).difference(layout.water), surface)
+    batch.owned = None
+    kerbs(batch, layout, surface)
+    edging(batch, layout, surface)
+    rails = []
+    for bridge in surface.bridges:
+        rails += bridge.build(batch, KERB, layout.lanes)
+    return rails
+
+
+def skirts(batch, layout, surface, tile):
+    """Walls that hold the ground up beside bridges, where it stops short of the river or the railway below."""
+    if layout.decks.is_empty:
+        return
+    edge = unary_union([layout.water, layout.ballast]).boundary.intersection(layout.decks.buffer(BANK + 1)).intersection(tile)
+    for path in polylines(edge):
+        pts = shapely.get_coordinates(path.segmentize(2))
+        top, foot = surface(pts), surface.low(pts)
+        for p, q, a, b, c, d in zip(pts[:-1], pts[1:], top[:-1], top[1:], foot[:-1], foot[1:]):
+            wide = float(np.linalg.norm(q - p))
+            if wide < .02 or max(a - c, b - d) < .12:
+                continue
+            for x, y, xt, yt, xf, yf in ((p, q, a, b, c, d), (q, p, b, a, d, c)):
+                f = Frame(batch, x, y - x, xf)
+                f.quad("stone", [(0, -.3, 0), (wide, yf - xf - .3, 0), (wide, yt - xf + .02, 0), (0, xt - xf + .02, 0)], (.80, .76, .68), [(0, -.3), (wide, yf - xf - .3), (wide, yt - xf), (0, xt - xf)])
+
+
+def kerbs(batch, layout, height):
+    """A stone strip along every edge between road and pavement."""
+    lanes = layout.lanes
+    prepare(lanes)
+    edge = lanes.boundary.intersection(layout.walk.buffer(.05)).difference(layout.region.boundary.buffer(.05))
+    main = layout.driven.buffer(14)
+    prepare(main)
+    for path in polylines(shapely.line_merge(edge)):
+        if path.length < .3:
+            continue
+        close = path.intersects(main)
+        path = path.simplify(.012 if close else .035)
+        drops = [path.project(Point(middle + d * a)) for middle, d, _, half in layout.ramps if path.distance(Point(middle)) < .5 for a in (-half - .75, -half, half, half + .75)]
+        corners, along = measured(path)
+        pts = walked(corners, along, np.unique(np.round([*np.linspace(0, along[-1], max(2, int(along[-1] / (1 if close else 4.2)) + 1)), *along, *drops], 6)))
+        z, stand = height(pts), layout.pavement(pts) + .012
+        d = np.diff(pts, axis=0)
+        size = np.maximum(np.linalg.norm(d, axis=1), 1e-6)
+        n = np.column_stack([-d[:, 1], d[:, 0]]) / size[:, None]
+        inward = shapely.contains_xy(lanes, *((pts[:-1] + pts[1:]) / 2 + n * .1).T)
+        for k in range(len(d)):
+            i, j, out = (k, k + 1, n[k]) if not inward[k] else (k + 1, k, -n[k])
+            (px, py), (qx, qy), (ox, oy) = pts[i], pts[j], out * .14
+            zp, zq, up, uq = z[i], z[j], stand[i], stand[j]
+            tone = .8 + .25 * ((int(px * 7) * 31 + int(py * 7)) % 10) / 10
+            quad = [[px, py, zp + up], [qx, qy, zq + uq], [qx + ox, qy + oy, zq + uq], [px + ox, py + oy, zp + up], [qx, qy, zq - .02], [px, py, zp - .02], [px, py, zp + up], [qx, qy, zq + uq]]
+            uv = [(0, 0), (size[k], 0), (size[k], .14), (0, .14)]
+            batch.add("concrete", quad, [(0, 0, 1)] * 4 + [(-out[0], -out[1], 0)] * 4, uv * 2, [[0, 1, 2], [0, 2, 3], [4, 6, 5], [4, 7, 6]], (tone * .95, tone * .92, tone * .86))
+
+
+def edging(batch, layout, height):
+    """The outer edges of the pavement, where it stands above a verge or a garden."""
+    walk = layout.walk
+    if walk.is_empty:
+        return
+    prepare(walk)
+    edge = walk.boundary.difference(unary_union([layout.lanes.buffer(.03), layout.solid.buffer(.45), layout.decks, layout.region.boundary.buffer(.05)]))
+    for path in polylines(shapely.line_merge(edge)):
+        if path.length < .05:
+            continue
+        pts = shapely.get_coordinates(shapely.segmentize(path, 4.0))
+        d = np.diff(pts, axis=0)
+        size = np.maximum(np.linalg.norm(d, axis=1), 1e-6)
+        out = np.column_stack([d[:, 1], -d[:, 0]]) / size[:, None]
+        inward = shapely.contains_xy(walk, *((pts[:-1] + pts[1:]) / 2 + out * .05).T)
+        z, top = height(pts), layout.pavement(pts)
+        for k in range(len(d)):
+            i, j, n = (k, k + 1, out[k]) if not inward[k] else (k + 1, k, -out[k])
+            (px, py), (qx, qy) = pts[i], pts[j]
+            quad = [[px, py, z[i] - .04], [qx, qy, z[j] - .04], [qx, qy, z[j] + top[j]], [px, py, z[i] + top[i]]]
+            batch.add("concrete", quad, [(n[0], n[1], 0)] * 4, [(0, 0), (size[k], 0), (size[k], .12), (0, .12)], [[0, 1, 2], [0, 2, 3]], (.62, .60, .56))

@@ -5,6 +5,7 @@ import numpy as np
 from shapely.geometry import LineString, Polygon
 
 from kit import flat_polygon
+from streets import frame_at
 
 # (from, to, side): metres along the route, +1 for the left going west.
 BAYS = [(82, 120, 1), (128, 160, -1), (262, 292, -1), (326, 352, 1), (392, 424, -1), (442, 470, 1), (504, 530, -1), (566, 604, 1), (612, 636, -1)]
@@ -27,8 +28,9 @@ PAINTS = [
     ((.018, .045, .032), True, .02), ((.30, .26, .20), True, .02), ((.55, .12, .015), True, .01),
 ]
 VAN_PAINTS = [((.72, .73, .73), False, .72), ((.36, .375, .39), True, .10), ((.085, .090, .098), True, .08), ((.012, .035, .115), True, .06), ((.34, .010, .012), False, .04)]
-# The sheet of number plates in tools/car/plates.py starts with old ones, for the oldest cars. Each part of the map takes its own share.
-OLD_PLATES, PLATES = 28, 160
+# The sheet of number plates in tools/car/plates.py starts with old ones, for the oldest cars, and ends with those kept for traffic.
+# The bays in the town have some to themselves.
+OLD_PLATES, PLATES = 28, 120
 TOWN_PLATES, HOME_PLATES = (range(0, 8), range(OLD_PLATES, 72)), (range(8, OLD_PLATES), range(72, PLATES))
 KERB_SIDE, BAY = 2.52, 5.7
 
@@ -47,8 +49,11 @@ class Fleet:
         self.last = self.pick({k: w for k, w in self.mix.items() if k != self.last})
         return self.last
 
-    def car(self, kind, at, heading, height, kerb=0.0, side=0):
-        """A car standing at a point. With `kerb`, its wheels on one side (+1 for its left) are up on a kerb that high."""
+    def car(self, kind, at, heading, height, kerb=0.0, side=0, plate=None):
+        """
+        A car standing at a point. With `kerb`, its wheels on one side (+1 for its left) are up on a kerb that high. `plate` is
+        two numbers from 0 to 1 that pick its number plate, for when the cars aren't chosen one after another.
+        """
         rng = self.rng
         ahead = np.array([np.cos(heading), np.sin(heading)])
         left = np.array([-ahead[1], ahead[0]])
@@ -56,23 +61,22 @@ class Fleet:
         l, r = l + kerb * (side > 0), r + kerb * (side < 0)
         colour, metallic, _ = rng.choices(paints := VAN_PAINTS if kind in ("panel", "courier") else PAINTS, [w for *_, w in paints])[0]
         new = kind != "runabout"
-        plate = self.plates[new][self.given[new] % len(self.plates[new])]
-        self.given[new] += 1
+        if plate is None:
+            number = self.plates[new][self.given[new] % len(self.plates[new])]
+            self.given[new] += 1
+        else:
+            number = self.plates[new][int(plate[new] * len(self.plates[new]))]
         dirt = min(1.0, rng.betavariate(1.5, 3.6) + (.12 if kind in ("panel", "courier", "runabout") else 0))
         return dict(type=kind, wheel=self.pick(WHEELS[kind]), x=round(float(at[0]), 3), y=round(float(at[1]), 3), z=round((front + back) / 2 + kerb / 2, 3), heading=round(float(heading), 4),
-                    pitch=round(float(np.arctan2(front - back, 2.8)), 4), roll=round(float(np.arctan2(l - r, 1.5)), 4), colour=colour, metallic=metallic, dirt=round(dirt, 2), plate=plate)
-
-
-def frame_at(line, s):
-    p, q = np.array(line.interpolate(s - .5).coords[0]), np.array(line.interpolate(s + .5).coords[0])
-    d = (q - p) / np.linalg.norm(q - p)
-    return (p + q) / 2, d, np.array([-d[1], d[0]])
+                    pitch=round(float(np.arctan2(front - back, 2.8)), 4), roll=round(float(np.arctan2(l - r, 1.5)), 4), colour=colour, metallic=metallic, dirt=round(dirt, 2), plate=number)
 
 
 def park(batch, line, height):
     """Mark the bays and fill most of them. Returns the cars and the strips of kerb that they use."""
     rng, cars, strips = random.Random(21), [], []
     fleet = Fleet(rng, TOWN, TOWN_PLATES)
+    if batch.bounds is not None and not any(batch.near(p, 80) for p in line.segmentize(20).coords):
+        return cars, strips
     for start, end, side in BAYS:
         count = int((end - start) / BAY)
         path = np.array([frame_at(line, s)[0] + frame_at(line, s)[2] * side * (KERB_SIDE - 1.98) for s in np.linspace(start, start + count * BAY, count * 4 + 1)])
@@ -106,6 +110,8 @@ def outline(car, grow=0.0):
 
 def blockers(cars):
     """Boxes standing in for the cars while light is baked."""
+    if not cars:
+        return {}
     position, index = [], []
     for car in cars:
         tall, k = SIZES[car["type"]][2], len(position)

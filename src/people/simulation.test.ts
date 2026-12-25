@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { EX90 } from '../car/spec';
 import { Vehicle } from '../car/vehicle';
 import type { Player } from '../traffic/simulation';
-import { ground, meta, read } from '../world/testing';
+import { ground, json, meta, places } from '../world/testing';
 import { seeded } from './random';
 import { boxSignedDistance, Crowd, PERSON_RADIUS } from './simulation';
 import type { PeopleData } from './types';
 
-const peopleData = JSON.parse(read('people.json').toString()) as PeopleData;
+const peopleData = json<PeopleData>('people.json');
 
 function playerFromVehicle(vehicle: Vehicle): Player {
   const { spec, x, y, heading, forward, lateral } = vehicle;
@@ -27,7 +27,7 @@ function playerFromVehicle(vehicle: Vehicle): Player {
 describe('pedestrian simulation', () => {
   it('keeps every pedestrian on the pavement over 15 seconds on the busy High Street', () => {
     const focus = meta.spawn;
-    const crowd = new Crowd(peopleData, ground, { count: 60, range: 120, random: seeded(7) }, focus);
+    const crowd = new Crowd(peopleData, places, ground, { count: 60, range: 120, random: seeded(7) }, focus);
     expect(crowd.people.length).toBeGreaterThanOrEqual(40);
 
     const idlePlayer: Player = {
@@ -66,7 +66,7 @@ describe('pedestrian simulation', () => {
 
   it('ties gait cycle phase directly to ground distance walked so feet do not slide', () => {
     const focus = meta.spawn;
-    const crowd = new Crowd(peopleData, ground, { count: 25, range: 120, random: seeded(13) }, focus);
+    const crowd = new Crowd(peopleData, places, ground, { count: 25, range: 120, random: seeded(13) }, focus);
     const farPlayer: Player = { x: focus.x + 200, y: focus.y + 200, heading: 0, halfLength: 2.5, halfWidth: 1, vx: 0, vy: 0 };
 
     const walker = crowd.people.find((p) => p.activity === 'walk');
@@ -85,7 +85,7 @@ describe('pedestrian simulation', () => {
 
   it('keeps pedestrians separated so they avoid walking through each other', () => {
     const focus = meta.spawn;
-    const crowd = new Crowd(peopleData, ground, { count: 60, range: 120, random: seeded(21) }, focus);
+    const crowd = new Crowd(peopleData, places, ground, { count: 60, range: 120, random: seeded(21) }, focus);
     const farPlayer: Player = { x: focus.x + 200, y: focus.y + 200, heading: 0, halfLength: 2.5, halfWidth: 1, vx: 0, vy: 0 };
 
     let minGapSeen = Infinity;
@@ -102,12 +102,12 @@ describe('pedestrian simulation', () => {
     expect(minGapSeen).toBeGreaterThan(0.45);
   });
 
-  it('makes pedestrians step out of the way of an approaching car and stops the car if they cannot get clear', () => {
+  /** Drives the real car straight at whoever is nearest, checking all the while that it never goes through anybody. */
+  const charge = (seed: number) => {
     const focus = meta.spawn;
-    const crowd = new Crowd(peopleData, ground, { count: 60, range: 120, random: seeded(99) }, focus);
+    const crowd = new Crowd(peopleData, places, ground, { count: 60, range: 120, random: seeded(seed) }, focus);
     // Pick a pedestrian near the High Street spawn and drive the real EX90 directly toward them!
     const target = [...crowd.people].sort((a, b) => Math.hypot(a.x - focus.x, a.y - focus.y) - Math.hypot(b.x - focus.x, b.y - focus.y))[0]!;
-    expect(target).toBeDefined();
 
     // Start the car 7 m away on the road, aimed squarely at this pedestrian.
     const toRoad = Math.atan2(focus.y - target.y, focus.x - target.x);
@@ -138,9 +138,19 @@ describe('pedestrian simulation', () => {
     }
 
     const moved = Math.hypot(target.x - startTargetX, target.y - startTargetY);
-    expect(dodged).toBe(true);
-    expect(moved).toBeGreaterThan(0.25);
+    return { crowd, focus, heading, dodged, moved };
+  };
 
+  it('makes pedestrians step out of the way of an approaching car', () => {
+    const runs = Array.from({ length: 12 }, (_, i) => charge(90 + i));
+    expect(runs.filter((r) => r.dodged).length).toBeGreaterThanOrEqual(11);
+    // Now and then somebody has a wall at their back, and the car stops against them.
+    expect(runs.filter((r) => r.moved > 0.7).length).toBeGreaterThanOrEqual(9);
+    expect(runs.reduce((sum, r) => sum + r.moved, 0) / runs.length).toBeGreaterThan(2);
+  });
+
+  it('stops the car against someone who cannot get clear', () => {
+    const { crowd, focus, heading } = charge(99);
     // Also test a cornered pedestrian directly ahead of the bumper: car stops like against a wall!
     const trapped = [...crowd.people].sort((a, b) => Math.hypot(a.x - focus.x, a.y - focus.y) - Math.hypot(b.x - focus.x, b.y - focus.y))[0]!;
     const bumperDist = EX90.length / 2 + PERSON_RADIUS + 1.2;
@@ -165,7 +175,7 @@ describe('pedestrian simulation', () => {
   it('only brings people in behind the camera or far away', () => {
     const start = meta.spawn;
     const route = meta.routes.town!;
-    const crowd = new Crowd(peopleData, ground, { count: 60, range: 120, random: seeded(3) }, start);
+    const crowd = new Crowd(peopleData, places, ground, { count: 60, range: 120, random: seeded(3) }, start);
     const far: Player = { x: start.x + 500, y: start.y + 500, heading: 0, halfLength: 2.5, halfWidth: 1, vx: 0, vy: 0 };
     let known = new Set(crowd.people.map((p) => p.id));
     let arrivals = 0;
@@ -195,8 +205,8 @@ describe('pedestrian simulation', () => {
     const highStreet = meta.spawn;
     const nightingalePts = meta.routes.nightingale!;
     const ruralPt = nightingalePts[Math.floor(nightingalePts.length / 2)]!;
-    const busy = new Crowd(peopleData, ground, { count: 60, range: 120, random: seeded(5) }, highStreet);
-    const sparse = new Crowd(peopleData, ground, { count: 60, range: 120, random: seeded(5) }, { x: ruralPt[0], y: ruralPt[1] });
+    const busy = new Crowd(peopleData, places, ground, { count: 60, range: 120, random: seeded(5) }, highStreet);
+    const sparse = new Crowd(peopleData, places, ground, { count: 60, range: 120, random: seeded(5) }, { x: ruralPt[0], y: ruralPt[1] });
     expect(busy.people.length).toBeGreaterThan(sparse.people.length * 2);
   });
 });

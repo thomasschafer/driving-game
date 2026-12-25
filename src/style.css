@@ -56,3 +56,5 @@ body.touch #cog { right: calc(0.8rem + 112px + env(safe-area-inset-right)); }
 #atlas .bar { position: absolute; left: 50%; bottom: calc(1.6rem + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: 0.9rem; max-width: calc(100vw - 1.6rem); padding: 0.6rem 0.7rem 0.6rem 1.1rem; border-radius: 1rem; background: #12161cf2; border: 1px solid #fff3; }
 #atlas .bar p { min-width: 9rem; }
 #atlas .main { background: #3f72b8; border-color: #6d9ddb; white-space: nowrap; }
+
+#waiting { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); padding: 0.7rem 1.2rem; border-radius: 1rem; background: #12161cd9; pointer-events: none; }

@@ -41,8 +41,8 @@ export interface CarSize {
   readonly rear: number;
   readonly base: number;
   readonly hub: number;
-  /** How far along the driver's hips are, and the height of the top of the seat. */
-  readonly seat: readonly [number, number];
+  /** How far along the driver's hips are, the height of the top of the seat, and optionally how far right of centre. */
+  readonly seat: readonly [number, number] | readonly [number, number, number];
 }
 
 /** How many number plates there are in parked.png. */
@@ -65,7 +65,7 @@ function own(read: (car: CarLook) => number) {
 }
 
 /** How the parts that light up are marked, in the alpha of parked.glb's colours. tools/car/traffic.py has the same list. */
-const LAMPS = { brake: 0.85, running: 0.7, indicator: 0.55 };
+const LAMPS = { brake: 0.85, running: 0.7, indicator: 0.55, display: 0.4 };
 
 type Level = THREE.Node<'float'>;
 
@@ -76,7 +76,8 @@ function glow(mark: Level, side: Level, lit: { readonly [lamp in keyof Lights]: 
   const amber = vec3(1, 0.26, 0.004).mul(2.8);
   // Running lights turn amber while that side is indicating.
   const front = mix(vec3(1, 0.98, 0.94).mul(lit.running.mul(3)), amber, blinking);
-  return vec3(1, 0.006, 0.004).mul(lit.brake.mul(2.6)).mul(is(LAMPS.brake)).add(front.mul(is(LAMPS.running))).add(amber.mul(blinking).mul(is(LAMPS.indicator)));
+  const display = vec3(1, 0.45, 0.02).mul(lit.running.mul(1.9));
+  return vec3(1, 0.006, 0.004).mul(lit.brake.mul(2.6)).mul(is(LAMPS.brake)).add(front.mul(is(LAMPS.running))).add(amber.mul(blinking).mul(is(LAMPS.indicator))).add(display.mul(is(LAMPS.display)));
 }
 
 function materials(surroundings: THREE.Texture, plates: THREE.Texture): Record<Surface | 'wheel', THREE.Material> {
@@ -250,7 +251,8 @@ export function wheelPlace({ radius, rear, base, hub }: CarSize, index: number, 
   return out.setPosition(rear + (index < 2 ? 0 : base), radius, right ? hub : -hub);
 }
 
-const CROWD = 128;
+/** The most distant cars of one type. A whole estate's can be in reach at the highest settings. */
+const CROWD = 512;
 const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
 
 /**

@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { attribute, cameraPosition, cameraViewMatrix, Fn, fract, mix, mx_noise_float, normalMap, normalView, pmremTexture, positionViewDirection, positionWorld, step, texture, time, uniform, uv, vec2, vec3 } from 'three/tsl';
+import { attribute, cameraPosition, cameraViewMatrix, Fn, fract, mix, mx_noise_float, normalMap, normalView, pmremTexture, positionViewDirection, positionWorld, specularColor, specularColorBlended, specularF90, step, texture, time, uniform, uv, vec2, vec3 } from 'three/tsl';
 import type { Assets } from '../assets';
 import type { Quality } from '../quality';
 import { leafNormal } from '../render/geometry';
@@ -55,6 +55,20 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   const openness = baked.dot(vec3(0.2126, 0.7152, 0.0722)).div(OPEN_SKY).clamp(0.02, 1);
   const reflected = pmremTexture(surroundings);
 
+  /**
+   * How much a surface shines towards a low sun or sky, as a share of what a smooth one would. Rough ones are full of
+   * their own shadows, and without this all of them would turn white against the sun.
+   */
+  const dull = <M extends THREE.MeshStandardNodeMaterial>(m: M, glare: number): M => {
+    m.setupSpecular = () => {
+      const straight = vec3(0.04 * Math.min(1, glare * 2));
+      specularColor.assign(straight);
+      specularColorBlended.assign(straight);
+      specularF90.assign(glare);
+    };
+    return m;
+  };
+
   /** Light a material from the bake, with reflections of the street around the player. */
   const lit = <M extends THREE.MeshStandardNodeMaterial>(m: M, enclosed = true): M => {
     m.lightMapNode = baked;
@@ -92,7 +106,7 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   });
 
   /** A photographed surface at its real size, with slow brightness drift so repeats don't show. */
-  const scanned = async (name: string, options: { bump?: number; rough?: number; drift?: number; gain?: number; finish?: (photo: THREE.Node<'vec3'>) => THREE.Node<'vec3'> } = {}) => {
+  const scanned = async (name: string, options: { bump?: number; rough?: number; drift?: number; gain?: number; glare?: number; finish?: (photo: THREE.Node<'vec3'>) => THREE.Node<'vec3'> } = {}) => {
     const surface = surfaces[name];
     if (!surface) throw new Error(`No texture called "${name}"`);
     const [colour, normal, surfaceMap] = await Promise.all([load(`${name}_c`, true), load(`${name}_n`, false), load(`${name}_r`, false)]);
@@ -108,7 +122,7 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
     m.roughnessNode = arm.g.mul(options.rough ?? 1).clamp(0.05, 1);
     m.aoNode = arm.r;
     m.metalness = 0;
-    return m;
+    return dull(m, options.glare ?? 0.45);
   };
   const plain = (roughness: number, metalness = 0) => {
     const m = new THREE.MeshStandardNodeMaterial({ roughness, metalness });
@@ -180,11 +194,12 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   const arm = texture(stackSurface, uv()).depth(layer);
   masonry.roughnessNode = arm.g.max(isLayer('slate').mul(0.82)).clamp(0.05, 1);
   masonry.aoNode = arm.r;
+  dull(masonry, 0.3);
 
   const names = ['setts', 'pavers', 'paving', 'asphalt', 'asphalt_old', 'grass'];
   const options: Record<string, Parameters<typeof scanned>[1]> = {
     asphalt: { drift: 0.22, gain: 0.4 }, asphalt_old: { drift: 0.2, gain: 1.45, finish: footway }, paving: { drift: 0.18, gain: 0.72 }, setts: { drift: 0.2, gain: 1.5, bump: 1.2 },
-    pavers: { drift: 0.16, gain: 1.1 }, grass: { drift: 0.2, gain: 1, finish: lawn },
+    pavers: { drift: 0.16, gain: 1.1 }, grass: { drift: 0.2, gain: 1, finish: lawn, glare: 0.05 },
   };
   const loaded = await Promise.all(names.map(async (n) => [n, await scanned(n, options[n])] as const));
   const marking = plain(0.7);
@@ -221,7 +236,7 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
 
   const under = plain(0.95);
   under.colorNode = vec3(0.06, 0.058, 0.055);
-  const field = plain(0.95);
+  const field = dull(plain(0.95), 0.05);
   field.colorNode = mix(vec3(0.045, 0.075, 0.022), vec3(0.09, 0.12, 0.04), mx_noise_float(positionWorld.mul(0.02)).mul(0.5).add(0.5));
   const lantern = plain(0.15);
   const all: Record<string, THREE.MeshStandardNodeMaterial> = { ...Object.fromEntries(loaded), inside, sign, solid, marking, cutout, decal, under, field, lantern, masonry };

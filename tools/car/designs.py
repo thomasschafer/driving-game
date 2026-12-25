@@ -623,4 +623,337 @@ def courier(far, cell):
     return car
 
 
-CARS = {f.__name__: f for f in (supermini, hatchback, runabout, estate, crossover, carrier, panel, courier)}
+def bus(far, cell):
+    """A modern British single-decker midibus (7.6 m, door-forward, Weyline livery, route 70 Guildford)."""
+    import parts as P
+
+    s = Shape(
+        base=3.90, radius=.415, arch=.485, height=2.74, floor=.28,
+        belt=((-1.95, 1.05), (0.0, 1.05), (3.90, 1.05), (5.00, 1.05), (5.75, 1.04)),
+        plan=((-1.90, 1.03), (-1.65, 1.085), (-1.20, 1.10), (.5, 1.10), (3.5, 1.10), (4.85, 1.095), (5.35, 1.068), (5.70, .975)),
+        flank=((.26, -.055), (.36, -.026), (.48, -.010), (.65, -.002), (.85, 0), (1.05, -.002), (1.20, -.008), (1.45, -.022)),
+        bonnet=((-2.0, 1.18), (3.5, 1.18), (5.2, 1.17), (5.65, 1.15), (5.85, 1.10)),
+        nose=((.26, 5.56), (.34, 5.65), (.44, 5.695), (.62, 5.70), (.84, 5.692), (1.04, 5.676), (1.24, 5.656)),
+        nose_plan=((0, 0), (.45, .016), (.75, .052), (.92, .100), (1.02, .148), (1.10, .210)),
+        tail=((.26, -1.80), (.36, -1.87), (.48, -1.898), (.65, -1.90), (1.05, -1.892), (1.25, -1.885)),
+        tail_plan=((0, 0), (.55, .008), (.82, .034), (.96, .082), (1.05, .155), (1.12, .25)),
+        roof=((-1.92, 2.62), (-1.75, 2.71), (-1.30, 2.738), (1.5, 2.74), (4.60, 2.735), (5.18, 2.705), (5.48, 2.61), (5.68, 2.42)),
+        cabin_side=((-.2, 1.103), (0, 1.100), (.30, 1.092), (.62, 1.074), (.85, 1.048), (.95, 1.028), (1.0, 1.008)),
+        cabin_plan=((-1.90, -.06), (-1.60, -.014), (-1.10, 0), (4.85, -.005), (5.35, -.032), (5.70, -.125)),
+        screen=((.95, 5.684), (1.20, 5.662), (1.60, 5.622), (2.05, 5.565), (2.35, 5.505), (2.56, 5.42), (2.70, 5.26), (2.78, 5.05)),
+        back=((.95, -1.892), (1.45, -1.878), (1.95, -1.855), (2.35, -1.825), (2.60, -1.78), (2.74, -1.68)),
+        crown=.008, ridge=0.0, roof_crown=.045, roof_edge=.14, shoulder=.055, front_edge=.06, back_edge=.05,
+        sweep=.135, back_sweep=.045, flare=(.010, .055),
+        creases=(Crease(((-1.60, .98), (4.45, .98)), .008, .04, .12),),
+    )
+    car = Car(s, cell, far, asymmetric=True, lining_front=s.x1 - .10)
+
+    # ---- Livery: deep Surrey green (car.colour on "paint") with warm ivory waist band, roof & gold coachline.
+    car.area(lambda p: 2.61 - p[:, 2], "livery_roof", 0.0, ("paint",))
+    # Smooth cream waist band along both flanks (tucking cleanly under the windscreen at the front, tapering into rear quarters).
+    def cream_band(p):
+        t = np.clip((p[:, 0] + 1.9) / 7.6, 0, 1)
+        lo = .68 + .15 * (1 - t) ** 1.4
+        hi = 1.03
+        return np.maximum(lo - p[:, 2], p[:, 2] - hi)
+    car.area(lambda p: np.maximum(cream_band(p), np.maximum(s.half * .45 - np.abs(p[:, 1]), -1.78 - p[:, 0])), "livery_cream", 0.0, ("paint",))
+    car.area(car.front(lambda q: np.maximum(.68 - q[:, 1], q[:, 1] - 1.00), .75), "livery_cream", 0.0, ("paint",))
+    # Crisp gold coachline along the lower edge of the cream band, continuing subtly across the rear below the engine grille.
+    def gold_stripe(p):
+        t = np.clip((p[:, 0] + 1.9) / 7.6, 0, 1)
+        lo = .68 + .15 * (1 - t) ** 1.4
+        return np.abs(p[:, 2] - lo) - .022
+    car.area(lambda p: np.maximum(gold_stripe(p), np.maximum(s.half * .45 - np.abs(p[:, 1]), -1.78 - p[:, 0])), "livery_gold", 0.0, ("paint", "livery_cream"))
+    car.area(car.front(lambda q: np.abs(q[:, 1] - .68) - .022, .75), "livery_gold", 0.0, ("paint", "livery_cream"))
+    car.area(car.back(lambda q: np.abs(q[:, 1] - .51) - .016, .75), "livery_gold", 0.0, ("paint",))
+
+    # Lower bumpers, rub rails & wheel arch lips.
+    car.area(car.side(lambda q: q[:, 1] - .355), "worn", .002, ("paint", "under"))
+    car.area(car.front(lambda q: q[:, 1] - .44, .7), "worn", -.003, ("paint", "under"))
+    car.area(car.back(lambda q: q[:, 1] - .45, .7), "worn", -.003, ("paint", "under"))
+    B.arch_band(car, .048, "worn", -.005)
+
+    # ---- Glazing: big bonded side windows with dark pillars, deep panoramic windscreen, destination header, rear window.
+    # Side bonded window bands with crisp body-coloured A-pillars separating them from the front windscreen.
+    left_band = poly(curved([(4.42, 1.05), (4.42, 2.38), (-1.45, 2.38), (-1.45, 1.08)], .05))
+    right_band = poly(curved([(5.36, 1.04), (5.34, 2.38), (-1.45, 2.38), (-1.45, 1.08)], .05))
+    car.area(car.side(left_band, which="left"), "gloss", .004, ("paint", "livery_cream", "livery_gold"), fine=True)
+    car.area(car.side(right_band, which="right"), "gloss", .004, ("paint", "livery_cream", "livery_gold"), fine=True)
+
+    # Individual bonded side glass panes separated by crisp dark pillars (symmetric across both sides for the 4 saloon bays).
+    saloon_bays = [(-1.36, -.10), (.02, 1.40), (1.52, 2.86), (2.98, 4.34)]
+    saloon_panes = lambda q: np.min([poly([(x0, 1.11), (x1, 1.11), (x1, 2.32), (x0, 2.32)], .03)(q) for x0, x1 in saloon_bays], axis=0)
+    car.area(car.side(saloon_panes, which="both"), "glass", .007, ("gloss",))
+    hopper_bars = lambda q: np.maximum(np.abs(q[:, 1] - 2.02) - .016, np.maximum(-1.36 - q[:, 0], q[:, 0] - 4.34))
+    car.area(car.side(hopper_bars, which="both"), "gloss", .005, ("glass",), detail=True)
+
+    # Driver's cab window on the right (offside) with sliding vent divider bar.
+    drv_pane = poly([(4.46, 1.09), (5.29, 1.09), (5.26, 2.32), (4.46, 2.32)], .03)
+    car.area(car.side(drv_pane, which="right"), "glass", .007, ("gloss",))
+    car.area(car.side(lambda q: np.maximum(np.abs(q[:, 0] - 4.88) - .015, np.maximum(1.09 - q[:, 1], q[:, 1] - 2.32)), which="right"), "gloss", .005, ("glass",), detail=True)
+
+    # ---- Front-left double-leaf passenger door (kerbside only, y > 0, x = 4.52..5.40, z = 0.36..2.38).
+    door_outer = poly([(4.52, .36), (5.40, .36), (5.38, 2.38), (4.52, 2.38)], .035)
+    car.area(car.side(door_outer, which="left"), "gloss", .010, ("paint", "livery_cream", "livery_gold", "worn"), fine=True)
+    # Two glazed door leaves with upper and lower glass panels + crisp waist bar + centre rubber seal.
+    for dx0, dx1 in ((4.57, 4.94), (5.00, 5.34)):
+        car.area(car.side(poly([(dx0, 1.08), (dx1, 1.08), (dx1, 2.32), (dx0, 2.32)], .025), which="left"), "glass", .015, ("gloss",))
+        car.area(car.side(poly([(dx0, .50), (dx1, .50), (dx1, .97), (dx0, .97)], .025), which="left"), "glass", .015, ("gloss",))
+        car.area(car.side(poly([(dx0, 1.005), (dx1, 1.005), (dx1, 1.045), (dx0, 1.045)], .01), which="left"), "wheel_trim", .008, ("gloss",), detail=True)
+    car.gap(car.side(shut([(4.52, .36), (5.40, .36), (5.38, 2.38), (4.52, 2.38)], .035), which="left"), .006)
+    # Emergency external door release cover on the pillar just behind the door + rain-gutter strip along cantrail.
+    car.area(car.side(poly([(4.43, 1.08), (4.49, 1.08), (4.49, 1.15), (4.43, 1.15)], .01), which="left"), "red", -.003, ("gloss", "paint"), detail=True)
+    car.area(car.side(lambda q: np.maximum(np.abs(q[:, 1] - 2.535) - .012, np.maximum(-1.68 - q[:, 0], q[:, 0] - 5.25))), "trim", -.005, ("paint", "livery_roof"))
+    # Small kerbside route number blind beside the door (amber "70").
+    car.area(car.side(poly([(4.04, 2.08), (4.35, 2.08), (4.35, 2.31), (4.04, 2.31)], .015), which="left"), "lamp_black", .012, ("glass", "gloss"), detail=True)
+
+    def oriented(v, n, t):
+        """Ensure every triangle winds to face the same direction as its normal."""
+        cross = np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]])
+        flip = (cross * n[t].mean(1)).sum(1) < 0
+        out_t = t.copy()
+        out_t[flip] = out_t[flip][:, [0, 2, 1]]
+        return v, n, out_t
+
+    # ---- Deep front windscreen + integrated upper amber destination display box + dark wiper cowl strip.
+    front_frame = poly(mirrored([(.90, .96), (.91, 2.26), (.84, 2.53), (0, 2.55)]), .05)
+    car.area(car.front(front_frame, .95), "gloss", .004, ("paint", "livery_cream", "livery_roof"), fine=True)
+    # Windscreen clear glass (deep panoramic view into driver cab & saloon).
+    screen_glass = poly(mirrored([(.86, 1.06), (.86, 2.20), (0, 2.21)]), .035)
+    car.area(car.front(screen_glass, .95), "glass", .007, ("gloss",))
+    # Destination display recess directly above the windscreen (z = 2.26..2.50).
+    dest_box = poly(mirrored([(.76, 2.26), (.74, 2.49), (0, 2.50)]), .022)
+    car.area(car.front(dest_box, .95), "lamp_black", .032, ("gloss",), fine=True)
+    # Flush clear glass cover over the destination box.
+    car.lens(car.front(dest_box, .95), "glass")
+
+    # Amber LED destination lettering ("70  GUILDFORD") inside the front destination recess.
+    if far:
+        bar = poly(mirrored([(.54, 2.345), (.54, 2.415), (0, 2.415)]), .010)
+        car.area(car.front(bar, .95), "dest_amber", 0.0, ("lamp_black", "gloss"))
+    else:
+        dv, _, dt = P.text_face("70  GUILDFORD", .116, spacing=.045)
+        # Looking at the front from +x towards -x, left-to-right on screen is -y to +y, so y = dv[:, 0].
+        v3 = np.column_stack([np.array([s.front_x(abs(py), pz) - .018 for py, pz in zip(dv[:, 0], dv[:, 1] + 2.378)]), dv[:, 0], dv[:, 1] + 2.378])
+        car.add("dest_amber", oriented(v3, np.tile([1.0, 0.0, 0.0], (len(v3), 1)), dt))
+        # Side route number "70" inside the kerbside box (looking at +y side, left-to-right is +x to -x, so x = 4.20 - sv[:, 0]).
+        sv, _, st = P.text_face("70", .120, spacing=.04)
+        sy = np.array([s.side_y(4.20 - px, 2.19 + pz) - .005 for px, pz in zip(sv[:, 0], sv[:, 1])])
+        car.add("dest_amber", oriented(np.column_stack([4.20 - sv[:, 0], sy, 2.19 + sv[:, 1]]), np.tile([0.0, 1.0, 0.0], (len(sv), 1)), st))
+
+    # ---- Rear window, rear route blind & rear engine grille.
+    rear_win = poly(mirrored([(.82, 1.56), (.80, 2.22), (0, 2.24)]), .045)
+    car.area(car.back(rear_win, .85), "gloss", .004, ("paint",), fine=True)
+    car.area(car.back(grow(rear_win, -.045), .85), "glass", .007, ("gloss",))
+    # High-level rear route number box ("70") above the rear window.
+    rear_dest = poly(mirrored([(.26, 2.30), (.25, 2.48), (0, 2.485)]), .018)
+    car.area(car.back(rear_dest, .85), "lamp_black", .022, ("paint", "livery_roof"), fine=True)
+    if far:
+        car.area(car.back(poly(mirrored([(.17, 2.35), (.17, 2.43), (0, 2.43)]), .008), .85), "dest_amber", 0.0, ("lamp_black",))
+    else:
+        car.lens(car.back(rear_dest, .85), "glass")
+        rv, _, rt = P.text_face("70", .115, spacing=.04)
+        # Looking at the back from -x towards +x, left-to-right on screen is +y to -y, so y = -rv[:, 0].
+        rx = np.array([s.back_x(abs(py), 2.39 + pz) + .010 for py, pz in zip(-rv[:, 0], rv[:, 1])])
+        car.add("dest_amber", oriented(np.column_stack([rx, -rv[:, 0], 2.39 + rv[:, 1]]), np.tile([-1.0, 0.0, 0.0], (len(rv), 1)), rt))
+
+    # Engine grille at the back: wide louvered cooling aperture on the rear engine door.
+    engine_grille = poly(mirrored([(.62, .56), (.62, 1.12), (0, 1.12)]), .03)
+    car.area(car.back(engine_grille, .8), "satin", .022, ("paint", "livery_cream"), fine=True)
+    car.area(car.back(cut(grow(engine_grille, -.018), slats(1, .048, .024)), .8), "under", .050, ("satin",), detail=True)
+    # Rear engine access door shut line.
+    car.gap(car.back(shut(mirrored([(.76, .48), (.76, 1.38), (0, 1.39)]), .04), .9), .007)
+    # Side rear engine intake louver panel on the rear quarters (behind rear wheel).
+    side_vent = poly([(-1.74, 1.25), (-1.52, 1.25), (-1.52, 2.24), (-1.74, 2.24)], .025)
+    car.area(car.side(side_vent), "satin", .016, ("paint",), fine=True)
+    car.area(car.side(cut(grow(side_vent, -.016), slats(1, .052, .025))), "under", .038, ("satin",), detail=True)
+
+    # ---- Front lower grille, headlamps with proper lenses, fog lamps, and rear LED clusters.
+    front_grille = poly(mirrored([(.48, .48), (.50, .63), (0, .635)]), .02)
+    car.area(car.front(front_grille, .8), "satin", .020, ("paint", "worn"), fine=True)
+    car.area(car.front(cut(grow(front_grille, -.014), slats(1, .038, .019)), .8), "under", .045, ("satin",), detail=True)
+
+    # Modern contoured midibus headlamp pods tapering cleanly inward toward the front grille.
+    head = car.round_front(poly(curved([(.57, .595), (.59, .715), (.78, .765), (.98, .790), (1.07, .745), (1.05, .615), (.85, .575)], .03)), .28)
+    car.area(head, "lamp_black", .034, ("paint", "livery_cream", "livery_gold"), fine=True)
+    # Daytime running light bar along lower edge of headlamp.
+    car.area(car.round_front(line(soften([(.60, .615), (.80, .605), (.99, .635)]), .018), .28), "lamp_white", .014, ("lamp_black",), detail=True)
+    # Outer amber indicator inside headlamp cluster.
+    car.area(car.round_front(poly([(.93, .67), (.93, .75), (1.04, .74), (1.04, .66)], .012), .28), "amber", .018, ("lamp_black",), detail=True)
+    car.lens(head)
+    B.projector(car, .685, .675, .040, .026, "lamp_silver", "projector", mirror_it=True)
+    B.projector(car, .815, .692, .036, .026, "lamp_silver", "projector", mirror_it=True)
+    # Slim chrome accent bar above the front grille.
+    car.area(car.front(line([(-.46, .638), (.46, .638)], .008), .8), "chrome", -.002, ("paint", "satin"), detail=True)
+
+    # Lower fog lamps recessed into the front bumper.
+    fog = poly(curved([(.74, .37), (.73, .45), (.86, .46), (.88, .38)], .02))
+    car.area(car.front(fog, .8), "trim", .016, ("worn", "paint"), fine=True)
+    B.projector(car, .805, .415, .026, .016, "lamp_silver", "projector", mirror_it=True)
+
+    # Rear vertical stacked LED lamp clusters with twin horizontal brake LED bars and clear red lens cover.
+    tail = car.round_back(poly(curved([(.80, .64), (.80, 1.24), (.85, 1.28), (.97, 1.26), (.99, 1.18), (.99, .68), (.95, .64)], .028)), .16)
+    car.area(tail, "deep_red", .020, ("paint", "livery_cream", "livery_gold"), fine=True)
+    car.area(car.round_back(poly([(.83, 1.125), (.83, 1.215), (.95, 1.205), (.95, 1.125)], .010), .16), "glow_red", .010, ("deep_red",), detail=True)
+    car.area(car.round_back(poly([(.83, 1.005), (.83, 1.085), (.95, 1.085), (.95, 1.005)], .010), .16), "glow_red", .010, ("deep_red",), detail=True)
+    car.area(car.round_back(poly([(.83, .82), (.83, .95), (.95, .95), (.95, .82)], .014), .16), "amber", .012, ("deep_red",), detail=True)
+    car.area(car.round_back(poly([(.83, .67), (.83, .77), (.95, .77), (.95, .67)], .012), .16), "lamp_white", .012, ("deep_red",), detail=True)
+    car.lens(tail, "red_lens")
+    # High-level centre brake light above the rear window + neat horizontal roof marker lamps.
+    car.area(car.back(poly(mirrored([(.18, 2.54), (.18, 2.585), (0, 2.585)]), .01), .8), "glow_red", .006, ("livery_roof", "paint"), detail=True)
+    car.area(car.back(poly([(.78, 2.52), (.78, 2.565), (.86, 2.565), (.86, 2.52)], .012), .8), "red", .004, ("livery_roof", "paint"), detail=True)
+    car.area(car.front(poly([(.72, 2.57), (.72, 2.615), (.81, 2.615), (.81, 2.57)], .012), .85), "marker_amber", .004, ("livery_roof", "paint"), detail=True)
+    # Rear bumper reflectors & engine-door latch recesses.
+    car.area(car.back(poly([(.74, .375), (.74, .415), (.90, .415), (.90, .375)], .008), .8), "red", .002, ("worn", "paint"), detail=True)
+    car.area(car.back(poly([(.54, 1.31), (.54, 1.35), (.62, 1.35), (.62, 1.31)], .008), .8), "trim", .012, ("paint",), detail=True)
+    # Side lower amber marker lamps & lower body access panel shut lines.
+    side_markers = lambda q: np.min([poly([(mx - .045, .43), (mx + .045, .43), (mx + .045, .475), (mx - .045, .475)], .01)(q) for mx in (-1.30, 1.35, 3.15)], axis=0)
+    car.area(car.side(side_markers), "marker_amber", -.003, ("paint", "worn"), detail=True)
+    car.area(car.side(lambda q: np.maximum(np.abs(q[:, 1] - .505) - .014, np.maximum(q[:, 0] - 4.42, -1.72 - q[:, 0]))), "worn", -.006, ("paint",))
+    B.fuel_flap(car, -.82, .62, .07)
+    car.gap(car.side(lambda q: q[:, 1] - .52), .004, where=lambda p: np.maximum(p[:, 0] - 4.45, -1.75 - p[:, 0]))
+    for sx in (-.95, .75, 2.05, 3.25):
+        car.gap(car.side(lambda q, x=sx: np.abs(q[:, 0] - x)), .004, where=lambda p: np.maximum(p[:, 2] - 1.02, .35 - p[:, 2]))
+
+    # ---- Number plates (standard UK white front, yellow rear).
+    B.plate(car, s.front_x(0.0, .385) + .008, .385, False, -.01)
+    B.plate(car, s.back_x(0.0, 1.245) - .008, 1.245, True, .01)
+
+    # ---- Roof pod (sculpted aerodynamic composite HVAC / Euro 6 fairing on the roof) + rear escape hatch.
+    pod_len, pod_w, pod_h = 3.45, 1.50, .19
+    def pod_sdf(x, y, z):
+        px = (x - 1.75) / (pod_len / 2)
+        py = y / (pod_w / 2)
+        # Gently tapered nose and tail like a modern Enviro200/Solo SR roof pod.
+        top = 2.725 + pod_h * np.clip(1.0 - np.maximum(0.0, np.abs(px) - .68) / .35, 0.0, 1.0) ** .7 - .03 * py * py
+        return smax(smax(np.abs(x - 1.75) - pod_len / 2, np.abs(y) - pod_w / 2, .08), smax(z - top, 2.71 - z, .03), .05)
+    from surface import Surface, smax
+    pod_surf = Surface(pod_sdf, (-0.1, -0.82, 2.68), (3.6, 0.82, 2.98), .055 if far else .032, "livery_roof")
+    for lbl, prt in pod_surf.parts().items():
+        car.add(lbl, prt)
+    if not far:
+        # Dark louver strips along both sides of the roof pod.
+        for side in (1, -1):
+            car.small("satin", B.solid_box((1.75, side * (pod_w / 2 - .015), 2.81), (2.15, .025, .065), .012, cell=.02))
+        car.small("livery_roof", B.solid_box((-.85, 0.0, 2.742), (.68, .68, .032), .012, cell=.025))
+
+    # ---- Commercial bus mirrors on arms (asymmetric: high swan-neck kerbside, curved twin-arm offside).
+    # Left (kerbside) mirror: high forward-sweeping arm with flush mounting boss so it clears kerbside signs & passengers.
+    car.add("trim", B.solid_box((5.40, .96, 2.26), (.07, .05, .10), .016, cell=.025 if far else .016))
+    car.add("trim", P.tube([(5.40, .97, 2.26), (5.68, 1.14, 2.28), (5.90, 1.21, 2.16), (5.94, 1.22, 1.98)], .016, 6))
+    car.add("trim", B.solid_box((5.94, 1.22, 1.82), (.078, .148, .33), .024, cell=.028 if far else .018))
+    if not far:
+        car.small("mirror", B.solid_box((5.900, 1.22, 1.82), (.012, .120, .29), .004, cell=.014))
+    # Right (offside) mirror: sleeker forward-sweeping twin-arm bracket beside driver's window.
+    car.add("trim", B.solid_box((5.36, -1.01, 1.96), (.06, .04, .09), .014, cell=.025 if far else .016))
+    car.add("trim", B.solid_box((5.38, -1.02, 1.62), (.06, .04, .09), .014, cell=.025 if far else .016))
+    car.add("trim", P.tube([(5.36, -1.01, 1.96), (5.62, -1.17, 1.97), (5.74, -1.19, 1.91)], .015, 6))
+    car.add("trim", P.tube([(5.38, -1.02, 1.62), (5.62, -1.17, 1.66), (5.74, -1.19, 1.70)], .015, 6))
+    car.add("trim", B.solid_box((5.75, -1.19, 1.80), (.078, .148, .33), .024, cell=.028 if far else .018))
+    if not far:
+        car.small("mirror", B.solid_box((5.710, -1.19, 1.80), (.012, .120, .29), .004, cell=.014))
+
+    # ---- Twin opposed heavy-duty windscreen wipers with pivot hubs below the windscreen.
+    if not far:
+        for pivot_y, tip_y in ((-.16, -.78), (.16, .78)):
+            px = s.front_x(abs(pivot_y), 1.01) + .014
+            car.small("trim", B.solid_box((px, pivot_y, 1.01), (.025, .035, .035), .010, cell=.012))
+            ys = np.linspace(pivot_y, tip_y, 7)
+            zs = 1.03 + .05 * np.linspace(0, 1, 7) ** .8
+            xs = np.array([s.front_x(abs(y), z) + .020 for y, z in zip(ys, zs)])
+            car.small("trim", P.tube(np.column_stack([xs, ys, zs]), .009, 5))
+            # Separate wiper blade sitting snugly against the glass.
+            bys = np.linspace(pivot_y + np.sign(tip_y) * .10, tip_y, 6)
+            bzs = 1.05 + .05 * np.linspace(.15, 1, 6) ** .8
+            bxs = np.array([s.front_x(abs(y), z) + .012 for y, z in zip(bys, bzs)])
+            car.small("trim", P.tube(np.column_stack([bxs, bys, bzs]), .007, 4))
+
+    # ---- Invented operator branding ("WEYLINE") & fleet number ("107") on flanks, front apron, and rear.
+    if not far:
+        wv, _, wt = P.text_face("WEYLINE", .180, spacing=.08)
+        # Left side (+y): reading left-to-right from front (+x) to rear (-x) -> x = 1.85 - wv[:, 0].
+        ly = np.array([s.side_y(1.85 - px, .86 + pz) + .004 for px, pz in zip(wv[:, 0], wv[:, 1])])
+        car.add("paint", oriented(np.column_stack([1.85 - wv[:, 0], ly, .86 + wv[:, 1]]), np.tile([0.0, 1.0, 0.0], (len(wv), 1)), wt))
+        # Right side (-y): reading left-to-right from rear (-x) to front (+x) -> x = 1.85 + wv[:, 0].
+        ry = np.array([-(s.side_y(1.85 + px, .86 + pz) + .004) for px, pz in zip(wv[:, 0], wv[:, 1])])
+        car.add("paint", oriented(np.column_stack([1.85 + wv[:, 0], ry, .86 + wv[:, 1]]), np.tile([0.0, -1.0, 0.0], (len(wv), 1)), wt))
+        # Front operator wordmark centered on the cream apron above the grille (looking from +x, left-to-right is -y to +y).
+        fv, _, ft = P.text_face("WEYLINE", .092, spacing=.09)
+        fx = np.array([s.front_x(abs(py), .83 + pz) + .004 for py, pz in zip(fv[:, 0], fv[:, 1])])
+        car.add("paint", oriented(np.column_stack([fx, fv[:, 0], .83 + fv[:, 1]]), np.tile([1.0, 0.0, 0.0], (len(fv), 1)), ft))
+        # Small British bus fleet number ("107") on the front-left corner & rear engine door.
+        fnv, _, fnt = P.text_face("107", .052, spacing=.06)
+        fnx = np.array([s.front_x(abs(.76 + py), .88 + pz) + .004 for py, pz in zip(fnv[:, 0], fnv[:, 1])])
+        car.add("paint", oriented(np.column_stack([fnx, .76 + fnv[:, 0], .88 + fnv[:, 1]]), np.tile([1.0, 0.0, 0.0], (len(fnv), 1)), fnt))
+        # Rear operator wordmark in cream above the rear plate.
+        rwv, _, rwt = P.text_face("WEYLINE", .088, spacing=.09)
+        rx = np.array([s.back_x(abs(py), 1.44 + pz) - .004 for py, pz in zip(-rwv[:, 0], rwv[:, 1])])
+        car.add("livery_cream", oriented(np.column_stack([rx, -rwv[:, 0], 1.44 + rwv[:, 1]]), np.tile([-1.0, 0.0, 0.0], (len(rwv), 1)), rwt))
+        # Rear wheel mudflaps and dark commercial exhaust tailpipe under the offside rear bumper.
+        for side in (1, -1):
+            car.small("worn", B.solid_box((-.53, side * .93, .24), (.024, .28, .22), .008, cell=.015))
+        car.small("satin", P.tube([(-1.72, -.66, .27), (-1.92, -.66, .25)], .036, 8))
+
+    # ---- Visible interior: floor, low entrance step, 5 rows of paired seats + rear bench, yellow handrails, driver's cab.
+    car.seat = (4.86, 1.44, .58)
+    if not far:
+        def slab(cx, cy, cz, lx, ly, lz):
+            box_m = P.flat(P.extrude(P.Polygon([(-lx / 2, -ly / 2), (lx / 2, -ly / 2), (lx / 2, ly / 2), (-lx / 2, ly / 2)]), lz))
+            return P.moved(box_m, np.array([[1, 0, 0, cx], [0, 1, 0, cy], [0, 0, 1, cz - lz / 2], [0, 0, 0, 1]], float))
+
+        # Low saloon floor + front entrance step with yellow nosing + raised rear floor over engine bay.
+        car.inside("bus_floor", slab(2.40, 0.0, .38, 5.80, 1.98, .06))
+        car.inside("bus_pole", slab(4.96, .95, .41, .86, .06, .025))
+        car.inside("bus_floor", slab(-1.05, 0.0, .64, 1.50, 1.98, .08))
+        # Driver's cab: high-back seat, angled dashboard (strictly inside curved nose), ticket console, commercial steering wheel.
+        dx, dy = 4.86, -.58
+        car.inside("cloth", B.solid_box((dx + .12, dy, .88), (.46, .48, .15), .05, cell=.05))
+        car.inside("cloth", B.solid_box((dx - .14, dy, 1.22), (.14, .46, .62), .05, .18, cell=.05))
+        car.inside("cloth", B.solid_box((dx - .22, dy, 1.56), (.09, .24, .16), .04, .14, cell=.035))
+        car.inside("dash", B.solid_box((5.32, -.34, .92), (.36, 1.02, .26), .06, cell=.06))
+        car.inside("dash", B.solid_box((5.14, -.04, 1.04), (.30, .24, .32), .04, cell=.05))
+        # Large flat-angled bus steering wheel positioned right in front of the driver's hands.
+        turn = P.lathe([(.225 + .016 * np.cos(a), .016 * np.sin(a)) for a in np.linspace(0, 2 * np.pi, 7)], 20, 80)
+        lean = np.array([-.62, 0, .78]) / np.hypot(.62, .78)
+        m = np.eye(4)
+        m[:3, 0], m[:3, 1], m[:3, 2], m[:3, 3] = (0, 1, 0), lean, np.cross((0, 1, 0), lean), (5.20, dy, 1.22)
+        car.inside("dash", P.moved(turn, m))
+        car.inside("dash", P.tube([(5.32, dy, .82), (5.20, dy, 1.22)], .028, 6))
+        # Slim partition behind driver with upper glass screen + wheelchair/buggy backrest pad in front bay.
+        car.inside("dash", slab(4.40, -.54, .92, .04, .90, 1.00))
+        car.inside("glass", slab(4.40, -.54, 1.76, .016, .86, .64))
+        car.inside("bus_seat", slab(3.88, .96, 1.18, .66, .08, .54))
+        def pole(x, y, z0, z1, r):
+            # P.lathe spins around y; rotate +y onto +z so vertical poles never degenerate.
+            m = np.array([[1, 0, 0, x], [0, 0, -1, y], [0, 1, 0, 0], [0, 0, 0, 1]], float)
+            return P.moved(P.lathe([(r, z0), (r, z1)], 6), m)
+
+        # Entrance grab rails visible right through the front-left glass doors (kept cleanly inside the curved A-pillar).
+        car.inside("bus_pole", pole(4.56, .84, .42, 2.30, .016))
+        car.inside("bus_pole", pole(5.26, .80, .42, 2.26, .016))
+
+        # Build one pair seat squab + back and stamp across all 5 saloon rows.
+        squab = B.solid_box((0.0, 0.0, 0.0), (.42, .78, .12), .035, cell=.06)
+        sback = B.solid_box((0.0, 0.0, 0.0), (.11, .78, .62), .035, .16, cell=.06)
+        for sx in (3.10, 2.22, 1.34, .46, -.42):
+            base_z = .86 if sx >= .4 else 1.06
+            for side in (1, -1):
+                sy = side * .62
+                car.inside("bus_seat", P.moved(squab, np.array([[1, 0, 0, sx + .12], [0, 1, 0, sy], [0, 0, 1, base_z], [0, 0, 0, 1]], float)))
+                car.inside("bus_seat", P.moved(sback, np.array([[1, 0, 0, sx - .10], [0, 1, 0, sy], [0, 0, 1, base_z + .34], [0, 0, 0, 1]], float)))
+                car.inside("bus_pole", P.tube([(sx - .14, sy - .34, base_z + .67), (sx - .14, sy + .34, base_z + .67)], .014, 5))
+            if sx in (3.10, 1.34, -.42):
+                for side in (1, -1):
+                    car.inside("bus_pole", pole(sx - .14, side * .25, .42, 2.48, .016))
+        # Overhead yellow grab rails running down both sides of the gangway.
+        for side in (1, -1):
+            car.inside("bus_pole", P.tube([(-.60, side * .28, 2.24), (4.20, side * .28, 2.24)], .016, 6))
+        # Rear 4-seat bench across the engine bulkhead.
+        car.inside("bus_seat", B.solid_box((-1.18, 0.0, 1.12), (.44, 1.88, .14), .04, cell=.06))
+        car.inside("bus_seat", B.solid_box((-1.42, 0.0, 1.46), (.12, 1.88, .64), .04, .16, cell=.06))
+        car.inside("bus_pole", P.tube([(-1.46, -.85, 1.79), (-1.46, .85, 1.79)], .014, 5))
+
+    return car
+
+
+CARS = {f.__name__: f for f in (supermini, hatchback, runabout, estate, crossover, carrier, panel, courier, bus)}

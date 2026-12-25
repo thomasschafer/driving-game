@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { EX90 } from '../car/spec';
 import { Vehicle } from '../car/vehicle';
 import { type MapData, RoadMap } from './roadmap';
-import { ground, meta, read } from './testing';
+import { ground, json, meta } from './testing';
 
-const map = new RoadMap(JSON.parse(read('map.json').toString()) as MapData);
+const map = new RoadMap(json<MapData>('world/map.json'));
 
 describe('jumping to a road', () => {
   it('finds the road beside a point, whichever way you face unless it is one-way', () => {

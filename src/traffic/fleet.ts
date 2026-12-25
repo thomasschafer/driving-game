@@ -6,19 +6,43 @@ import { DETAIL_LAYER } from '../render/layers';
 import { type CarLook, type CarModels, type CarSize, type Lights, PLATES, wheelPlace } from '../world/cars';
 import type { Ground } from '../world/ground';
 import { DETAILED_TO } from '../world/parked';
-import type { CarShape, TrafficCar } from './car';
+import { type CarShape, type TrafficCar } from './car';
 import type { Traffic } from './simulation';
 
 /** Kilograms for each cubic metre of a car's outline, which comes to about 1.2 t for a small car and 2.1 t for a van. */
 const DENSITY = 110;
 
-/** The traffic's types of car, as common as they are among the parked ones. */
+const VANS = new Set(['panel', 'courier']);
+/** Weyline Surrey green for the moving town buses. */
+const BUS_COLOUR: readonly [number, number, number] = [0.009, 0.072, 0.042];
+const BUS_MASS = 7400;
+
+/** The traffic's types of vehicle: ordinary cars and vans matching parked ones, plus a single-decker town bus. */
 export function trafficShapes(models: CarModels, parked: readonly CarLook[]): CarShape[] {
   if (!parked.length) throw new Error('There are no parked cars for the traffic to resemble');
-  return parked.map(({ type }) => {
+  const vehicles: CarShape[] = parked.map(({ type }) => {
     const { length, width, height, rear, base } = models.size(type);
-    return { name: type, front: length / 2 - rear, back: length / 2 + rear, half: width / 2, wheelbase: base, mass: length * width * height * DENSITY };
+    return {
+      name: type,
+      kind: VANS.has(type) ? 'van' : 'car',
+      front: length / 2 - rear,
+      back: length / 2 + rear,
+      half: width / 2,
+      wheelbase: base,
+      mass: length * width * height * DENSITY,
+    };
   });
+  const bus = models.size('bus');
+  vehicles.push({
+    name: 'bus',
+    kind: 'bus',
+    front: bus.length / 2 - bus.rear,
+    back: bus.length / 2 + bus.rear,
+    half: bus.width / 2,
+    wheelbase: bus.base,
+    mass: BUS_MASS,
+  });
+  return vehicles;
 }
 
 /** Types old enough to have no daytime running lights. */
@@ -38,6 +62,8 @@ class Appearance {
   /** On the ground under the car, facing the way it does. */
   readonly root = new THREE.Matrix4();
   readonly tilt = { pitch: 0, roll: 0, z: 0 };
+  /** The last height that was known, for cars going where the ground isn't loaded. */
+  private level = 0;
   detailed = false;
   distant = false;
   spin = 0;
@@ -56,7 +82,7 @@ class Appearance {
     const { size, tilt, sway, lights } = this;
     const [c, s] = [Math.cos(car.heading), Math.sin(car.heading)];
     const known = car.onRoute ? car.path.height(car.s) : undefined;
-    const height = (along: number, across: number) => ground.height(car.x + along * c - across * s, car.y + along * s + across * c);
+    const height = (along: number, across: number) => ground.heightOr(car.x + along * c - across * s, car.y + along * s + across * c, this.level);
     const [rear, front, half] = [size.rear, size.rear + size.base, size.hub];
     const [rl, rr, fl, fr] = known === undefined ? [height(rear, half), height(rear, -half), height(front, half), height(front, -half)] : [known, known, known, known];
     const pitch = Math.atan2((fl + fr - rl - rr) / 2, size.base);
@@ -68,6 +94,7 @@ class Appearance {
     tilt.pitch += (pitch - tilt.pitch) * ease;
     tilt.roll += (roll - tilt.roll) * ease;
     tilt.z += (z - tilt.z) * ease;
+    this.level = z;
 
     const steps = Math.max(1, Math.ceil(dt * 60));
     for (let i = 0; i < steps; i++) {
@@ -146,6 +173,8 @@ function underside(count: number): THREE.InstancedMesh {
 
 /** Metres within which the shade under cars shows. */
 const SHADED_TO = 95;
+/** Parked cars use number plates below this index; moving traffic takes the rest. */
+const TRAFFIC_PLATES_FROM = 120;
 
 /** Draws the traffic. */
 export class Fleet {
@@ -165,8 +194,7 @@ export class Fleet {
     // One spare while a car that has gone gives up its place.
     const most = quality.traffic + 1;
     this.most = most;
-    const taken = new Set(parked.map((p) => p.plate));
-    this.plates = Array.from({ length: PLATES }, (_, i) => i).filter((i) => !taken.has(i));
+    this.plates = Array.from({ length: PLATES - TRAFFIC_PLATES_FROM }, (_, i) => i + TRAFFIC_PLATES_FROM);
     if (this.plates.length < most) throw new Error('There are too few number plates left for the traffic');
     this.shade = underside(most);
     const clothes = new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.85 });
@@ -174,7 +202,8 @@ export class Fleet {
     this.drivers = new THREE.InstancedMesh(driver(), clothes, most);
     this.drivers.layers.set(DETAIL_LAYER);
     this.drivers.frustumCulled = false;
-    for (const design of new Set(parked.map((p) => p.wheel))) this.wheels.set(design, models.wheels(design, most * WHEELS));
+    const designs = new Set([...parked.map((p) => p.wheel), 'bus']);
+    for (const design of designs) this.wheels.set(design, models.wheels(design, most * WHEELS));
     this.shared = [this.shade, this.drivers, ...this.wheels.values()];
     for (const mesh of this.shared) {
       mesh.count = 0;
@@ -210,15 +239,20 @@ export class Fleet {
     if (!detailed) return;
     const wheels = this.wheels.get(look.wheel)!;
     for (let i = 0; i < WHEELS; i++) wheels.setMatrixAt(wheels.count++, wheelPlace(size, i, steer, spin, matrix).premultiply(root));
-    this.drivers.setMatrixAt(this.drivers.count++, matrix.makeTranslation(size.seat[0] - 0.15, size.seat[1] + 0.05, 0.37).premultiply(body.matrix));
+    this.drivers.setMatrixAt(this.drivers.count++, matrix.makeTranslation(size.seat[0] - 0.15, size.seat[1] + 0.05, size.seat[2] ?? 0.37).premultiply(body.matrix));
   }
 
   private dress(car: TrafficCar): Appearance {
-    const alike = this.parked.filter((p) => p.type === car.shape.name);
-    const like = alike[Math.floor(this.random() * alike.length)];
-    if (!like) throw new Error(`No parked car to copy for a "${car.shape.name}"`);
     const plate = this.plates.shift()!;
     if (this.shown.size >= this.most) throw new Error('More traffic than there is room to draw');
+    const like: CarLook = car.isBus
+      ? { type: 'bus', wheel: 'bus', colour: BUS_COLOUR, metallic: false, dirt: 0.18 + this.random() * 0.2, plate }
+      : (() => {
+          const alike = this.parked.filter((p) => p.type === car.shape.name);
+          const picked = alike[Math.floor(this.random() * alike.length)];
+          if (!picked) throw new Error(`No parked car to copy for a "${car.shape.name}"`);
+          return picked;
+        })();
     const body = this.spare.get(like.type)?.pop() ?? this.models.car(like, false);
     body.matrixAutoUpdate = body.visible = false;
     const appearance = new Appearance(like, plate, this.models.size(like.type), body);

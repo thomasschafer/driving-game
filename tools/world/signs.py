@@ -6,7 +6,7 @@ from PIL import Image, ImageDraw, ImageFont
 FONTS = [("/System/Library/Fonts/Supplemental/Georgia.ttf", 0), ("/System/Library/Fonts/Supplemental/Georgia Bold.ttf", 0), ("/System/Library/Fonts/Supplemental/Futura.ttc", 0),
          ("/System/Library/Fonts/HelveticaNeue.ttc", 1), ("/System/Library/Fonts/Supplemental/GillSans.ttc", 0), ("/System/Library/Fonts/Supplemental/Baskerville.ttc", 0),
          ("/System/Library/Fonts/Optima.ttc", 0), ("/System/Library/Fonts/Avenir Next.ttc", 0), ("/System/Library/Fonts/Supplemental/Times New Roman.ttf", 0)]
-SIZE, LINE = 2048, 54
+SIZE, LETTERS = 2048, 40
 
 # Reserved bottom-right block for the seamless Flemish-bond header tile (384 px + 12 px wrapped bleed border).
 DIAPER_INNER, DIAPER_PAD = 384, 12
@@ -280,54 +280,38 @@ def atlas(names, path):
     """names: {key: (text, font number)}. Returns {key: {uv: (left, bottom, right, top), aspect, ...}}."""
     image = Image.new("L", (SIZE, SIZE), 0)
     draw = ImageDraw.Draw(image)
-    x = y = 4
-    row_h = LINE
+    cached, waiting = {}, []
 
-    def limit_x(cy, ch):
-        return (SIZE - DIAPER_BOX - 8) if (cy + ch > SIZE - DIAPER_BOX - 8) else (SIZE - 4)
+    def later(w, h, paint):
+        """Everything is placed at the end, tallest first, which leaves the fewest gaps. `paint` is given where it goes."""
+        entry = dict(aspect=w / h)
+        waiting.append((h, w, paint, entry))
+        return entry
 
-    def place(w, h):
-        nonlocal x, y, row_h
-        if x + w > limit_x(y, h):
-            x, y = 4, y + row_h + 6
-            row_h = h
-        if x + w > limit_x(y, h) or y + h > SIZE - 4:
-            raise ValueError("the sign atlas is full")
-        row_h = max(row_h, h)
-        px, py = x, y
-        x += w + 8
-        return px, py
-
-    cached = {}
-
-    def put(text, number, pt_override=None):
-        key = (text, number % len(FONTS), pt_override)
+    def put(text, number, pt=LETTERS):
+        key = (text, number % len(FONTS), pt)
         if key in cached:
             return cached[key]
         file, index = FONTS[key[1]]
         lines = text.split("\n")
         if len(lines) == 1:
-            pt = pt_override or 44
-            h = int(pt * 1.24) if pt_override else LINE
+            h = int(pt * 1.24)
             font = ImageFont.truetype(file, pt, index=index)
             l, t, r, b = draw.textbbox((0, 0), text, font=font)
             w = r - l + 8
-            px, py = place(w, h)
             a, d = font.getmetrics()
-            draw.text((px + 4 - l, py + (h - a - d) / 2), text, font=font, fill=255)
+            entry = later(w, h, lambda px, py: draw.text((px + 4 - l, py + (h - a - d) / 2), text, font=font, fill=255))
         else:
             pt = 40 if len(lines) == 2 else 32
             font = ImageFont.truetype(file, pt, index=index)
             boxes = [draw.textbbox((0, 0), ln, font=font) for ln in lines]
-            ws = [r - l for l, _, r, _ in boxes]
             line_h = int(pt * 1.16)
-            w, h = max(ws) + 12, line_h * len(lines) + 8
-            px, py = place(w, h)
+            w, h = max(r - l for l, _, r, _ in boxes) + 12, line_h * len(lines) + 8
             a, d = font.getmetrics()
-            for i, (ln, (l, _, r, _)) in enumerate(zip(lines, boxes)):
-                lw = r - l
-                draw.text((px + (w - lw) / 2 - l, py + 4 + i * line_h + (line_h - a - d) / 2), ln, font=font, fill=255)
-        entry = dict(uv=(px / SIZE, 1 - (py + h) / SIZE, (px + w) / SIZE, 1 - py / SIZE), aspect=w / h)
+            def paint(px, py):
+                for i, (ln, (l, _, r, _)) in enumerate(zip(lines, boxes)):
+                    draw.text((px + (w - r + l) / 2 - l, py + 4 + i * line_h + (line_h - a - d) / 2), ln, font=font, fill=255)
+            entry = later(w, h, paint)
         cached[key] = entry
         return entry
 
@@ -342,9 +326,10 @@ def atlas(names, path):
     # Pack suburban shop, pub, station and church names from houses.py, plus custom landmark signs.
     from houses import sign_names as suburban_sign_names
     from landmarks import LANDMARK_SIGNS
-    buildings = {key: put(text, number, pt_override=36) for key, (text, number) in suburban_sign_names().items()}
+    # Signs away from the drives round the town are packed smaller, as there are so many.
+    buildings = {key: put(text, number, 32 if near else 18) for key, (text, number, near) in suburban_sign_names().items()}
     for key, (text, number) in LANDMARK_SIGNS.items():
-        buildings[key] = put(text, number, pt_override=40)
+        buildings[key] = put(text, number, 40)
 
     # Pack hanging-sign lettering and trade/heraldic icons into the remaining atlas space.
     hanging_texts = {}
@@ -353,14 +338,26 @@ def atlas(names, path):
 
     agent_boards = {lbl: put(lbl, 2) for lbl in ("FOR\nSALE", "TO\nLET", "SOLD")}
     num_pool = [str(n) for n in range(1, 25)] + ["27", "31", "36", "42", "48", "53", "64", "72", "85", "96", "108", "124"]
-    house_numbers = {s: put(s, 1, pt_override=28) for s in num_pool}
+    house_numbers = {s: put(s, 1, 28) for s in num_pool}
 
     icons = {}
     for icon_name in ICONS:
         im = _draw_icon(icon_name, 84)
-        px, py = place(84, 84)
-        image.paste(im, (px, py))
-        icons[icon_name] = dict(uv=(px / SIZE, 1 - (py + 84) / SIZE, (px + 84) / SIZE, 1 - py / SIZE), aspect=1.0)
+        icons[icon_name] = later(84, 84, lambda px, py, im=im: image.paste(im, (px, py)))
+
+    shelves, y = [], 4
+    for h, w, paint, entry in sorted(waiting, key=lambda item: -item[0]):
+        shelf = next((s for s in shelves if s[1] + w <= s[2]), None)
+        if shelf is None:
+            # The bottom right corner is kept for the bricks.
+            shelf = [y, 4, SIZE - (DIAPER_BOX + 8 if y + h > SIZE - DIAPER_BOX - 8 else 4)]
+            if y + h > SIZE - 4 or 4 + w > shelf[2]:
+                raise ValueError("the sign atlas is full")
+            shelves.append(shelf)
+            y += h + 6
+        paint(shelf[1], shelf[0])
+        entry["uv"] = (shelf[1] / SIZE, 1 - (shelf[0] + h) / SIZE, (shelf[1] + w) / SIZE, 1 - shelf[0] / SIZE)
+        shelf[1] += w + 8
 
     # Paste seamless Flemish-bond diaper tile into the reserved bottom-right corner.
     dx0, dy0 = SIZE - DIAPER_BOX, SIZE - DIAPER_BOX

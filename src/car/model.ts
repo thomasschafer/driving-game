@@ -330,7 +330,7 @@ class RoadSheet {
   settle(ground: Ground, { x, y, z, heading }: Vehicle): void {
     const [c, s] = [Math.cos(heading), Math.sin(heading)];
     const { heights, columns, corners } = this;
-    corners.forEach(([ahead, aside], i) => (heights[i] = ground.height(x + ahead * c - aside * s, y + ahead * s + aside * c) - z));
+    corners.forEach(([ahead, aside], i) => (heights[i] = ground.heightOr(x + ahead * c - aside * s, y + ahead * s + aside * c, z) - z));
     // The highest of each point and its neighbours, or kerbs would poke through between the points.
     corners.forEach((_, i) => {
       const column = i % columns;

@@ -56,7 +56,6 @@ export interface PeopleData {
   readonly near: LodSpec;
   readonly far: LodSpec;
   readonly characters: readonly CharacterInfo[];
-  readonly places: PeoplePlaces;
 }
 
 /** Per-instance muted British summer clothing palette (linear RGB). */

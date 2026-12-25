@@ -1,18 +1,40 @@
 /** Runs the traffic with a stand-in for the player, for tests. */
 import { type Box, touching } from '../car/obstacle';
 import { ground, read } from '../world/testing';
-import type { CarShape, TrafficCar } from './car';
+import { BUS_SHAPE, type CarShape, type TrafficCar } from './car';
 import { type Path, type Point, type RoadData, Roads } from './roads';
 import { type Player, Traffic } from './simulation';
 
-export const roads = new Roads(JSON.parse(read('traffic.json').toString()) as RoadData);
+export const rawRoadData = JSON.parse(read('traffic.json').toString()) as RoadData;
+export const roads = new Roads(rawRoadData);
 
-/** The sizes recorded in the built models. */
-export const shapes: readonly CarShape[] = (() => {
+const VANS = new Set(['panel', 'courier']);
+
+/** The car and van sizes recorded in the built models. */
+export const carShapes: readonly CarShape[] = (() => {
   const file = read('parked.glb');
   const { nodes } = JSON.parse(file.toString('utf8', 20, 20 + file.readUInt32LE(12))) as { nodes: { name: string; extras?: { length?: number; width: number; rear: number; base: number } }[] };
-  return nodes.flatMap(({ name, extras: e }) => (e?.length ? [{ name, front: e.length / 2 - e.rear, back: e.length / 2 + e.rear, half: e.width / 2, wheelbase: e.base, mass: 1400 }] : []));
+  return nodes.flatMap(({ name, extras: e }) => (e?.length && name !== 'bus' ? [{ name, kind: VANS.has(name) ? ('van' as const) : ('car' as const), front: e.length / 2 - e.rear, back: e.length / 2 + e.rear, half: e.width / 2, wheelbase: e.base, mass: 1400 }] : []));
 })();
+
+/** Every traffic vehicle shape, including cars, vans and the single-decker town bus. */
+export const shapes: readonly CarShape[] = [...carShapes, BUS_SHAPE];
+
+/** Nearest road path to a world coordinate, for placing test drivers without fragile numeric path IDs. */
+export function roadNear(x: number, y: number): Path {
+  const p: Point = { x: 0, y: 0, angle: 0, bend: 0 };
+  let best: { path: Path; d: number } | undefined;
+  for (const path of roads.pathsNear(x, y, 80)) {
+    if (path.kind !== 'road' || path.leadsOff !== undefined) continue;
+    for (let s = 0; s <= path.length; s += 4) {
+      path.at(s, p);
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (!best || d < best.d) best = { path, d };
+    }
+  }
+  if (!best) throw new Error(`No road found near (${x}, ${y})`);
+  return best.path;
+}
 
 /** Repeatable random numbers. */
 export function seeded(seed: number): () => number {
@@ -149,10 +171,10 @@ export function trial(seed: number, seconds: number, player: Stand | Bystander, 
     const { cars } = traffic;
     const see = frames % 10 === 0 ? roads.viewFrom(camera.x, camera.y) : undefined;
     for (const [i, car] of cars.entries()) {
-      const where = `${time.toFixed(1)} s, car ${car.id} on ${car.path.id} at ${car.s.toFixed(1)} (${car.x.toFixed(1)}, ${car.y.toFixed(1)})`;
+      const where = `${time.toFixed(1)} s, car ${car.id} (${car.shape.name}) on ${car.path.id} at ${car.s.toFixed(1)} (${car.x.toFixed(1)}, ${car.y.toFixed(1)})`;
       const was = before.get(car);
       for (const other of cars.slice(i + 1)) {
-        if (Math.abs(car.x - other.x) > 6 || Math.abs(car.y - other.y) > 6 || !touching(car, other)) continue;
+        if (Math.abs(car.x - other.x) > 9 || Math.abs(car.y - other.y) > 9 || !touching(car, other)) continue;
         const key = `${car.id}/${other.id}`;
         if (!touchingNow.has(key)) found.overlaps.push(`${where} and ${other.id} on ${other.path.id} at ${other.s.toFixed(1)}`);
         touchingNow.add(key);

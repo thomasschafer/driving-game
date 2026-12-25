@@ -44,7 +44,7 @@ const shutter = Fn(([image, velocity]: [THREE.TextureNode, THREE.TextureNode]) =
  * Uniforms, so that they can be tuned while the game runs (`game.look`). `toe` is how far shadows are spared the added
  * contrast: at 0, brick in shade prints almost black.
  */
-export const LOOK = { contrast: uniform(0.62), toe: uniform(1), saturation: uniform(1.04), exposure: uniform(0.88) };
+export const LOOK = { contrast: uniform(0.5), toe: uniform(1), saturation: uniform(1.04), exposure: uniform(0.92) };
 
 /** AgX keeps highlights natural but prints flat, so add the contrast and colour a camera would. */
 const grade = Fn(([colour]: [THREE.Node<'vec3'>]) => {

@@ -22,8 +22,15 @@ const ALL_ROUND = 30;
 const SLACK = 6;
 /** Over these last metres before that, each model shows through the other, so that a tree doesn't change shape all at once. */
 const BLEND = 14;
-/** Sizes of the blocks that simple trees are culled in, near the route and beyond it. */
-const [NEAR_BLOCK, FAR_BLOCK] = [240, 400];
+/** Metres along each side of the blocks that simple trees are drawn in. */
+const BLOCK = 256;
+/** Simple trees are all drawn to this distance, and fewer and fewer beyond it: from far away a wood is one canopy. */
+const WHOLE_TO = 300;
+const FEWEST = 0.1;
+/** Room for detailed trees of each kind. In a thicker wood than that, some stay simple. */
+const MOST_DETAILED = 700;
+/** Frames between looking at how many distant trees to draw. */
+const RECOUNT = 20;
 /** Alpha-test cut-off, matched by the coverage-preserving mipmap builder so distant crowns keep the same density. */
 const ALPHA_TEST = 0.44;
 /** Cells across each axis of leaves.webp (4 x 4 grid of power-of-two tiles). */
@@ -280,7 +287,7 @@ function variantOf(kind: Kind, [x, y]: Placement, farShared: boolean): number {
 export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees> {
   const [{ scene }, places, rawLeafMap, barkMap] = await Promise.all([
     assets.model('trees.glb'),
-    assets.json<{ near: Plan; far: Plan }>('trees.json'),
+    assets.json<Plan>('world/trees.json'),
     assets.texture('textures/leaves', true),
     assets.texture('textures/bark_c', true),
   ]);
@@ -440,28 +447,25 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
     return { mesh, geometry, instPos, instMeta, instTone };
   };
   /** Simple trees, one mesh for each kind in a block. */
-  const simple = (plan: Plan, size: number, shadows: boolean): Standing[] =>
-    [...blocks(plan, size)].flatMap(([key, trees]) => {
-      const farKind = key.slice(0, key.indexOf(' ')) as Kind;
-      const variantCount: 1 | 2 | 4 = farKind === 'lime' ? 4 : 1;
-      const g = grove(farModels.get(farKind)!, trees.length, shadows, variantCount);
-      const standing = trees.map(({ kind, at }, slot) => {
-        const variant = variantOf(kind, at, true);
-        writeTone(g, slot, at);
-        writePose(g, slot, at, true, 2, variant);
-        return { kind, at, grove: g, slot, farVariant: variant, detail: undefined, share: 0 };
-      });
-      g.geometry.boundingSphere = around(trees);
-      return standing;
+  const woods: Wood[] = [...blocks(places)].map(([key, trees]) => {
+    const farKind = key.slice(0, key.indexOf(' ')) as Kind;
+    const g = grove(farModels.get(farKind)!, trees.length, true, farKind === 'lime' ? 4 : 1);
+    const standing = trees.map(({ kind, at }, slot): Standing => {
+      const farVariant = variantOf(kind, at, true);
+      writeTone(g, slot, at);
+      writePose(g, slot, at, true, 2, farVariant);
+      return { kind, at, slot, farVariant, detail: undefined, share: 0 };
     });
-  simple(thinned(places.far, quality.woodland), FAR_BLOCK, false);
-  const changing = simple(places.near, NEAR_BLOCK, true);
+    const sphere = around(trees);
+    g.geometry.boundingSphere = sphere;
+    return { grove: g, trees: standing, sphere, detailed: 0 };
+  });
 
   // Each kind has one mesh of detailed trees, whose slots go to whichever trees are close. A tree keeps its slot while it's
   // close, because temporal anti-aliasing compares every slot with where it was in the last frame.
   const detailed = new Map(kinds.map((kind) => {
     const variantCount: 1 | 2 | 4 = kind === 'lime' || kind === 'oak' ? 2 : 1;
-    const g = grove(nearModels.get(kind)!, Math.max(1, places.near[kind].length), true, variantCount);
+    const g = grove(nearModels.get(kind)!, Math.max(1, Math.min(places[kind].length, MOST_DETAILED)), true, variantCount);
     g.mesh.frustumCulled = false;
     // Starting with one empty slot gets each kind ready to draw while the game loads, not when the first one comes near.
     g.geometry.instanceCount = 1;
@@ -471,38 +475,67 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
   const reach = DETAILED_TO * quality.treeRange;
   // Low quality has no temporal smoothing over static screen-space dither, so swap cleanly at reach (hysteresis via SLACK avoids flicker).
   const blend = quality.effects ? BLEND : 0;
+  const whole = WHOLE_TO * quality.woodland;
+  let frame = 0;
+
+  /** Swap the trees of one block between simple and detailed. */
+  const swap = (wood: Wood, position: THREE.Vector3) => {
+    for (const tree of wood.trees) {
+      const [dx, dz] = [tree.at[0] - position.x, -tree.at[1] - position.z];
+      const gap = Math.hypot(dx, dz);
+      const slack = tree.detail === undefined ? 0 : SLACK;
+      const wanted = gap < ALL_ROUND + slack || (gap < reach + slack && dx * ahead.x + dz * ahead.z > gap * (tree.detail === undefined ? 0.2 : 0));
+      const { grove: det, free } = detailed.get(tree.kind)!;
+      if (wanted && tree.detail === undefined) {
+        tree.detail = free.pop() ?? (det.geometry.instanceCount < det.instMeta.count ? det.geometry.instanceCount++ : undefined);
+        if (tree.detail === undefined) continue;
+        wood.detailed++;
+        writeTone(det, tree.detail, tree.at);
+        writePose(det, tree.detail, tree.at, true, 0, variantOf(tree.kind, tree.at, false));
+      }
+      const close = wanted && tree.detail !== undefined;
+      const share = close ? (blend > 0 ? Math.min(1, Math.max(0, (reach - gap) / blend)) : 1) : 0;
+      if (tree.detail !== undefined && (share !== tree.share || share === 0)) {
+        det.instMeta.setZ(tree.detail, share);
+        det.instMeta.needsUpdate = true;
+      }
+      if (!close && tree.detail !== undefined) {
+        det.instMeta.setXY(tree.detail, 0, 0);
+        det.instMeta.needsUpdate = true;
+        free.push(tree.detail);
+        tree.detail = undefined;
+        wood.detailed--;
+      }
+      if (share === tree.share) continue;
+      writePose(wood.grove, tree.slot, tree.at, share < 1, 2 + share, tree.farVariant);
+      tree.share = share;
+    }
+  };
   return {
     root,
     update(camera) {
       camera.getWorldDirection(ahead);
-      for (const tree of changing) {
-        const [dx, dz] = [tree.at[0] - camera.position.x, -tree.at[1] - camera.position.z];
-        const gap = Math.hypot(dx, dz);
-        const slack = tree.detail === undefined ? 0 : SLACK;
-        const close = gap < ALL_ROUND + slack || (gap < reach + slack && dx * ahead.x + dz * ahead.z > gap * (tree.detail === undefined ? 0.2 : 0));
-        const { grove: det, free } = detailed.get(tree.kind)!;
-        if (close && tree.detail === undefined) {
-          tree.detail = free.pop() ?? det.geometry.instanceCount++;
-          writeTone(det, tree.detail, tree.at);
-          writePose(det, tree.detail, tree.at, true, 0, variantOf(tree.kind, tree.at, false));
-        }
-        const share = close ? (blend > 0 ? Math.min(1, Math.max(0, (reach - gap) / blend)) : 1) : 0;
-        if (tree.detail !== undefined && (share !== tree.share || share === 0)) {
-          det.instMeta.setZ(tree.detail, share);
-          det.instMeta.needsUpdate = true;
-        }
-        if (!close && tree.detail !== undefined) {
-          det.instMeta.setXY(tree.detail, 0, 0);
-          det.instMeta.needsUpdate = true;
-          free.push(tree.detail);
-          tree.detail = undefined;
-        }
-        if (share === tree.share) continue;
-        writePose(tree.grove, tree.slot, tree.at, share < 1, 2 + share, tree.farVariant);
-        tree.share = share;
+      const recount = frame++ % RECOUNT === 0;
+      for (const wood of woods) {
+        const { sphere, grove: { geometry, mesh } } = wood;
+        const gap = Math.hypot(sphere.center.x - camera.position.x, sphere.center.z - camera.position.z) - sphere.radius;
+        if (gap < reach || wood.detailed > 0) swap(wood, camera.position);
+        if (!recount) continue;
+        const share = gap <= whole ? 1 : Math.max(FEWEST, (whole / gap) ** 1.2);
+        geometry.instanceCount = Math.ceil(wood.trees.length * share);
+        mesh.castShadow = gap < quality.shadowDistance;
       }
     },
   };
+}
+
+/** The trees of one kind, seen from far away, on one block of ground. */
+interface Wood {
+  readonly grove: Grove;
+  readonly trees: readonly Standing[];
+  readonly sphere: THREE.Sphere;
+  /** How many of them are being drawn in detail. */
+  detailed: number;
 }
 
 /** A mesh with room for some trees of one kind, and each slot's pose, (share, variant) and colour attributes. */
@@ -514,20 +547,12 @@ interface Grove {
   readonly instTone: THREE.InstancedBufferAttribute;
 }
 
-/** A tree near the route: its place in a mesh of simple trees and, while it's close, in one of detailed trees, whose share of it is `share`. */
+/** A tree: its place in its block's mesh of simple trees and, while it's close, in one of detailed trees, whose share of it is `share`. */
 interface Standing extends Placed {
-  readonly grove: Grove;
   readonly slot: number;
   readonly farVariant: number;
   detail: number | undefined;
   share: number;
-}
-
-/** Some of the trees, each a little wider to make up for the rest. From far away a wood is one canopy, so it hardly shows. */
-function thinned(plan: Plan, share: number): Plan {
-  if (share >= 1) return plan;
-  const kept = Object.entries(plan).map(([kind, trees]) => [kind, trees.filter((_, i) => (i * 0.618) % 1 < share).map(([x, y, z, height, width]) => [x, y, z, height, width / Math.sqrt(share)] as const)]);
-  return Object.fromEntries(kept) as Plan;
 }
 
 /** A sphere that holds some trees, whichever way they're turned. */
@@ -548,16 +573,21 @@ function tone([x, y]: Placement): THREE.Color {
   return new THREE.Color(bright * (0.95 + 0.10 * b), bright * (0.98 + 0.05 * b), bright * (0.96 - 0.08 * b));
 }
 
-/** Trees by the kind they look like from far away and the square block of ground they're on, so that blocks out of view can be skipped. */
-function blocks(plan: Plan, size: number): Map<string, Placed[]> {
+/**
+ * Trees by the kind they look like from far away and the square block of ground they're on, so that blocks out of view can be
+ * skipped. Within a block they're in no particular order, so that the first few are spread all over it.
+ */
+function blocks(plan: Plan): Map<string, Placed[]> {
   const found = new Map<string, Placed[]>();
   for (const kind of Object.keys(KINDS) as Kind[]) {
     for (const at of plan[kind]) {
-      const key = `${KINDS[kind]} ${Math.floor(at[0] / size)},${Math.floor(at[1] / size)}`;
+      const key = `${KINDS[kind]} ${Math.floor(at[0] / BLOCK)},${Math.floor(at[1] / BLOCK)}`;
       const block = found.get(key);
       if (block) block.push({ kind, at });
       else found.set(key, [{ kind, at }]);
     }
   }
+  const scattered = ({ at: [x, y] }: Placed) => Math.abs(Math.sin(x * 127.1 + y * 311.7) * 43758.5453) % 1;
+  for (const block of found.values()) block.sort((a, b) => scattered(a) - scattered(b));
   return found;
 }

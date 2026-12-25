@@ -48,6 +48,9 @@ def join(pieces, whole):
 query = "[out:json][timeout:100];(" + "".join(f'way["{k}"]{BBOX};' for k in WAYS) + "".join(f"node[{k}]{BBOX};" for k in NODES)
 query += f'relation["building"]{BBOX};);out body geom;'
 download("https://overpass-api.de/api/interpreter", DATA / "osm" / "raw.json", urllib.parse.urlencode({"data": query}).encode())
+# The names of the parts of the towns, for the map.
+query = f'[out:json][timeout:60];node["place"]{BBOX};out;'
+download("https://overpass-api.de/api/interpreter", DATA / "osm" / "places.json", urllib.parse.urlencode({"data": query}).encode())
 for name, (service, coverage) in LIDAR.items():
     whole = DATA / "lidar" / f"{name}.tif"
     if whole.exists():
