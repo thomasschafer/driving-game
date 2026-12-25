@@ -43,6 +43,10 @@ class Raster:
         shifted = rasterio.Affine(1, 0, self.x0, 0, -1, self.y1)
         return ~geometry_mask([mapping(poly)], self.a.shape, shifted, all_touched=False)
 
+    def covers(self, poly):
+        x0, y0, x1, y1 = poly.bounds
+        return x0 > self.x0 and x1 < self.x0 + self.a.shape[1] and y1 < self.y1 and y0 > self.y1 - self.a.shape[0]
+
     def around(self, poly, margin=3):
         """The part of the raster round a shape, as looking for one building in all of it is slow."""
         x0, y0, x1, y1 = poly.bounds
@@ -103,7 +107,7 @@ def trees(dtm, dsm, footprints):
 def main():
     elements = json.loads((DATA / "osm" / "raw.json").read_text())["elements"]
     dtm, first, last = Raster("dtm"), Raster("dsm_first"), Raster("dsm_last")
-    roads, buildings, areas, lines, points, footprints = [], [], [], [], [], []
+    roads, buildings, areas, lines, points, footprints, outside = [], [], [], [], [], [], 0
     for el in elements:
         tags = el.get("tags", {})
         if el["type"] == "node":
@@ -115,6 +119,9 @@ def main():
         if "building" in tags and len(pts) >= 4:
             poly = Polygon(pts).buffer(0)
             if poly.geom_type != "Polygon" or poly.area < 4:
+                continue
+            if not dtm.covers(poly):
+                outside += 1
                 continue
             footprints.append(poly)
             b = building(el, poly, dtm, last)
@@ -132,7 +139,7 @@ def main():
                  trees=trees(dtm, first, footprints))
     (DATA / "world.json").write_text(json.dumps(world, separators=(",", ":")))
     np.savez_compressed(DATA / "terrain.npz", z=(dtm.a * 100).round().astype("i4"), x0=dtm.x0, y1=dtm.y1)
-    print({k: len(v) for k, v in world.items()})
+    print({k: len(v) for k, v in world.items()}, "left out", outside, "buildings beyond the edge of the LIDAR")
     near = [b for b in buildings if abs(b["poly"][0][0]) < 280 and -110 < b["poly"][0][1] < 60]
     for name, pick in (("eaves", lambda b: b["eaves"] - b["ground"]), ("ridge", lambda b: b["ridge"] - b["ground"])):
         print("town centre", len(near), name, np.percentile([pick(b) for b in near], [10, 25, 50, 75, 90]).round(1))
