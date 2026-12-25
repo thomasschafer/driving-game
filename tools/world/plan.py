@@ -30,7 +30,7 @@ from ground import CELL, TILE, Layout, Surface, Terrain, add_bridges, waters
 from kit import Batch
 from landmarks import LANDMARKS
 from routes import lines
-from streets import public, streets
+from streets import Street, public, road_width, streets
 
 ASSETS = ROOT / "public" / "assets"
 OUT = ROOT / "out" / "world"
@@ -107,7 +107,8 @@ def lie(world, area):
     ways, roads = lines(world), streets(world, area)
     say(f"{len(roads)} streets, {sum(s.line.intersection(area).length for s in roads) / 1000:.0f} km")
     terrain = Terrain(roads)
-    terrain.level_across(roads, [LineString(r["pts"]) for r in world["roads"] if r["tags"].get("bridge") == "yes" and r["tags"]["highway"] not in ("footway", "path", "steps")])
+    lesser = [Street(r["id"], LineString(r["pts"]), "", "service", road_width(r), False) for r in world["roads"] if r["tags"]["highway"] == "service" and LineString(r["pts"]).length > 12]
+    terrain.level_across([*roads, *lesser], [LineString(r["pts"]) for r in world["roads"] if r["tags"].get("bridge") == "yes" and r["tags"]["highway"] not in ("footway", "path", "steps")])
     terrain.carve(*waters(world, area))
     terrain.flyovers = add_bridges(world, roads, terrain)
     terrain.crown_roads(world)

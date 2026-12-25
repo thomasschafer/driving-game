@@ -23,7 +23,7 @@ LOOKS = {"woodland": ("grass", (.52, .40, .24)), "crop": ("grass", (1.12, 1.02, 
 
 
 # What grows wild, and how it looks where the ground is too steep to mow: rougher and browner.
-GROWING, STEEP = ("grass", "woodland", "crop", "rough"), (.56, .58, .42)
+GROWING, STEEP, IVY = ("grass", "woodland", "crop", "rough"), (.56, .58, .42), .81
 
 
 def surfaces(layout):
@@ -90,7 +90,7 @@ class Draped:
             out.append(np.array([t for i in range(n) for j in range(n - i) for t in ([grid[i, j], grid[i + 1, j], grid[i, j + 1]], *([[grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]]] if i + j < n - 1 else ()))]))
         return np.concatenate(out)
 
-    def lay(self, batch, material, shape, raised, tint=(1, 1, 1), angle=0.0, growing=False):
+    def lay(self, batch, material, shape, raised, tint=(1, 1, 1), angle=0.0, growing=False, lanes=None):
         if shape.is_empty:
             return
         prepare(shape)
@@ -119,6 +119,16 @@ class Draped:
         if growing:
             steep = np.clip((.94 - normals[:, 2]) / .16, 0, 1)[:, None]
             tint = np.array(tint) * (1 - steep + steep * np.array(STEEP))
+            # Ivy covers the steepest banks beside the lanes.
+            ivy = self.surface.normals(c[t].mean(1))[:, 2] < IVY
+            ivy[ivy] = shapely.dwithin(shapely.points(c[t[ivy]].mean(1)), lanes, 7.0)
+            if ivy.any():
+                used, own = np.unique(t[ivy], return_inverse=True)
+                shade = .62 + .3 * np.random.default_rng(int(abs(c[used[0]] @ [97, 389]))).random((len(used), 1))
+                batch.add("hedge", np.column_stack([c[used], self.surface(c[used])]), normals[used], uv[used] * .8, own.reshape(-1, 3), np.array([.86, 1.0, .72]) * shade)
+                t = t[~ivy]
+            if not len(t):
+                return
         batch.add(material, np.column_stack([c, self.surface(c) + (raised(c) if callable(raised) else raised)]), normals, uv, t, tint)
 
 
@@ -129,7 +139,7 @@ def lay(batch, layout, surface, triangles, tile):
     for shape, name, up, angle in surfaces(layout):
         material, tint = LOOKS.get(name, (name, (1, 1, 1)))
         for part in polygons(unary_union(polygons(shape.intersection(tile))).difference(dry) if name in (*GROWING, "yard") else shape.intersection(tile)):
-            draped.lay(batch, material, part, up, tint, angle, name in GROWING)
+            draped.lay(batch, material, part, up, tint, angle, name in GROWING, layout.lanes)
     under = lambda p: surface.low(p)
     for shape, material, lift, tint in ((layout.water, "under", 0, (1, 1, 1)), (layout.ballast.difference(layout.water), "asphalt_old", .06, LOOKS["ballast"][1])):
         for cell in squares(tile.bounds, 4.0):

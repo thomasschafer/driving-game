@@ -492,7 +492,8 @@ def dress(batch, world, height, driven):
         behind = wall.f.at((wall.u0 + wall.u1) / 2, 0, -.6)[:2]
         hit = next(((footprints[i][1], footprints[i][2]) for i in tree.query(Point(behind), predicate="intersects")), ({}, None))
         owner, owner_id = hit
-        if owner_id in LANDMARKS:
+        # Bridges and garden walls have no owner, and landmarks are finished already.
+        if owner_id is None or owner_id in LANDMARKS:
             continue
         # Whatever's added stays with its wall.
         batch.owned = True
