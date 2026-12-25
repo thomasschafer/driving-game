@@ -39,7 +39,7 @@ World coordinates are metres east (x) and north (y) of British National Grid 497
 
 - `tools/car/surface.py`: the car body is an implicit surface built from profile curves in `ex90.py`. Lamps, glass and shut lines are 2D outlines cut into the mesh, and normals come from the maths, so reflections stay clean. `fittings.py` makes the lamps, badges, seats, mirrors and wheels, and `slim.mjs` thins the meshes without making glossy panels ripple.
 - `tools/car/photos.py` solves the camera position of three reference photos, using wheel sizes and left-right symmetry. `overlay.py` draws the model's outline over them, and `trace.py` says which point on the model lies under a pixel. Measure from these rather than by eye: a photo's perspective makes the tail look about 8% too wide. `look.sh OUT.jpg press,rear34 .014` renders check views.
-- `tools/world/facade.py` builds one street front from a `Style`. `styles.py` picks styles: `KNOWN` holds buildings matched to photos by OpenStreetMap id, and the rest are seeded random. Improving realism building by building means adding to `KNOWN`. `interiors.py` has a shop interior per trade, `landmarks.py` the Pepperpot and the parish church, and `mass.py` everything off the High Street.
+- `tools/world/facade.py` builds one street front from a `Style`. `styles.py` picks styles: `KNOWN` holds buildings matched to photos by OpenStreetMap id, and the rest are seeded random. Improving realism building by building means adding to `KNOWN`. `interiors.py` has a shop interior per trade, `landmarks.py` the Pepperpot, the churches and other buildings that locals know, `landmarks_route.py` more of those along the rest of the route, and `mass.py` everything off the High Street.
 - `sidewalls.py` runs once everything else is built. It finds walls in the finished geometry, traces rays to learn which of them a driver can see and what's already on them, and fills the blank ones: windows, doors, flues, pipes, damp, old signs, ivy, and sheets on metal sheds. It prints how many of each it made.
 - `ground.py` lays out roads, pavements and water, and puts back the bridges that the LIDAR terrain has had removed. It also makes the driven roads level from side to side, changes their width gradually, smooths the kerbs (`flowing`) and rounds them at junctions. `suburb.py` adds street lights and parked cars outside the town, leaving passing places for the traffic. Parked cars have to keep clear of junctions, or `traffic_data.py` can't fit the turns.
 - `roads.py` works out who gives way at each junction, paints the markings, and lays wear, patches and covers on the surface as decals. `signage.py` puts up everything on a post, plus the level crossing and the railway track. Signs, crossings, bus stops and post boxes stand where OpenStreetMap has them, and street name plates use its names.
@@ -92,7 +92,7 @@ What matters most is the number of draws, then triangles. It draws about 1,300 o
 
 ## Known gaps, most visible first
 
-- Fronts with no photo are plausible inventions.
+- Buildings with no photo are plausible inventions, and so are the lawns by the council offices. The Cricketers was modelled from a distant photo only.
 - Side streets have roads and houses only. Collision ends 60 m from the loop.
 - Traffic doesn't use the side streets, and drivers don't sound their horns.
 - A player who drives the wrong way up a narrow street full of traffic has to wait while the queue backs up.

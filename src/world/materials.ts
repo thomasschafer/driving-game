@@ -169,14 +169,16 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   const photo = texture(stackColour, uv()).depth(layer).rgb;
   // Brick is the first three layers, and clay tile the seventh.
   const index = tint.a.mul(15);
-  const fired = step(index, 2.5).add(step(index.sub(MASONRY.indexOf('tiles')).abs(), 0.5));
+  const isLayer = (name: string) => step(index.sub(MASONRY.indexOf(name)).abs(), 0.5);
+  const fired = step(index, 2.5).add(isLayer('tiles'));
+  // Old roofs: lichen and soot have browned the clay, and slate has lost its shine.
+  const aged = mix(vec3(1), vec3(0.80, 0.84, 0.88), isLayer('tiles'));
+  const bare = mix(photo, photo.pow(vec3(BRICK.depth)).mul(BRICK.tint), fired).mul(aged).mul(tint.rgb).mul(drift);
   // Smooth, pale render shows every streak, so it gets fainter ones.
-  const isRender = step(index.sub(MASONRY.indexOf('render')).abs(), 0.5);
-  const bare = mix(photo, photo.pow(vec3(BRICK.depth)).mul(BRICK.tint), fired).mul(tint.rgb).mul(drift);
-  masonry.colorNode = mix(bare, weathered(bare, mix(0.30, 0.11, isRender)), isWall);
+  masonry.colorNode = mix(bare, weathered(bare, mix(0.30, 0.11, isLayer('render'))), isWall);
   masonry.normalNode = normalMap(texture(stackNormal, uv()).depth(layer), vec2(BRICK.bump));
   const arm = texture(stackSurface, uv()).depth(layer);
-  masonry.roughnessNode = arm.g.clamp(0.05, 1);
+  masonry.roughnessNode = arm.g.max(isLayer('slate').mul(0.82)).clamp(0.05, 1);
   masonry.aoNode = arm.r;
 
   const names = ['setts', 'pavers', 'paving', 'asphalt', 'asphalt_old', 'grass'];
