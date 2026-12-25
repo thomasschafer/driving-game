@@ -6,6 +6,7 @@ import shapely
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
+from eras import FRONTS, era_of
 from furniture import spin
 from ground import polylines
 from kit import Frame, polygons
@@ -39,6 +40,7 @@ class Plot:
     home: Polygon
     grand: bool               # Flats and other big buildings.
     public: bool = False      # A shop, a church or the like.
+    era: str = "interwar"     # When the street was built, as in eras.py.
     gaps: list = field(default_factory=list)
     drive: tuple | None = None
 
@@ -73,6 +75,7 @@ def survey(world, layout):
     tree = shapely.STRtree(homes)
     public = {i for i, b in enumerate(world["buildings"]) if welcomes(b["tags"])} | {int(i) for p in world["points"] if welcomes(p["tags"]) for i in tree.query(Point(p["p"]), predicate="dwithin", distance=1)}
     plots, empty, forecourts = [], [], []
+    passing = shapely.STRtree([s.line for s in layout.streets])
     for path in lines_of(layout):
         p, d = along(path, path.length / 2)
         close = shapely.clip_by_rect(layout.lanes, *Point(p).buffer(12).bounds)
@@ -108,7 +111,8 @@ def survey(world, layout):
             count = 1 if i in big or i in public or homes[i].area > 260 else max(1, round((stop - start) / 7.5)) if homes[i].area > 110 or stop - start > 15 else 1
             for n in range(count):
                 x0, x1 = (start + (stop - start) * (n + e) / count for e in (0, 1))
-                plots.append(Plot(path, x0, x1, out, gap, homes[i], i in big or homes[i].area > 260, i in public))
+                street = layout.streets[passing.nearest(path.interpolate((x0 + x1) / 2))]
+                plots.append(Plot(path, x0, x1, out, gap, homes[i], i in big or homes[i].area > 260, i in public, era_of(street.name, street.kind)))
             cursor = stop
         if path.length - cursor > 3:
             empty.append(Edge(path, cursor, path.length, out))
@@ -273,6 +277,22 @@ class Fence:
         rng = self.rng
         if "hedge" in kind and b - a < 3:
             kind = "wall"
+        up = rise(self.height, plot, a, b)
+        if up > .45:
+            # The garden is held back by a wall of the local stone, or of brick, with whatever grows there on top of it.
+            pts = self.points(plot, a, b, 2.2)
+            tall = min(up + .25, 2.0)
+            self.wall(pts, tall, "stone" if brick == "stone" or rng.random() < .65 else brick, False)
+            self.walls.append(LineString(pts))
+            if "hedge" in kind and b - a > 3:
+                tops = self.points(plot, a + .3, b - .3, 1.1, .75)
+                hedge(self.batch, tops, self.ground(tops) - .1, rng.uniform(.9, 1.5), rng, .30)
+            return
+        if kind == "stone wall":
+            pts = self.points(plot, a, b, 2.2)
+            self.wall(pts, rng.uniform(.7, 1.3), "stone", rng.random() < .3)
+            self.walls.append(LineString(pts))
+            return
         if kind == "hedge":
             self.hedge(plot, a, b, rng.uniform(1.0, 1.75))
             return
@@ -304,7 +324,7 @@ def gate(fence, plot, a, b, tall):
             f.rect("paint", u, u + (.018 if iron else .085), .1, tall, .012, tint)
 
 
-KINDS = ("hedge", "wall", "wall and hedge", "pickets", "railings", "open")
+KINDS = ("hedge", "wall", "wall and hedge", "pickets", "railings", "open", "stone wall")
 
 
 def boundary(plot):
@@ -314,8 +334,15 @@ def boundary(plot):
     if rng.random() < .5:
         # The same for everybody in this stretch of the street.
         rng = seeded("row", *np.round(middle / 45).tolist(), plot.deep > 2.6)
-    weight = (.30, .30, .12, .07, .05, .16) if plot.deep > 2.6 else (.10, .46, .16, .05, .18, .05)
-    return rng.choices(KINDS, weight)[0], rng.choices(list(BRICKS), (.42, .22, .30, .06))[0]
+    weight = FRONTS[plot.era] if plot.deep > 2.6 else (.08, .42, .14, .05, .18, .05, .08)
+    brick = {"victorian": "brick_red", "villa": "stone", "cottage": "stone"}.get(plot.era) if rng.random() < .4 else None
+    return rng.choices(KINDS, weight)[0], brick or rng.choices(list(BRICKS), (.42, .22, .30, .06))[0]
+
+
+def rise(height, plot, a, b):
+    """How much higher the garden is than the pavement, a little way in from the property line."""
+    at = np.linspace(a, b, 4)
+    return float(np.median(height([plot.at(s, 1.4) for s in at]) - height([plot.at(s, -.3) for s in at])))
 
 
 def dress(batch, layout, height, plots, empty):
@@ -331,7 +358,6 @@ def dress(batch, layout, height, plots, empty):
         if plot.public:
             continue
         rng = fence.rng = seeded("plot", *np.round(plot.at((plot.start + plot.end) / 2), 1).tolist())
-        wide = plot.end - plot.start
         kind, brick = boundary(plot)
         if plot.deep > .9:
             cursor = plot.start + (.0 if rng.random() < .7 else .3)
@@ -363,7 +389,6 @@ def dress(batch, layout, height, plots, empty):
 
 def planting(batch, plot, gardens, here, kind, rng):
     """Shrubs under the windows and flowers along the front."""
-    wide = plot.end - plot.start
     if plot.deep < 1.1:
         return
     for s in np.arange(plot.start + .5, plot.end - .4, .85):

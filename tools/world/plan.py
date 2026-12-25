@@ -40,7 +40,7 @@ MARGIN = 64.0                 # Metres round a tile that are built with it.
 HERE = Path(__file__).resolve().parent
 # What decides the plan, and what only matters once a tile is built.
 LYING = ("streets", "ground", "tin", "kit")
-PLANNING = ("plan", "streets", "ground", "tin", "plots", "houses", "modern", "town", "styles", "signs", "sprites", "mass", "kit", "trees")
+PLANNING = ("plan", "streets", "ground", "tin", "plots", "eras", "houses", "modern", "town", "styles", "signs", "sprites", "mass", "kit", "trees")
 
 
 MAPS = ROOT / "data" / "world.json", ROOT / "data" / "terrain.npz"

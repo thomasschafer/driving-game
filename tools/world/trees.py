@@ -1138,6 +1138,7 @@ def build_models(root, write_hedge=False):
 def place(trees, layout, height):
     """Which kind each tree is, how high its foot is and how wide its crown: {kind: [[x, y, z, height, width]]}, and the trunks as (x, y, radius)."""
     import shapely
+    from scipy.spatial import cKDTree
 
     from streets import seeded
     out, trunks = {}, []
@@ -1149,12 +1150,14 @@ def place(trees, layout, height):
     keep = ~shapely.contains(blocked, spots) & (shapely.distance(spots, layout.lanes) > .9)
     wet, urban = shapely.distance(spots, layout.water) < 9, shapely.contains(layout.town.buffer(22), spots)
     beside, z = shapely.distance(spots, layout.lanes), height(t[:, :2])
-    for p, h, w, u, road in zip(t[keep], z[keep], wet[keep], urban[keep], beside[keep]):
+    # Trees in a wood grow tall and narrow, each with only as much room as its neighbours leave it.
+    space = cKDTree(t[:, :2]).query(t[:, :2], 3)[0][:, 1:].mean(1)
+    for p, h, w, u, road, gap in zip(t[keep], z[keep], wet[keep], urban[keep], beside[keep], space[keep]):
         rng = seeded("tree", *p[:2].tolist())
         kind, room = choose(p, w, u, rng), (road - 1.9) * 2
         if kind == "conifer" and room < p[2] * .3:
             kind = "lime" if p[2] > 6 else "birch"
-        width = np.clip(p[3] * 2, p[2] * .45, p[2] * 1.05) * SLIM.get(kind, 1)
+        width = np.clip(min(p[3] * 2, max(gap * 1.5, p[2] * .3)), p[2] * .3, p[2] * 1.05) * SLIM.get(kind, 1)
         if kind == "conifer":
             width = min(width, room)
         width = min(width, (road - .35) * .7 / TRUNK[kind])

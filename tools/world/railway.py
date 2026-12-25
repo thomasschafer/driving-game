@@ -68,7 +68,42 @@ class Level:
         return float(np.interp(self.rail.project(Point(p)), self.s, self.z))
 
 
-def bridge(batch, c):
+ARCHED = 11.5                 # Spans up to this are brick arches. Longer ones are steel.
+
+
+def arch(batch, c):
+    """A brick arch through the embankment, with wing walls. Returns the lines of its sides."""
+    n, reach, wing = left(c.ahead), c.long / 2, 7.0
+    spring, crown = c.road + 2.3, min(c.z - .9, c.road + 5.4)
+    curve = [(np.cos(t) * reach, spring + np.sin(t) * (crown - spring)) for t in np.linspace(np.pi, 0, 15)]
+    top = c.z + PARAPET - .2
+    for way, out in ((c.ahead, -n), (-c.ahead, n)):
+        f = Frame(batch, c.middle + out * c.wide / 2, way, 0)
+        for (a, za), (b, zb) in zip(curve[:-1], curve[1:]):
+            f.quad("brick_dark", [(a, za, 0), (b, zb, 0), (b, top, 0), (a, top, 0)], BRICK, [(a, za), (b, zb), (b, top), (a, top)])
+            # A ring of bricks on edge, standing a little proud.
+            k = 1.10
+            f.quad("brick_red", [(a, za, .04), (b, zb, .04), (b * k, spring + (zb - spring) * k + .05, .04), (a * k, spring + (za - spring) * k + .05, .04)], (.70, .56, .50))
+        for u0, u1 in ((-reach - wing, -reach), (reach, reach + wing)):
+            f.rect("brick_dark", u0, u1, c.road - .6, top, 0, BRICK)
+        f.box("concrete", -reach - wing - .1, reach + wing + .1, top, top + .22, -.42, .12, STONE, "flrtb"), f.box("brick_dark", -reach - wing, reach + wing, c.z - .15, c.z + .05, 0, .09, BRICK, "ftb")
+        back = Frame(batch, c.middle + out * (c.wide / 2 - .36), -way, 0)
+        back.rect("brick_dark", -reach - wing, reach + wing, c.z - .4, top, 0, BRICK)
+    # The barrel, seen from inside, and the walls that it springs from.
+    f = Frame(batch, c.middle, c.ahead, 0)
+    half = c.wide / 2
+    for (a, za), (b, zb) in zip(curve[:-1], curve[1:]):
+        f.quad("brick_dark", [(b, zb, -half), (b, zb, half), (a, za, half), (a, za, -half)], (.52, .45, .42), [(0, zb * 2), (c.wide, zb * 2), (c.wide, za * 2), (0, za * 2)])
+    for sign in (1, -1):
+        g = Frame(batch, c.middle + c.ahead * sign * reach + n * sign * half, -n * sign, c.road)
+        g.rect("brick_dark", 0, c.wide, -.6, spring - c.road, 0, (.58, .50, .46))
+    f.box("concrete", -reach - 3, reach + 3, c.z - .06, c.z, -half + .3, half - .3, (.35, .33, .30), "t")
+    side = n * (half + .1)
+    ends = [LineString([c.middle + c.ahead * k * reach - side, c.middle + c.ahead * k * reach + side]) for k in (1, -1)]
+    return ends + [LineString([c.middle + n * s * half + c.ahead * k * reach, c.middle + n * s * half + c.ahead * k * (reach + wing)]) for s in (1, -1) for k in (1, -1)]
+
+
+def girders(batch, c):
     """A plate girder deck on brick abutments. Returns the abutments' lines."""
     n = left(c.ahead)
     soffit, reach = c.z - DEEP, c.long / 2
@@ -184,6 +219,6 @@ def build(batch, layout, height):
     over, lines = crossings(layout, height), []
     for c in over:
         with batch.whole(c.middle):
-            lines += bridge(batch, c)
+            lines += (arch if c.long < ARCHED else girders)(batch, c)
     track(batch, layout, height, over)
     return lines + fence(batch, layout, height)
