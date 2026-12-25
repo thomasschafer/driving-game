@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import type { Assets } from '../assets';
 import type { Quality } from '../quality';
 import { DETAIL_LAYER } from '../render/layers';
+import { release } from '../render/release';
 import { type TileAt, tileName } from './ground';
 import { streetMaterials } from './materials';
 
@@ -71,6 +72,7 @@ export class Street {
     this.showFar(name, true);
     for (const { mesh } of pieces) {
       this.root.remove(mesh);
+      release(mesh);
       mesh.geometry.dispose();
     }
     this.tiles.delete(name);

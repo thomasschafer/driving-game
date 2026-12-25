@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import type { Quality } from '../quality';
+import { release } from '../render/release';
 import type { CarLook, CarModels } from './cars';
 
 export interface ParkedCar extends CarLook {
@@ -49,6 +50,7 @@ export class Parked {
     if (!standing) throw new Error(`No parked cars are loaded for tile ${tile}`);
     for (const { car, group, distant } of standing) {
       this.root.remove(group);
+      release(group);
       if (distant) this.models.crowds.hide(car);
     }
     this.tiles.delete(tile);

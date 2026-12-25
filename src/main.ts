@@ -98,7 +98,6 @@ async function play(): Promise<void> {
     sun.withShadowsHeld(() => reflections.refresh(place(), [model.root]));
   };
   const audio = new CarAudio();
-  if (import.meta.env.DEV) Object.assign(window, { game: { THREE, audio, chase, camera: chase.camera, look: LOOK, brick: BRICK, sunlight: sun.light, scene, model, sun, renderer, people, get vehicle() { return vehicle; }, get traffic() { return others; } } });
   const asked = params.get('ratio');
   let ratio = asked === null ? settings.resolution : Math.min(devicePixelRatio, Number(asked));
   if (!(ratio > 0)) throw new Error(`Bad ?ratio= value: ${asked}`);
@@ -122,6 +121,7 @@ async function play(): Promise<void> {
   };
   const waiting = element('waiting');
   const bigMap = new BigMap(element('atlas') as HTMLDialogElement, roadMap, () => vehicle, (to) => void travel(to).catch(fail));
+  if (import.meta.env.DEV) Object.assign(window, { game: { THREE, audio, chase, camera: chase.camera, look: LOOK, brick: BRICK, sunlight: sun.light, scene, model, sun, renderer, people, bigMap, get vehicle() { return vehicle; }, get traffic() { return others; } } });
   const settingsPage = element('settings') as HTMLDialogElement;
   new SettingsPanel(settings, {
     live(chosen) {
