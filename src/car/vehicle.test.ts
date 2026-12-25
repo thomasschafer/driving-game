@@ -1,16 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { Ground, type GroundMeta } from '../world/ground';
+import { Ground, type TileFacts } from '../world/ground';
 import type { MovingObstacle } from './obstacle';
 import { EX90 } from './spec';
 import { type Controls, Vehicle } from './vehicle';
 
 const coast: Controls = { throttle: 0, brake: 0, steer: 0, handbrake: false };
 
-function flat(walls: GroundMeta['walls'] = [], slope = 0, setts: GroundMeta['setts'] = { line: [], reach: 0 }): Ground {
-  const cols = 400;
-  const heights = new Uint16Array(cols * cols);
-  for (let r = 0; r < cols; r++) for (let c = 0; c < cols; c++) heights[r * cols + c] = 20000 + c * 5 * slope * 1000;
-  return new Ground({ x0: -1000, y0: -1000, cell: 5, cols, rows: cols, zMin: 0, zScale: 0.001, kerb: { height: 0, cell: 1000, cols: 3, rows: 3 }, walls, routes: {}, map: [], setts, spawn: { x: 0, y: 0, heading: 0 } }, heights, new Uint8Array(9));
+/** Level ground 20 m up, or a slope rising to the east through that, for a kilometre each way. */
+function flat(walls: TileFacts['walls'] = [], slope = 0, setts = false): Ground {
+  const [tile, cell, scale] = [1024, 16, 0.001];
+  const side = tile / cell + 1;
+  const tiles = [[-1, -1], [0, -1], [-1, 0], [0, 0]] as const;
+  const ground = new Ground({ tile, tiles, heights: { cell, scale }, kerb: { cell: 512, height: 0 }, spawn: { x: 0, y: 0, heading: 0 }, routes: {}, cars: [] });
+  for (const at of tiles) {
+    const heights = Uint16Array.from({ length: side * side }, (_, k) => ((k % side) * cell * slope) / scale);
+    // Three points to a side makes nine bits, so two bytes for the pavement, of which there's none, and two for the setts.
+    const bytes = new Uint8Array(heights.byteLength + 4);
+    bytes.set(new Uint8Array(heights.buffer));
+    if (setts) bytes.fill(255, heights.byteLength + 2);
+    ground.add(at, { z: 20 + at[0] * tile * slope, walls }, bytes.buffer);
+  }
+  return ground;
 }
 
 function drive(car: Vehicle, seconds: number, controls: Partial<Controls>, until?: () => boolean): number {
@@ -51,8 +61,8 @@ describe('EX90 dynamics', () => {
   });
 
   it('shakes more on setts than on tarmac, but only a little', () => {
-    const shake = (setts?: GroundMeta['setts']) => {
-      const car = new Vehicle(EX90, flat([], 0, setts), start);
+    const shake = (cobbled: boolean) => {
+      const car = new Vehicle(EX90, flat([], 0, cobbled), start);
       car.forward = 11;
       let moved = 0;
       drive(car, 6, { throttle: 0.12 }, () => {
@@ -63,7 +73,7 @@ describe('EX90 dynamics', () => {
       });
       return moved;
     };
-    const [tarmac, setts] = [shake(), shake({ line: [[-10, 0], [500, 0]], reach: 20 })];
+    const [tarmac, setts] = [shake(false), shake(true)];
     expect(setts).toBeGreaterThan(tarmac * 1.5);
     expect(setts).toBeLessThan(0.12);
   });

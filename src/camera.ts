@@ -67,7 +67,7 @@ export class ChaseCamera {
     const reach = this.clear(v.x, v.y, this.yaw + Math.PI, this.distance);
     const x = v.x - Math.cos(this.yaw) * reach;
     const y = v.y - Math.sin(this.yaw) * reach;
-    const z = Math.max(this.height + this.view.height, this.ground.height(x, y) + 0.7);
+    const z = Math.max(this.height + this.view.height, this.ground.heightOr(x, y, this.height) + 0.7);
     this.camera.position.set(x, z, -y);
     this.camera.lookAt(v.x + Math.cos(this.yaw) * this.view.ahead, this.height + 1.0, -(v.y + Math.sin(this.yaw) * this.view.ahead));
     this.camera.fov = fov + Math.min(v.speed, 40) * 0.2;

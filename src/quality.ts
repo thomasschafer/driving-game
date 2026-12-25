@@ -15,6 +15,8 @@ export interface Quality {
   readonly treeRange: number;
   /** The share of distant trees that are drawn. */
   readonly woodland: number;
+  /** Metres from the car within which streets are drawn in full. */
+  readonly streetRange: number;
   readonly effects: boolean;
   /** Moving cars kept going, of which about two thirds are within 250 m. */
   readonly traffic: number;
@@ -46,10 +48,10 @@ const GROUPS = {
     ultra: { reflectionSize: 1024, reflectionInterval: 1 },
   },
   scenery: {
-    low: { detailRange: 0.6, treeRange: 0.4, woodland: 0.45, peopleNear: 7, peopleRange: 115, peopleDetailRange: 22 },
-    medium: { detailRange: 0.8, treeRange: 0.65, woodland: 0.7, peopleNear: 12, peopleRange: 118, peopleDetailRange: 23 },
-    high: { detailRange: 1, treeRange: 1, woodland: 1, peopleNear: 24, peopleRange: 120, peopleDetailRange: 25 },
-    ultra: { detailRange: 1.5, treeRange: 1.5, woodland: 1, peopleNear: 40, peopleRange: 150, peopleDetailRange: 40 },
+    low: { detailRange: 0.6, treeRange: 0.4, woodland: 0.45, streetRange: 260, peopleNear: 7, peopleRange: 115, peopleDetailRange: 22 },
+    medium: { detailRange: 0.8, treeRange: 0.65, woodland: 0.7, streetRange: 320, peopleNear: 12, peopleRange: 118, peopleDetailRange: 23 },
+    high: { detailRange: 1, treeRange: 1, woodland: 1, streetRange: 400, peopleNear: 24, peopleRange: 120, peopleDetailRange: 25 },
+    ultra: { detailRange: 1.5, treeRange: 1.5, woodland: 1.6, streetRange: 600, peopleNear: 40, peopleRange: 150, peopleDetailRange: 40 },
   },
   crowds: {
     low: { traffic: 11, people: 25 },

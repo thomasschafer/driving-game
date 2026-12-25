@@ -38,6 +38,8 @@ class Appearance {
   /** On the ground under the car, facing the way it does. */
   readonly root = new THREE.Matrix4();
   readonly tilt = { pitch: 0, roll: 0, z: 0 };
+  /** The last height that was known, for cars going where the ground isn't loaded. */
+  private level = 0;
   detailed = false;
   distant = false;
   spin = 0;
@@ -56,7 +58,7 @@ class Appearance {
     const { size, tilt, sway, lights } = this;
     const [c, s] = [Math.cos(car.heading), Math.sin(car.heading)];
     const known = car.onRoute ? car.path.height(car.s) : undefined;
-    const height = (along: number, across: number) => ground.height(car.x + along * c - across * s, car.y + along * s + across * c);
+    const height = (along: number, across: number) => ground.heightOr(car.x + along * c - across * s, car.y + along * s + across * c, this.level);
     const [rear, front, half] = [size.rear, size.rear + size.base, size.hub];
     const [rl, rr, fl, fr] = known === undefined ? [height(rear, half), height(rear, -half), height(front, half), height(front, -half)] : [known, known, known, known];
     const pitch = Math.atan2((fl + fr - rl - rr) / 2, size.base);
@@ -68,6 +70,7 @@ class Appearance {
     tilt.pitch += (pitch - tilt.pitch) * ease;
     tilt.roll += (roll - tilt.roll) * ease;
     tilt.z += (z - tilt.z) * ease;
+    this.level = z;
 
     const steps = Math.max(1, Math.ceil(dt * 60));
     for (let i = 0; i < steps; i++) {

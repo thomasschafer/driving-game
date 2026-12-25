@@ -1,17 +1,17 @@
 import type { Vehicle } from './car/vehicle';
-import type { GroundMeta } from './world/ground';
+import type { MapData } from './world/roadmap';
 
 /** Metres from the car to the edge of the map. */
 const REACH = 190;
 
-/** A round map that turns with the car, with the driving loop picked out. */
+/** A round map that turns with the car, with the main roads picked out. */
 export class Minimap {
   private readonly context: CanvasRenderingContext2D;
   private readonly size: number;
   private readonly roads: { path: Path2D; width: number; colour: string }[];
   private heading: number | undefined;
 
-  constructor(canvas: HTMLCanvasElement, meta: GroundMeta) {
+  constructor(canvas: HTMLCanvasElement, data: MapData) {
     const context = canvas.getContext('2d');
     if (!context) throw new Error('Could not draw the map');
     this.context = context;
@@ -22,9 +22,8 @@ export class Minimap {
       for (const line of lines) line.forEach(([x, y], i) => (i ? path.lineTo(x, -y) : path.moveTo(x, -y)));
       return path;
     };
-    const others = trace(meta.map);
-    const loop = trace(Object.values(meta.routes));
-    this.roads = [{ path: others, width: 6, colour: '#ffffff59' }, { path: loop, width: 13, colour: '#10151c' }, { path: loop, width: 8, colour: '#8fb8ec' }];
+    const [lanes, streets, main] = (['lane', 'street', 'main'] as const).map((kind) => trace(data.roads.filter((r) => r.kind === kind).map((r) => r.line))) as [Path2D, Path2D, Path2D];
+    this.roads = [{ path: lanes, width: 4, colour: '#ffffff40' }, { path: streets, width: 7, colour: '#ffffff99' }, { path: main, width: 13, colour: '#10151c' }, { path: main, width: 8, colour: '#8fb8ec' }];
   }
 
   update(vehicle: Vehicle, dt: number): void {

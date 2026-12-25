@@ -39,7 +39,7 @@ export class RoadMap {
   }
 
   static async load(assets: Assets): Promise<RoadMap> {
-    return new RoadMap(await assets.json<MapData>('map.json'));
+    return new RoadMap(await assets.json<MapData>('world/map.json'));
   }
 
   /** The nearest point on any road, facing whichever way along it is closer to `heading`, unless it's one-way. */

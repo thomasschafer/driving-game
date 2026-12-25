@@ -14,6 +14,7 @@ import { BigMap } from './bigmap';
 import { Minimap } from './minimap';
 import { BRICK } from './world/materials';
 import { loadPeople } from './people';
+import { Places } from './people/places';
 import { createPipeline, LOOK } from './render/pipeline';
 import { Reflections } from './render/reflections';
 import { loadSky } from './render/sky';
@@ -24,10 +25,10 @@ import { Fleet, trafficShapes } from './traffic/fleet';
 import { Roads } from './traffic/roads';
 import { type Player, Traffic } from './traffic/simulation';
 import { CarModels } from './world/cars';
-import { Ground } from './world/ground';
-import { type Place, RoadMap } from './world/roadmap';
-import { loadParked } from './world/parked';
-import { loadStreet } from './world/street';
+import { World } from './world/world';
+import { type OnRoad, type Place, RoadMap } from './world/roadmap';
+import { Parked } from './world/parked';
+import { Street } from './world/street';
 import { loadTrees } from './world/trees';
 
 const MPH = 2.23694;
@@ -55,22 +56,27 @@ async function play(): Promise<void> {
   const scene = new THREE.Scene();
   // Summer haze, which also softens the far edge of the map.
   scene.fogNode = fog(vec3(0.62, 0.72, 0.86), densityFogFactor(0.00045));
-  const [sky, ground, roadMap] = await Promise.all([loadSky(assets), Ground.load(assets), RoadMap.load(assets)]);
+  const [sky, ground, roadMap] = await Promise.all([loadSky(assets), World.meta(assets), RoadMap.load(assets)]);
   scene.add(sky.dome);
 
   const reflections = new Reflections(renderer, scene, quality.reflectionSize);
-  const loadingCars = CarModels.load(assets, quality, reflections.texture);
-  const spawn = parseSpawn(params.get('at') ?? takeResume()) ?? alongRoute(params.get('s'), ground.meta.routes[params.get('road') ?? 'town']) ?? ground.meta.spawn;
-  const [street, trees, cars, parked, roads, model, people] = await Promise.all([loadStreet(assets, quality, reflections.texture), loadTrees(assets, quality), loadingCars, loadParked(assets, quality, loadingCars), Roads.load(assets), CarModel.load(assets, quality.carModel, EX90, reflections.texture), loadPeople(assets, ground, quality, reflections.texture, spawn, params.has('still'))]);
+  const asking = parseSpawn(params.get('at') ?? takeResume());
+  const spawn = (asking && ground.exists(asking.x, asking.y) ? asking : undefined) ?? alongRoute(params.get('s'), ground.meta.routes[params.get('road') ?? 'town']) ?? ground.meta.spawn;
+  const places = new Places();
+  const [street, trees, cars, roads, model] = await Promise.all([Street.load(assets, quality, reflections.texture), loadTrees(assets, quality), CarModels.load(assets, quality, reflections.texture), Roads.load(assets), CarModel.load(assets, quality.carModel, EX90, reflections.texture)]);
+  const parked = new Parked(cars, quality);
+  const world = new World(assets, ground, street, parked, places, quality);
+  await world.arrive(spawn.x, spawn.y);
+  const people = await loadPeople(assets, ground, quality, reflections.texture, places, spawn, params.has('still'));
   scene.add(street.root, trees.root, parked.root, cars.crowds.root, model.root, people.root);
 
   let vehicle = new Vehicle(EX90, ground, spawn);
   const chase = new ChaseCamera(vehicle, ground, CAMERAS[settings.camera]);
   // Views that are frozen for comparing leave the traffic out unless they ask for it.
-  const traffic = { count: Number(params.get('traffic') ?? (params.has('still') ? 0 : quality.traffic)), shapes: trafficShapes(cars, parked.cars), random: Math.random };
+  const traffic = { count: Number(params.get('traffic') ?? (params.has('still') ? 0 : quality.traffic)), shapes: trafficShapes(cars, ground.meta.cars), random: Math.random };
   if (!(traffic.count >= 0 && traffic.count <= quality.traffic)) throw new Error(`?traffic= should be from 0 to ${quality.traffic}`);
   let others = new Traffic(roads, ground, traffic, playerOf(vehicle));
-  const fleet = new Fleet(cars, ground, quality, parked.cars, Math.random);
+  const fleet = new Fleet(cars, ground, quality, ground.meta.cars, Math.random);
   scene.add(fleet.root);
   const sun = createSun(scene, sky, quality, chase.camera);
   const environment = new THREE.PMREMGenerator(renderer);
@@ -101,7 +107,21 @@ async function play(): Promise<void> {
     resize();
   });
   const reset = () => start(roadMap.parkingFor(EX90, ground, vehicle.x, vehicle.y, vehicle.heading));
-  const bigMap = new BigMap(element('atlas') as HTMLDialogElement, roadMap, () => vehicle, (to) => start(roadMap.parkingFor(EX90, ground, to.x, to.y)));
+  /** Go to another part of the world, once enough of it has loaded. */
+  let travelling = false;
+  const travel = async (to: OnRoad) => {
+    travelling = true;
+    waiting.textContent = `Loading ${to.road.name ?? 'the road'}…`;
+    waiting.hidden = false;
+    try {
+      await world.arrive(to.x, to.y);
+      start(roadMap.parkingFor(EX90, ground, to.x, to.y));
+    } finally {
+      travelling = false;
+    }
+  };
+  const waiting = element('waiting');
+  const bigMap = new BigMap(element('atlas') as HTMLDialogElement, roadMap, () => vehicle, (to) => void travel(to).catch(fail));
   const settingsPage = element('settings') as HTMLDialogElement;
   new SettingsPanel(settings, {
     live(chosen) {
@@ -159,7 +179,7 @@ async function play(): Promise<void> {
   const chart = element('map') as HTMLCanvasElement;
   chart.hidden = false;
   chart.addEventListener('click', () => bigMap.open());
-  const minimap = new Minimap(chart, ground.meta);
+  const minimap = new Minimap(chart, roadMap.data);
   const help = element('help');
   help.hidden = isTouch;
   setTimeout(() => (help.style.opacity = '0'), 8000);
@@ -200,7 +220,13 @@ async function play(): Promise<void> {
       element('rate').textContent = `${Math.round(recent.frames / recent.seconds)} fps at ${Math.round(innerWidth * ratio)} × ${Math.round(innerHeight * ratio)}`;
       recent = { frames: 0, seconds: 0 };
     }
-    const reading = settingsPage.open || bigMap.isOpen;
+    if (!travelling) {
+      world.update(vehicle.x, vehicle.y);
+      const ready = world.drivable(vehicle.x, vehicle.y);
+      if (!ready) waiting.textContent = 'Loading the road ahead…';
+      waiting.hidden = ready;
+    }
+    const reading = settingsPage.open || bigMap.isOpen || !waiting.hidden;
     const paused = frozen || reading;
     const keys = input.read(dt);
     const controls = touch?.merge(keys) ?? keys;
@@ -230,7 +256,7 @@ async function play(): Promise<void> {
     renderer.setAnimationLoop(null);
     audio.silence();
   };
-  await street.loadRest();
+  await world.complete(vehicle.x, vehicle.y, quality);
   document.documentElement.dataset.complete = 'yes';
 }
 
