@@ -56,13 +56,15 @@ class Bridge:
     def beside(self, offset):
         """Points along the deck, `offset` metres to its left."""
         out = []
-        for s in np.linspace(0, self.path.length, max(3, int(self.path.length / 4))):
+        for s in np.linspace(0, self.path.length, max(3, int(self.path.length / 2))):
             a, b = (np.array(self.path.interpolate(np.clip(s + e, 0, self.path.length)).coords[0]) for e in (-1.5, 1.5))
             d = (b - a) / np.linalg.norm(b - a)
             out.append(np.array(self.path.interpolate(s).coords[0]) + np.array([-d[1], d[0]]) * offset)
         return np.array(out)
 
-    def build(self, batch, lift):
+    def build(self, batch, lift, lanes):
+        """Parapets along both sides, except across the mouths of side roads. Returns the lines they stand on."""
+        rails = []
         for side in (1, -1):
             edge = self.beside(side * (self.half - .16))
             if side < 0:
@@ -70,15 +72,16 @@ class Bridge:
             for p, q in zip(edge[:-1], edge[1:]):
                 # Each length of parapet has an inner and an outer face, a coping, and masonry down to the water.
                 width = float(np.linalg.norm(q - p))
-                if width < .05:
+                if width < .05 or lanes.distance(LineString([p, q])) < 1.2:
                     continue
+                rails.append(LineString([p, q]))
                 zp, zq = self.height(np.array([p, q])) + lift
                 for a, b, za, zb, low in ((q, p, zq, zp, -.3), (p, q, zp, zq, -4.5)):
                     f, rise = Frame(batch, a, b - a, za), zb - za
                     def band(material, v0, v1, w0, w1, tint):
                         f.quad(material, [(0, v0, w0), (width, v0 + rise, w0), (width, v1 + rise, w1), (0, v1, w1)], tint, [(0, v0), (width, v0), (width, v1 + abs(w0 - w1)), (0, v1 + abs(w0 - w1))])
                     band("brick_old", low, 1.02, .16, .16, (.95, .9, .86)), band("concrete", 1.02, 1.14, .21, .21, (.75, .72, .66)), band("concrete", 1.14, 1.16, .21, 0, (.75, .72, .66)), band("concrete", 1.02, 1.02, .16, .21, (.75, .72, .66))
-        return [LineString(self.beside(side * (self.half - .30))) for side in (1, -1)]
+        return rails
 
 
 class Terrain:
@@ -177,11 +180,16 @@ def tapered(line, world):
     return unary_union([a.union(b).convex_hull for a, b in zip(discs[:-1], discs[1:])])
 
 
-def rounded(lanes, radius=4.5, most=55.0):
-    """Kerbs curve round the corners of junctions and the insides of bends. Islands and the gaps between roads stay as they are."""
-    islands = unary_union([Polygon(r) for g in polygons(lanes) for r in g.interiors if Polygon(r).area < ISLAND])
-    corners = polygons(lanes.buffer(radius).buffer(-radius).difference(lanes))
-    return unary_union([lanes, *(c.buffer(.01) for c in corners if c.area < most and not c.intersects(islands.buffer(-.05)))])
+def rounded(lanes):
+    """
+    Kerbs curve round the corners of junctions and the insides of bends, and don't bulge into the road where one shape meets another.
+    Islands and the gaps between roads stay as they are.
+    """
+    islands = unary_union([Polygon(r) for g in polygons(lanes) for r in g.interiors if Polygon(r).area < ISLAND]).buffer(-.05)
+    for radius, most in ((4.5, 55.0), (18.0, 7.0)):
+        corners = polygons(lanes.buffer(radius).buffer(-radius).difference(lanes))
+        lanes = unary_union([lanes, *(c.buffer(.01) for c in corners if c.area < most and not c.intersects(islands))])
+    return lanes
 
 
 def add_bridges(world, everything, terrain):
@@ -276,7 +284,10 @@ class Layout:
         setts = lanes.intersection(substring(self.town, SETTS_FROM, self.town.length).buffer(9, cap_style="flat"))
         channel = setts.boundary.intersection(lanes.boundary.buffer(.02)).buffer(.30).intersection(setts)
         brick = walk.intersection(substring(self.town, SETTS_FROM - 30, self.town.length).buffer(16, cap_style="flat"))
-        slabs = walk.difference(brick).intersection(self.town.buffer(60))
+        # An island is paved in one material all over.
+        central = self.town.buffer(60)
+        islands = polygons(self.islands)
+        slabs = walk.difference(brick).intersection(unary_union([central, *(i for i in islands if i.intersects(central))]))
         slopes = self.slopes()
         level = walk.difference(brick).difference(slabs)
         out = [(setts.difference(channel), "setts", 0, .14, True), (channel, "channel", 0, .14, True), (lanes.difference(setts), "asphalt", 0, 0, True),
@@ -328,7 +339,7 @@ def lay(batch, layout, terrain):
     kerbs(batch, layout, terrain)
     rails = []
     for bridge in terrain.bridges:
-        rails += bridge.build(batch, KERB)
+        rails += bridge.build(batch, KERB, layout.lanes)
     return rails
 
 
