@@ -1,6 +1,6 @@
 """
 Two painted atlases for the street: cutout.webp has signs, plates and plants with hard-edged holes, and decals.webp has what
-lies on the road (cracks, patches, covers, gullies, wheel tracks). Sprites are found by name in CUTOUT and DECAL.
+lies on the road (cracks, patches, covers, gullies, wheel tracks) and on walls (streaks, damp, old signs). Sprites are found by name in CUTOUT and DECAL.
 """
 import random
 
@@ -394,6 +394,47 @@ def tactile(size=256):
     return smooth((size, size), paint)
 
 
+def runs(size=256):
+    """Dirt washed down a wall from a ledge along the top, in streaks of different lengths."""
+    y, x = np.mgrid[0:size, 0:size] / size
+    streaks = speckle((1, size), 31, 1.5, 5, 14)[0]
+    reach = .12 + .85 * streaks ** 1.6
+    fall = np.clip(1 - y / reach, 0, 1) ** 1.3 * (.35 + .65 * streaks)
+    sides = np.clip(np.minimum(x, 1 - x) * 9, 0, 1)
+    return soft((40, 36, 30), fall * sides * (.7 + .5 * speckle((size, size), 32, 2, 9)))
+
+
+def rising_damp(w=256, h=88):
+    """Salts and moss creeping up from the foot of a wall. v = 0 is the ground."""
+    up = np.arange(h)[::-1, None] / h
+    level = .30 + .55 * speckle((1, w), 33, 5, 18)
+    edge = np.exp(-((up - level) / .07) ** 2)
+    below = np.clip((level - up) / .22, 0, 1)
+    ends = np.clip(np.minimum(np.arange(w), np.arange(w)[::-1]) / 26, 0, 1)
+    tone = np.array((52, 50, 38), "f4") * (1 - edge[..., None]) + np.array((178, 170, 156), "f4") * edge[..., None]
+    return soft(tone, np.maximum(below * .5, edge * .34) * ends * (.5 + .6 * speckle((h, w), 34, 2, 8)))
+
+
+def repointed(w=160, h=88):
+    """Fresh mortar smeared over a patch of old brickwork."""
+    y, x = np.mgrid[0:h, 0:w]
+    inside = np.clip((np.minimum(np.minimum(x, w - 1 - x), np.minimum(y, h - 1 - y)) - 16 * speckle((h, w), 35, 7, 16)) / 5, 0, 1)
+    return soft((172, 160, 140), inside * (.16 + .30 * speckle((h, w), 36, 1.2, 9)))
+
+
+def ghost_sign(rows, seed, size=(352, 256)):
+    """An advertisement painted on the bricks a century ago, and mostly gone."""
+    w, h = size
+    image = Image.new("RGBA", size, (206, 196, 170, 255))
+    d = ImageDraw.Draw(image)
+    d.rectangle((8, 8, w - 9, h - 9), outline=(44, 48, 62, 255), width=5)
+    for i, words in enumerate(rows):
+        text(d, (w * .08, h * (.08 + .84 * i / len(rows)), w * .92, h * (.08 + .84 * (i + .9) / len(rows))), words, (44, 48, 62))
+    # Most is lost in blotches, and a little along every course of bricks.
+    left = np.clip(speckle((h, w), seed, 2, 12, 30) * 1.5 - .25, 0, 1) * (.72 + .28 * (np.arange(h) % 8 > 1))[:, None]
+    return soft(np.asarray(image)[..., :3], left * .62)
+
+
 def decals(path):
     sheet = Sheet((1024, 1024), DECAL)
     for i in range(4):
@@ -410,6 +451,9 @@ def decals(path):
     r = np.hypot((x[:, :128] - 63.5) / 64, (y[:, :128] - 63.5) / 64)
     sheet.put("stain", soft((16, 15, 15), np.clip(1 - r, 0, 1) ** 1.3 * (.2 + .9 * speckle((128, 128), 12, 5, 12)) * .8))
     sheet.put("tactile", tactile())
+    # What lies on walls.
+    sheet.put("runs", runs()), sheet.put("ghost sign", ghost_sign(["FAMILY", "GROCERS", "Teas & Provisions"], 37))
+    sheet.put("rising damp", rising_damp()), sheet.put("repointed", repointed())
     sheet.save(path)
 
 

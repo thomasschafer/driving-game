@@ -266,18 +266,49 @@ def _vacant(f, u0, u1, v0, v1, back, deep, rng):
 
 
 def _general_retail(f, u0, u1, v0, v1, back, deep, rng):
-    """Tidy general retail: warm neutral walls, subtle wall shelving, central counter and window stand."""
+    """A general shop: bays of shelving with gaps between them, islands on the floor, and goods, plinths and posters in the window."""
     wall = rng.choice(((.66, .63, .58), (.72, .70, .65), (.60, .58, .54)))
     _shell(f, u0, u1, v0, v1, back, deep, wall, (.32, .27, .22), (.78, .77, .74))
     _lights(f, u0, u1, v1, back, deep, (1.0, .93, .80))
-    # Continuous toned display bands on back wall instead of cluttered small cubes.
-    palette = ((.56, .52, .46), (.28, .22, .18), (.16, .22, .28), (.42, .38, .34), (.24, .28, .22))
-    for shelf in np.arange(v0 + .55, min(v1 - .45, v0 + 2.05), .48):
-        f.box("inside", u0 + .2, u1 - .2, shelf, shelf + .03, deep, deep + .30, (.38, .32, .26), "f")
-        f.box("inside", u0 + .24, u1 - .24, shelf + .03, shelf + .28, deep + .04, deep + .24, rng.choice(palette), "f")
-    # Clean window display table.
-    z = back - .58
-    f.box("inside", u0 + .35, u1 - .35, v0, v0 + .68, z - .32, z + .18, (.40, .34, .28), "ft")
+    goods = ((.56, .50, .40), (.34, .12, .09), (.10, .19, .28), (.44, .36, .18), (.14, .24, .16), (.62, .60, .56), (.30, .20, .28), (.09, .09, .10))
+    span = u1 - u0
+    bays = max(1, round(span / 2.1))
+    for i in range(bays):
+        a, b = u0 + span * i / bays + .12, u0 + span * (i + 1) / bays - .12
+        kind = rng.random()
+        if kind < .62:
+            f.box("inside", a, b, v0, v0 + 2.05, deep, deep + .08, (.30, .24, .18), "f")
+            for shelf in (.45, .92, 1.39):
+                f.box("inside", a, b, v0 + shelf, v0 + shelf + .03, deep + .08, deep + .36, (.42, .35, .27), "ft")
+                u = a + .04
+                while u < b - .2:
+                    wide = min(rng.uniform(.18, .55), b - .04 - u)
+                    f.rect("inside", u, u + wide, v0 + shelf + .03, v0 + shelf + rng.uniform(.18, .38), deep + .30, rng.choice(goods))
+                    u += wide + rng.choice((.02, .02, .16))
+        elif kind < .82:
+            # A picture, or a doorway to the back of the shop.
+            tall = rng.choice((.75, 2.0))
+            foot = v0 + (1.0 if tall < 1 else 0)
+            f.box("inside", (a + b) / 2 - .45, (a + b) / 2 + .45, foot, foot + tall, deep, deep + .04, (.10, .08, .07) if tall > 1 else rng.choice(goods), "f")
+        if span > 5 and rng.random() < .55:
+            # An island halfway back breaks up the view across a long shop.
+            c, z = (a + b) / 2, back - rng.uniform(1.25, 1.7)
+            tall = rng.uniform(.85, 1.45)
+            f.box("inside", c - .5, c + .5, v0, v0 + tall, z - .3, z + .2, (.38, .31, .24), "flrt")
+            for v in np.arange(v0 + .12, v0 + tall - .3, .40):
+                f.rect("inside", c - .44, c + .44, v, v + .30, z + .21, rng.choice(goods))
+        # The window: something different in each pane.
+        c, z, show = (a + b) / 2 + rng.uniform(-.2, .2), back - .42, rng.random()
+        if show < .55:
+            tall = rng.uniform(.45, .85)
+            f.box("inside", c - .42, c + .42, v0, v0 + tall, z - .25, z + .2, (.62, .59, .53), "flrt")
+            for k in range(rng.randint(2, 3)):
+                at, wide, high = c - .28 + .28 * k, rng.uniform(.08, .13), rng.uniform(.14, .42)
+                f.box("inside", at - wide, at + wide, v0 + tall, v0 + tall + high, z - .1, z + .1, rng.choice(goods), "flrt")
+        elif show < .80:
+            f.rect("inside", c - .36, c + .36, v0 + .85, v0 + 1.85, back - .10, (.70, .69, .66))
+            f.rect("inside", c - .32, c + .32, v0 + 1.2, v0 + 1.81, back - .095, rng.choice(goods))
+            f.rect("inside", c - .24, c + .24, v0 + .97, v0 + 1.07, back - .095, (.12, .12, .13))
 
 
 def room(f, u0, u1, v0, v1, back, rng, trade="", tone=(.50, .46, .40)):
