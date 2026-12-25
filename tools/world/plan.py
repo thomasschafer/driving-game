@@ -26,9 +26,10 @@ import sprites
 import town
 import trees
 from frontage import load as load_world
-from ground import CELL, TILE, Layout, Surface, Terrain, add_bridges, waters
+from ground import CELL, TILE, Layout, Surface, Terrain, add_bridges, polylines, waters
 from kit import Batch
 from landmarks import LANDMARKS
+from roads import along
 from routes import lines
 from streets import Street, public, road_width, streets
 
@@ -58,13 +59,27 @@ def tile_box(i, j):
     return box(i * TILE, j * TILE, (i + 1) * TILE, (j + 1) * TILE)
 
 
+def road_ends(streets, land):
+    """Where streets run off the edge of the map, a little inside it: (point, the way out, the road's width)."""
+    out = []
+    for street in streets:
+        for part in polylines(street.line.intersection(land)):
+            for start, end in ((0, 1), (-1, -2)):
+                p = Point(part.coords[start])
+                if part.length > 20 and land.boundary.distance(p) < .01:
+                    back = part.length - 7 if start else 7
+                    q, d = along(part, back)
+                    out.append((q, d if start else -d, street.width))
+    return out
+
+
 class Plan:
     """The whole map's roads, ground and plots."""
 
     def __init__(self, world, streets, surface, layout, context, fronts, atlases, signs, tiles):
         self.world, self.streets, self.surface, self.layout, self.context, self.fronts = world, streets, surface, layout, context, fronts
         self.atlases, self.signs, self.tiles = atlases, signs, tiles
-        self.plots, self.empty, self.trees, self.trunks, self.found = [], [], {}, [], None
+        self.plots, self.empty, self.trees, self.trunks, self.found, self.ends = [], [], {}, [], None, None
 
     def window(self, i, j):
         """Everything that building one tile needs."""
@@ -82,7 +97,9 @@ class Plan:
         k = int(TILE / CELL)
         corners = self.surface.tin.triangles((j - MAP[1]) * k, (i - MAP[0]) * k)
         triangles = np.stack([self.surface.x0 + corners[..., 1] * CELL, self.surface.y0 + corners[..., 0] * CELL], -1)
-        return dict(tile=(i, j), world=world, surface=self.surface.window(wide.bounds), layout=self.layout.window(area.bounds), triangles=triangles, context=houses.cut(self.context, area.bounds),
+        if self.ends is None:
+            self.ends = road_ends(self.layout.streets, unary_union([tile_box(*t) for t in self.tiles]))
+        return dict(ends=[e for e in self.ends if tile.contains(Point(e[0]))], tile=(i, j), world=world, surface=self.surface.window(wide.bounds), layout=self.layout.window(area.bounds), triangles=triangles, context=houses.cut(self.context, area.bounds),
                     fronts=[f for f in self.fronts if f["id"] in ids], plots=pick(0, self.plots, area), empty=pick(4, self.empty, area), trunks=pick(5, self.trunks, tile.buffer(1.5)))
 
 
