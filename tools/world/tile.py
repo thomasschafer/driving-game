@@ -132,7 +132,7 @@ def build(window, atlases, signs, out, rays):
     nodes = [dict(name=f"{name}@{k}", parts={name: block}) for name, part in sorted(parts.items()) for k, block in enumerate(blocks(part, tile))]
     raw = ROOT / "out" / "world" / f"{i}_{j}_raw.glb"
     glb.write(raw, nodes, {name: {} for name in sorted(parts)})
-    subprocess.run(["node", ROOT / "tools" / "optimise.mjs", raw, out / f"{i}_{j}.glb", "--lit"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["node", ROOT / "tools" / "optimise.mjs", raw, out / f"{i}_{j}.glb"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     raw.unlink()
     base = drivable(layout, height, tile, out / f"{i}_{j}.bin")
     mine = [c for c in cars if batch.holds(c["x"], c["y"])]

@@ -479,7 +479,9 @@ def dress(batch, layout, height, plots, empty):
     batch.fine = False
     between(fence, plots, layout)
     batch.fine = True
+    batch.fine = False
     verges(fence, layout, gardens, empty, here)
+    batch.fine = True
     lawns(batch, layout, hard, here)
     undergrowth(batch, layout, hard, here)
     return fence.walls

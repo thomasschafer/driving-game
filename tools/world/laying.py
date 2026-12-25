@@ -191,7 +191,7 @@ def kerbs(batch, layout, height):
         path = path.simplify(.012 if close else .035)
         drops = [path.project(Point(middle + d * a)) for middle, d, _, half in layout.ramps if path.distance(Point(middle)) < .5 for a in (-half - .75, -half, half, half + .75)]
         corners, along = measured(path)
-        pts = walked(corners, along, np.unique(np.round([*np.linspace(0, along[-1], max(2, int(along[-1] / (1 if close else 2.5)) + 1)), *along, *drops], 6)))
+        pts = walked(corners, along, np.unique(np.round([*np.linspace(0, along[-1], max(2, int(along[-1] / (1 if close else 4.2)) + 1)), *along, *drops], 6)))
         z, stand = height(pts), layout.pavement(pts) + .012
         d = np.diff(pts, axis=0)
         size = np.maximum(np.linalg.norm(d, axis=1), 1e-6)

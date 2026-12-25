@@ -658,9 +658,13 @@ def _window_in_opening(f, u0, u1, v0, v1, kind, trim, sill_col, lintel_kind, wal
                [(0, 0), (1, 0), (1, 1), (0, 1)], room_id)
         f.box("plain", u0 + fw, u1 - fw, v0 + fw + open_h - 0.01, v0 + fw + open_h + 0.036, back - 0.008, back + 0.034, trim, "ftb")
     else:
-        f.rect("glass", u0 + 0.03, u1 - 0.03, v0 + 0.03, v1 - 0.03, back - 0.008, (rng.uniform(0.92, 1.08),) * 3,
+        edge = 0.03 if f.batch.fine else fw
+        f.rect("glass", u0 + edge, u1 - edge, v0 + edge, v1 - edge, back - 0.008 if f.batch.fine else back + 0.004, (rng.uniform(0.92, 1.08),) * 3,
                [(0, 0), (1, 0), (1, 1), (0, 1)], room_id)
-    if recessed:
+    if recessed and not f.batch.fine:
+        # The frame is one sheet with the glass laid on it.
+        f.rect("plain", u0, u1, v0, v1, back - 0.012, trim)
+    elif recessed:
         f.rect("plain", u0, u0 + fw, v0, v1, back + 0.028, trim)
         f.rect("plain", u1 - fw, u1, v0, v1, back + 0.028, trim)
         f.rect("plain", u0, u1, v0, v0 + fw * 1.15, back + 0.028, trim)
