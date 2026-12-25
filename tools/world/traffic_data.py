@@ -1645,10 +1645,50 @@ def ensure_connected(paths, speed_gaps, legs):
     return new_paths, new_gaps, dict(dead_end_roads=Counter(pruned_dead), unreachable_roads=Counter(pruned_unreach))
 
 
+class Kerbs:
+    """Where the pavements are in the built tiles, read exactly as src/world/ground.ts reads them."""
+
+    TILE, CELL, HEIGHTS = 256, .5, 129 * 129 * 2
+
+    def __init__(self):
+        self.tiles = {}
+
+    def _tile(self, i, j):
+        if (i, j) not in self.tiles:
+            path = ROOT / "public" / "assets" / "world" / f"{i}_{j}.bin"
+            side = int(self.TILE / self.CELL) + 1
+            bits = np.frombuffer(path.read_bytes(), "u1", (side * side + 7) // 8, self.HEIGHTS) if path.exists() else None
+            self.tiles[i, j] = None if bits is None else np.unpackbits(bits)[:side * side].reshape(side, side)
+        return self.tiles[i, j]
+
+    def raised(self, points):
+        """Whether any of the points is up on a pavement."""
+        for tile in np.unique(np.floor(points / self.TILE).astype(int), axis=0):
+            grid = self._tile(*tile)
+            if grid is None:
+                continue
+            at = (points[(np.floor(points / self.TILE).astype(int) == tile).all(1)] - tile * self.TILE) / self.CELL
+            k = np.minimum(np.floor(at).astype(int), len(grid) - 2)
+            u, v = (at - k).T
+            x, y = k.T
+            level = (grid[y, x] * (1 - u) + grid[y, x + 1] * u) * (1 - v) + (grid[y + 1, x] * (1 - u) + grid[y + 1, x + 1] * u) * v
+            if (level > .5).any():
+                return True
+        return False
+
+
+def bus_corners(control):
+    """What's under a bus's four corners, a wheel's width in from its sides, all along a path."""
+    q, angle = sampled(control)[:2]
+    c, n = np.cos(angle), np.sin(angle)
+    across = BUS_HALF - 0.4
+    return np.concatenate([np.column_stack([q[:, 0] + a * c - b * n, q[:, 1] + a * n + b * c]) for a in (BUS_FRONT, -BUS_REAR) for b in (across, -across)])
+
+
 def _bus_check_tile(task):
     tile_key, items, lanes_wkb, walls = task
     lanes = shapely.from_wkb(lanes_wkb)
-    # Full 7.6 m x 2.2 m bus body checks strict solid wall clearance; allow 20 cm kerb overhang above wheel track.
+    # The body may hang a little way over a kerb, but not into a wall.
     judge = Judge(lanes, walls, front=BUS_FRONT, rear=BUS_REAR, half=BUS_HALF, lock=BUS_LOCK, road_pad=0.20)
     ok = []
     for pid, control in items:
@@ -1687,6 +1727,9 @@ def mark_bus_paths(paths, legs, surface):
         with ProcessPoolExecutor(max_workers=min(workers, len(tasks))) as pool:
             for ok_ids in pool.map(_bus_check_tile, tasks):
                 bus_ok.update(ok_ids)
+
+    kerbs = Kerbs()
+    bus_ok = {i for i in bus_ok if not kerbs.raised(bus_corners(paths[i].control))}
 
     # Keep only bus paths that can always continue onto another bus path or leave the map edge.
     changed = True
