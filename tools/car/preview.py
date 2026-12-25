@@ -15,6 +15,7 @@ MATERIALS = {  # base colour, metallic, roughness, clearcoat, emission strength
     "gap": ((.002, .002, .002), 0, .9, 0, 0), "mirror": ((.8, .8, .8), 1, .02, 0, 0), "lining": ((.05, .05, .052), 0, .9, 0, 0),
     "cloth": ((.10, .10, .105), 0, .8, 0, 0), "plate_rear": ((.80, .56, .02), 0, .4, 0, 0), "plate_front": ((.8, .8, .78), 0, .4, 0, 0),
     "tyre": ((.012, .012, .012), 0, .72, 0, 0), "rim_black": ((.006, .006, .007), 0, .16, 1, 0), "rim_bright": ((.62, .63, .65), 1, .24, 0, 0),
+    "lens": None, "indicator": ((.05, .048, .045), 0, .16, 1, 0), "reverse": ((.10, .10, .11), 0, .16, 1, 0), "screen": ((.004, .005, .007), 0, .12, 0, 0), "blade": ((.62, .63, .65), 1, .24, 0, 0),
     "plate_text": ((.004, .004, .004), 0, .5, 0, 0), "disc": ((.25, .25, .26), 1, .38, 0, 0),
 }
 VIEWS = {
@@ -30,7 +31,7 @@ def material(name):
     m.use_nodes = True
     b = m.node_tree.nodes["Principled BSDF"]
     if MATERIALS[name] is None:
-        tint = .07 if name == "glass_dark" else .55
+        tint = {"glass_dark": .16, "glass": .55, "lens": .85}[name]
         mix, clear, gloss = (m.node_tree.nodes.new(n) for n in ("ShaderNodeMixShader", "ShaderNodeBsdfTransparent", "ShaderNodeBsdfGlossy"))
         fresnel = m.node_tree.nodes.new("ShaderNodeFresnel")
         fresnel.inputs[0].default_value, gloss.inputs["Roughness"].default_value = 1.5, .01
@@ -56,6 +57,9 @@ def main():
     mats = {}
     for key in [k for k in data.files if k.endswith("|t")]:
         group, label, _ = key.split("|")
+        # These only stand in for other parts in the game.
+        if group in ("shadow", "wheel_blur"):
+            continue
         v, n, t = (data[f"{group}|{label}|{c}"] for c in "vnt")
         mesh = bpy.data.meshes.new(key)
         mesh.from_pydata(v.tolist(), [], t.tolist())
@@ -66,7 +70,9 @@ def main():
         places = [(0, 0, 0, 0)] if group == "body" else [(sx * float(data["axle"]), sy * (float(data["track"]) / 2 - .01), float(data["wheel_z"]), sy) for sx in (1, -1) for sy in (1, -1)]
         for x, y, z, facing in places:
             o = bpy.data.objects.new(key, mesh)
-            o.location, o.rotation_euler = (x, y, z), (0, 0, math.pi if facing < 0 else 0)
+            o.location, o.rotation_euler = (x, y, z), (0, 0, math.pi if facing < 0 and group == "wheel" else 0)
+            if group == "hub":
+                o.scale.y = facing
             scene.collection.objects.link(o)
     bpy.ops.mesh.primitive_plane_add(size=200)
     ground = bpy.data.materials.new("ground")

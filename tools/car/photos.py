@@ -18,6 +18,13 @@ def wheel(x, side, hub, top, bottom):
     return [((x, side * (FACE - .012), HUB), hub), ((x, side * FACE, HUB + RIM), top), ((x, side * FACE, HUB - RIM), bottom)]
 
 
+def tail_point(y, z):
+    """The point on the back of the car at a given width and height."""
+    from ex90 import body
+    x = np.linspace(-2.8, -2.0, 4001)
+    return (float(x[np.argmax(body(x, np.full_like(x, y), np.full_like(x, z)) < 0)]), y, z)
+
+
 def scaled(points, k, dy=0):
     return [(p, (u / k, v / k + dy)) for p, (u, v) in points]
 
@@ -33,6 +40,14 @@ PHOTOS = {
         *wheel(-AXLE, -1, (165, 645), (155, 532), (170, 757)), *wheel(AXLE, -1, (876, 760), (872, 617), (868, 913)),
         ((("px", 2.42), -.26, ("pt", .50)), (1472, 655)), ((("px", 2.42), .26, ("pt", .50)), (1693, 640)), ((("px", 2.42), .26, ("pb", .39)), (1693, 717)), ((("px", 2.42), -.26, ("pb", .39)), (1478, 732)),
         ((("ex", 2.4), 0, ("ez", .74)), (1573, 531))], 1.45)),
+    "tail": dict(file="ex90/Volvo_EX90_Twin_Motor_Performance_Ultra_SPA2_Crystal_White_8_.jpg", focal=2.55, start=(-8.5, 0, 1.1), points=[
+        (tail_point(y, z), uv) for y, z, uv in (
+            (.634, 1.180, (297, 323)), (.634, .908, (291, 468)), (.410, .961, (411, 442)), (-.410, .961, (875, 442)), (.553, .528, (332, 687)),
+            (-.553, .528, (950, 687)), (.428, .698, (406, 593)), (-.428, .698, (880, 593)), (0, .744, (642, 566)))]),
+    "lamp": dict(file="ex90/Volvo_EX90_Twin_Motor_Performance_Ultra_SPA2_Crystal_White_13_.jpg", focal=2.6, start=(-5, .5, 1.5), points=[
+        (tail_point(y, z), uv) for y, z, uv in (
+            (.634, 1.180, (513, 449)), (.634, .908, (506, 782)), (.410, .961, (788, 739)), (.690, .994, (441, 670)), (.677, 1.137, (446, 515)),
+            (.617, 1.240, (523, 390)), (.460, .910, (735, 787)))]),
     "rear": dict(file="press/rear.png", focal=3.29, start=(-12, 0, 1.1), points=[
         ((-AXLE, .975, .02), (190, 664)), ((-AXLE, -.975, .02), (770, 664)), ((-2.585, 0, .748), (479.5, 460)), ((-2.53, 0, 1.250), (479.5, 296)),
         ((-2.44, .636, .82), (272, 432)), ((-2.44, -.636, .82), (687.5, 432)), ((-.6, 0, 1.737), (479.5, 163))]),
