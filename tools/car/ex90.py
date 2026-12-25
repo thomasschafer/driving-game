@@ -43,7 +43,7 @@ nose = eased([(.15, 2.20), (.24, 2.29), (.32, 2.365), (.40, 2.398), (.52, 2.398)
 nose_plan = eased([(0, 0), (.3, .015), (.43, .042), (.5, .066), (.6, .132), (.7, .222), (.8, .312), (.88, .378), (.93, .435), (.98, .54), (1.02, .70)], 0.012)
 tail = curve([(.15, -2.36), (.24, -2.45), (.32, -2.56), (.40, -2.605), (.485, -2.620), (.56, -2.608), (.69, -2.582), (.745, -2.572), (.810, -2.574), (.835, -2.570),
               (.858, -2.550), (.92, -2.540), (.960, -2.542), (.988, -2.558), (1.05, -2.562), (1.115, -2.570), (1.142, -2.566), (1.156, -2.550), (1.20, -2.538), (1.225, -2.532), (1.25, -2.520), (1.32, -2.48)])
-# Behind the tail lamps the corner is a single sweep, without the tailgate's steps.
+# The same behind the tail lamps, without the tailgate's steps.
 corner = eased([(.15, -2.36), (.24, -2.45), (.32, -2.56), (.40, -2.605), (.485, -2.620), (.56, -2.608), (.69, -2.582), (.80, -2.565), (.90, -2.557), (1.05, -2.553), (1.20, -2.538), (1.225, -2.532), (1.25, -2.520), (1.32, -2.48)], .02)
 tail_plan = eased([(0, 0), (.3, .012), (.45, .033), (.6, .087), (.7, .140), (.8, .194), (.88, .246), (.93, .315), (.98, .46), (1.02, .62)], 0.012)
 # Cabin.
@@ -52,6 +52,12 @@ cabin_side = eased([(1.0, .895), (1.15, .872), (1.25, .845), (1.42, .788), (1.54
 cabin_plan = eased([(-2.6, -.155), (-2.3, -.118), (-2.0, -.080), (-1.6, -.038), (-1.2, -.012), (-.7, 0), (-.2, 0), (.3, -.012), (.8, -.045), (1.2, -.09)], 0.07)
 screen = curve([(1.0, 1.34), (1.12, 1.175), (1.19, 1.075), (1.35, .860), (1.45, .715), (1.54, .575), (1.62, .425), (1.69, .24), (1.75, .0)])
 back_glass = eased([(1.1, -2.62), (1.257, -2.530), (1.34, -2.480), (1.45, -2.408), (1.56, -2.328), (1.63, -2.272), (1.74, -2.18)], 0.02)
+
+
+def blend(a, b, t):
+    """From a to b as t goes from 0 to 1, easing in and out."""
+    t = np.clip(t, 0, 1)
+    return a + (b - a) * t * t * (3 - 2 * t)
 
 
 def wheel_distance(x, z):
@@ -65,8 +71,9 @@ def lower_body(x, y, z):
     side = a - (plan(x) + flank(z) + lip + scoop(z) * doors * doors * (3 - 2 * doors))
     top = z - (bonnet(x) - .085 * a ** 2 + .028 * np.exp(-(((a - .70) / .15) ** 2)) * np.clip((x - .7) / .6, 0, 1))
     front = x - (nose(z) - nose_plan(a))
-    t = np.clip((a - .672) / .036, 0, 1)
-    rear = (tail(z) + (corner(z) - tail(z)) * t * t * (3 - 2 * t) + tail_plan(a)) - x
+    # Behind the tail lamps the corner is one clean sweep up to the pillar, without the tailgate's steps and ledges.
+    lamp = blend(corner(z) + tail_plan(a), back_glass(np.maximum(z, 1.25)) + .10 * (a / .70) ** 2.4, (z - .93) / .30)
+    rear = blend(tail(z) + tail_plan(a), lamp, (a - .660) / .045) - x
     f = smax(side, top, .055)
     f = smax(f, front, .04)
     f = smax(f, rear, .03)
@@ -80,9 +87,8 @@ def cabin(x, y, z):
     side = (a - (cabin_side(z) + cabin_plan(x))) * .92
     crown = roof(x) - .048 * (a / .62) ** 2.6
     front = (x - (screen(z) - .20 * (a / .75) ** 2.2)) * .62
-    # The ledge above the tailgate stops short of the tail lamps.
-    ramp = lambda q: np.clip(q, 0, 1) ** 2 * (3 - 2 * np.clip(q, 0, 1))
-    rear = ((back_glass(z) + .10 * (a / .70) ** 2.4 + .11 * ramp((a - .640) / .055) * ramp((1.232 - z) / .05)) - x) * .84
+    # The window's slope carries on down to a ledge above the tailgate, but not above the tail lamps.
+    rear = ((back_glass(blend(z, np.maximum(z, 1.25), (a - .640) / .05)) + .10 * (a / .70) ** 2.4) - x) * .84
     f = smax(side, z - crown, .045)
     f = smax(f, front, .03)
     f = smax(f, rear, .02)
@@ -190,7 +196,8 @@ def skirt_top(p):
     """Height of the top of the dark skirt round the back, which drops towards the corners and along the sides."""
     behind = .485 + .043 * np.clip((.86 - p[:, 1]) / .20, 0, 1)
     beside = .455 + .03 * np.clip((-1.9 - p[:, 0]) / .3, 0, 1)
-    return np.where(p[:, 0] < -2.2, behind, beside)
+    t = np.clip((-2.0 - p[:, 0]) / .30, 0, 1)
+    return beside + (behind - beside) * t * t * (3 - 2 * t)
 
 
 def stripes(q, axis, pitch, width):
@@ -236,13 +243,16 @@ def lining(cell=.035):
     s = Surface(body, (-2.72, 0.0, .15), (2.5, 1.06, 1.8), cell, "paint")
     glaze(s)
     middle = s.v[s.t].mean(1)
-    chosen = ~np.isin(s.label.astype(str), ["glass", "glass_dark"]) & (middle[:, 2] > .55) & (middle[:, 0] < 1.25)
+    chosen = ~np.isin(s.label.astype(str), ["glass", "glass_dark"]) & (middle[:, 2] > .55) & (middle[:, 0] < 1.25) & (wheel_distance(middle[:, 0], middle[:, 2]) > ARCH + .06)
     used, t = np.unique(s.t[chosen], return_inverse=True)
     n = s.normals(s.v[used])
-    return s.v[used] - n * .035, -n, t.reshape(-1, 3)[:, [0, 2, 1]]
+    v, t = s.v[used] - n * .035, t.reshape(-1, 3)
+    # The spoiler is too thin to have an inside.
+    t = t[(body(*v.T)[t] < -.02).all(1) & (body(*v[t].mean(1).T) < -.02)]
+    return v, -n, t[:, [0, 2, 1]]
 
 
-def shadow_caster(cell=.055):
+def shadow_caster(cell=.035):
     """A coarse stand-in for the body that sits just inside it, so that it can cast the car's shadow without shading its panels."""
     s = Surface(body, (-2.72, 0.0, .15), (2.5, 1.06, 1.8), cell, "paint")
     glaze(s)
@@ -250,20 +260,21 @@ def shadow_caster(cell=.055):
     x = s.v[s.t].mean(1)[:, 0]
     window = np.isin(s.label.astype(str), ["glass", "glass_dark"]) & ((x > .56) | (x < -2.12))
     used, t = np.unique(s.t[~window], return_inverse=True)
-    v = s.v[used] - s.normals(s.v[used]) * .015
+    v = s.v[used] - s.normals(s.v[used]) * .02
     return v, np.tile([0., 0, 1], (len(v), 1)), t.reshape(-1, 3)
 
 
 def build(cell, fine=.006):
     s = Surface(body, (-2.72, 0.0, .15), (2.5, 1.06, 1.8), cell, "paint")
     fine = min(cell, fine)
-    s.refine(lambda p: np.maximum(polygon_sdf(p[:, [1, 2]], [(.44, .86), (1.1, .86), (1.1, 1.24), (.68, 1.24), (.68, 1.55), (.6, 1.55), (.66, 1.24), (.68, 1.0), (.44, 1.0)]), p[:, 0] + 2.0), fine)
+    s.refine(lambda p: np.maximum(polygon_sdf(p[:, [1, 2]], [(.44, .86), (1.1, .86), (1.1, 1.24), (.68, 1.24), (.68, 1.55), (.6, 1.55), (.66, 1.24), (.68, 1.0), (.44, 1.0)]), p[:, 0] + 2.0), fine, sealed=True)
     # Steps and edges across the tailgate, and where the spoiler meets the glass.
-    s.refine(lambda p: np.maximum(np.minimum(np.abs(p[:, 2] - 1.155) - .025, np.abs(p[:, 2] - .855) - .03), np.maximum(p[:, 0] + 2.4, p[:, 1] - .72)), fine)
-    s.refine(lambda p: np.maximum(np.maximum(1.52 - p[:, 2], p[:, 0] + 2.12), -(roof(p[:, 0]) - .066 - .048 * (p[:, 1] / .62) ** 2.6 - p[:, 2]) - .012), fine)
+    s.refine(lambda p: np.maximum(np.minimum(np.abs(p[:, 2] - 1.155) - .025, np.abs(p[:, 2] - .855) - .03), np.maximum(p[:, 0] + 2.4, p[:, 1] - .72)), fine, sealed=True)
+    s.refine(lambda p: np.maximum(np.maximum(1.52 - p[:, 2], p[:, 0] + 2.12), -(roof(p[:, 0]) - .066 - .048 * (p[:, 1] / .62) ** 2.6 - p[:, 2]) - .012), fine, sealed=True)
+    s.refine(lambda p: np.maximum(np.abs(p[:, 2] - skirt_top(p) + .01) - .014, p[:, 0] + 1.80), fine, sealed=True)
     edge = poly(curved(WINDOWS))
-    s.refine(side(lambda q: np.abs(edge(q)) - .012), fine * 1.6)
-    s.refine(lambda p: np.maximum(polygon_sdf(p[:, [1, 2]], [(.5, .52), (1.1, .52), (1.1, 1.04), (.5, 1.04)]), 1.7 - p[:, 0]), fine)
+    s.refine(side(lambda q: np.abs(edge(q)) - .012), fine * 1.6, sealed=True)
+    s.refine(lambda p: np.maximum(polygon_sdf(p[:, [1, 2]], [(.5, .52), (1.1, .52), (1.1, 1.04), (.5, 1.04)]), 1.7 - p[:, 0]), fine, sealed=True)
     # Wheel wells and underside.
     s.paint(lambda p: np.maximum(wheel_distance(p[:, 0], p[:, 2]) - ARCH - .004, p[:, 1] - (plan(p[:, 0]) + flank(p[:, 2]) - .004)), "trim")
     s.paint(lambda p: p[:, 2] - .285, "trim", 0, PAINT)
@@ -272,20 +283,19 @@ def build(cell, fine=.006):
     s.paint(lambda p: np.maximum(p[:, 2] - skirt_top(p), p[:, 0] + 1.80), "gloss", .004, ("paint", "trim"))
     s.paint(lambda p: np.maximum(p[:, 2] - .418 + .02 * np.clip((p[:, 1] - .5) / .3, 0, 1), p[:, 0] + 1.80), "satin", .012, ("gloss", "trim"))
     # The bright strip along the top of the skirt and the sills.
-    s.paint(lambda p: np.maximum(np.abs(p[:, 2] - skirt_top(p) + .0065) - .0065, p[:, 0] + 1.80), "chrome", -.002, ("gloss",))
+    s.paint(lambda p: np.maximum(np.maximum(p[:, 2] - skirt_top(p), skirt_top(p) - p[:, 2] - .009 - .015 * np.clip((p[:, 1] - .50) / .08, 0, 1)), p[:, 0] + 1.80), "chrome", -.001, ("gloss",))
     s.paint(side(poly([(1.12, .401), (1.12, .412), (-1.12, .418), (-1.12, .407)])), "chrome", -.001, ("gloss",))
     glaze(s)
     # Back of the car, from the top down.
     s.paint(rear(poly([(-.24, 1.538), (.24, 1.538), (.24, 1.549), (-.24, 1.549)])), "brake_glow", .003, ("gloss",))
     # The spoiler is black underneath, and so are the fins that join it to the pillars.
-    s.paint(lambda p: np.maximum(rear(poly(SPOILER_FIN))(p), p[:, 2] - (roof(p[:, 0]) - .048 * (np.abs(p[:, 1]) / .62) ** 2.6 - .044)), "gloss", .001, PAINT)
+    s.paint(lambda p: np.maximum(rear(poly(SPOILER_FIN))(p), p[:, 2] - (roof(p[:, 0]) - .048 * (np.abs(p[:, 1]) / .62) ** 2.6 - .044)), "gloss", .003, PAINT)
     s.paint(rear(poly(PILLAR_LAMP)), "lamp_dark", .012, ("paint", "gloss"))
     s.paint(rear(poly(STRIP)), "gloss", .012, PAINT)
     s.paint(rear(poly(TAIL_LAMP, .006), -2.31), "lamp_dark", .026, PAINT)
     s.paint(rear(poly(PLATE_RECESS, .012)), "gloss", .018, PAINT)
     s.paint(rear(poly(REFLECTOR, .006)), "gloss", .004, PAINT)
     s.paint(rear(poly(REFLECTOR_RED)), "reflector", .006, ("gloss",))
-    s.paint(rear(lambda q: np.abs(q[:, 1] - .441 - .030 * np.clip((q[:, 0] - .45) / .4, 0, 1) ** 2) - .0025, -2.05), "gap", .010, ("gloss",))
     # Parking sensors.
     s.groove(lambda p: np.maximum(np.hypot(p[:, 0] + 2.02, p[:, 2] - .610) - .0115, .7 - p[:, 1]), .0022, "gap", .003, PAINT)
     # Front of the car.

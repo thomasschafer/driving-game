@@ -123,24 +123,59 @@ class Surface:
         self.label = np.concatenate([self.label[keep], self.label[crossed][parent]])
         self.depth = np.concatenate([self.depth[keep], self.depth[crossed][parent]])
 
-    def refine(self, field, size):
-        """Split triangles inside an outline until their edges are shorter than `size`, for features finer than the base mesh."""
+    def refine(self, field, size, sealed=False):
+        """
+        Split triangles inside an outline until their edges are shorter than `size`, for features finer than the base mesh.
+        `sealed` also splits their neighbours to match, without which parts() can't find some of the walls between depths, and
+        lays the new corners on the surface instead of on the old triangles.
+        """
+        original = len(self.v)
         while True:
             p = self.v[self.t]
             longest = np.linalg.norm(p - np.roll(p, -1, 1), axis=2).max(1)
             big = (longest > size) & (field(p.mean(1)) < longest)
             if not big.any():
-                return
+                break
             tri = self.t[big]
             edges = np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]])
             key, inverse = np.unique(np.sort(edges, 1), axis=0, return_inverse=True)
-            a, b, c = (inverse.ravel() + len(self.v)).reshape(3, -1)
+            count = len(self.v)
+            a, b, c = (inverse.ravel() + count).reshape(3, -1)
             self.v = np.concatenate([self.v, self.v[key].mean(1)])
             p, q, r = tri.T
             new = np.concatenate([np.stack(k, 1) for k in ((p, a, c), (a, q, b), (c, b, r), (a, b, c))])
-            self.t = np.concatenate([self.t[~big], new])
-            self.label = np.concatenate([self.label[~big], np.tile(self.label[big], 4)])
-            self.depth = np.concatenate([self.depth[~big], np.tile(self.depth[big], 4)])
+            rest, label, depth = self.t[~big], self.label[~big], self.depth[~big]
+            if sealed:
+                rest, label, depth = self._match(rest, label, depth, key, count)
+            self.t = np.concatenate([rest, new])
+            self.label = np.concatenate([label, np.tile(self.label[big], 4)])
+            self.depth = np.concatenate([depth, np.tile(self.depth[big], 4)])
+
+        if sealed and len(self.v) > original:
+            for _ in range(3):
+                p = self.v[original:]
+                g = self.gradient(p)
+                self.v[original:] = p - (self.f(*p.T) / np.maximum((g * g).sum(1), .05))[:, None].clip(-size / 3, size / 3) * g
+
+    @staticmethod
+    def _match(t, label, depth, split, first):
+        """Split triangles whose edges are among `split`, sorted pairs of vertices whose midpoints are numbered from `first`."""
+        base = max(int(t.max()), int(split.max())) + 1
+        codes = split[:, 0] * base + split[:, 1]
+        for _ in range(3):
+            edges = np.sort(np.stack([t, np.roll(t, -1, 1)], 2), 2)
+            code = edges[..., 0] * base + edges[..., 1]
+            at = np.searchsorted(codes, code).clip(max=len(codes) - 1)
+            hit = codes[at] == code
+            chosen = hit.any(1)
+            if not chosen.any():
+                break
+            k, rows = hit[chosen].argmax(1), np.arange(chosen.sum())
+            p, q, r = (t[chosen][rows, (k + i) % 3] for i in range(3))
+            m = at[chosen][rows, k] + first
+            t = np.concatenate([t[~chosen], np.stack([p, m, r], 1), np.stack([m, q, r], 1)])
+            label, depth = (np.concatenate([w[~chosen], w[chosen], w[chosen]]) for w in (label, depth))
+        return t, label, depth
 
     def select(self, field):
         return field(self.v[self.t].mean(1)) < 0

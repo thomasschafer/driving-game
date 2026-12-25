@@ -198,28 +198,28 @@ def wordmark(height, spacing):
 
 
 def badge():
-    """EX, then 90 in an outlined box, then a plain tile, all leaning forwards. Returns the raised shape and its dark backing."""
+    """EX, then a bright box with 90 cut out of it, then a plain tile, all leaning forwards. Returns the bright shape and the dark backing."""
     h = .0255
     w = .0052
     stroke = lambda *lines: unary_union([LineString(q).buffer(w / 2, cap_style="flat", join_style="mitre") for q in lines])
     e = stroke([(0, w / 2), (.0255, w / 2)], [(0, h / 2), (.0235, h / 2)], [(0, h - w / 2), (.0255, h - w / 2)], [(w / 2, 0), (w / 2, h)])
     x = stroke([(.0285, 0), (.0590, h)], [(.0285, h), (.0590, 0)])
     x = x.intersection(rectangle(0, 0, .07, h))
-    frame = rectangle(.0650, 0, .1170, h).difference(rectangle(.0672, .0022, .1148, h - .0022))
     ring = lambda a, b, c, d: Polygon(ex90.curved([(a, b), (c, b), (c, d), (a, d)], .004))
-    low, high, s = .0052, h - .0052, .0034
+    low, high, s = .0046, h - .0046, .0038
     nine = unary_union([ring(.0710, .0118, .0890, high).difference(ring(.0710 + s, .0118 + s * .8, .0890 - s, high - s * .8)),
                         rectangle(.0890 - s, low + .002, .0890, .017), rectangle(.0725, low, .0880, low + s * .85)])
     nought = ring(.0930, low, .1110, high).difference(ring(.0930 + s, low + s * .85, .1110 - s, high - s * .85))
-    tile = rectangle(.1170, 0, .1600, h)
+    panel = rectangle(.0650, 0, .1168, h).difference(unary_union([nine, nought]))
+    tile = rectangle(.1182, 0, .1600, h)
     lean = lambda g: affine_transform(g, [1, .22, 0, 1, -.0815, -h / 2])
-    return lean(unary_union([e, x, frame, nine, nought, tile])), lean(rectangle(.0650, 0, .1170, h))
+    return lean(unary_union([e, x, panel, tile])), lean(rectangle(.0650, 0, .1600, h))
 
 
 def badges():
     raised, backing = badge()
     on_plate = lambda part, y, z: stuck_on(part, y, z)
-    return {"chrome": [on_plate(embossed(wordmark(.0255, .1235), .0045, .0011), 0, 1.0565), on_plate(embossed(raised, .0024, .0004), .5280, .8835)],
+    return {"rim_bright": [on_plate(embossed(wordmark(.0255, .1235), .0045, .0011), 0, 1.0565), on_plate(embossed(raised, .0024, .0004), .5280, .8835)],
             "satin": [on_plate(embossed(backing, .0010, .0003), .5280, .8835)]}
 
 
@@ -398,7 +398,7 @@ def cabin():
     """Three rows of seats, the trim below the windows, dashboard, screens, wheel and mirror."""
     out = {"cloth": [], "trim": [], "chrome": [], "gloss": [], "screen": []}
     for sign in (1, -1):
-        for row in ((-.12, .385, .54, .62, 1.205, 1.445, 15, False), (-1.06, .445, .47, .66, 1.185, 1.405, 14, False), (-1.90, .300, .47, .72, 1.215, 1.435, 10, True)):
+        for row in ((-.12, .385, .54, .62, 1.205, 1.445, 15, False), (-1.06, .445, .47, .66, 1.185, 1.405, 14, False), (-1.90, .285, .44, .72, 1.215, 1.435, 10, True)):
             x, y, *rest = row
             parts, posts = seat(x, sign * y, *rest)
             out["cloth"] += parts

@@ -98,7 +98,7 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
       mesh.computeBoundingSphere();
       return standing;
     });
-  simple(places.far, FAR_BLOCK, false);
+  simple(thinned(places.far, quality.woodland), FAR_BLOCK, false);
   const changing = simple(places.near, NEAR_BLOCK, true);
 
   // Each kind has one mesh of detailed trees, whose slots go to whichever trees are close. A tree keeps its slot while it's
@@ -110,7 +110,7 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
     return [kind, { mesh, free: [] as number[] }] as const;
   }));
   const ahead = new THREE.Vector3();
-  const reach = DETAILED_TO * quality.detailRange;
+  const reach = DETAILED_TO * quality.treeRange;
   return {
     root,
     update(camera) {
@@ -146,6 +146,13 @@ interface Standing extends Placed {
   readonly mesh: THREE.InstancedMesh;
   readonly slot: number;
   detail: number | undefined;
+}
+
+/** Some of the trees, each a little wider to make up for the rest. From far away a wood is one canopy, so it hardly shows. */
+function thinned(plan: Plan, share: number): Plan {
+  if (share >= 1) return plan;
+  const kept = Object.entries(plan).map(([kind, trees]) => [kind, trees.filter((_, i) => (i * 0.618) % 1 < share).map(([x, y, z, height, width]) => [x, y, z, height, width / Math.sqrt(share)] as const)]);
+  return Object.fromEntries(kept) as Plan;
 }
 
 /** Shrinks an instance to nothing. */

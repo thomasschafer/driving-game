@@ -31,7 +31,7 @@ const MASONRY = ['brick_old', 'brick_red', 'brick_dark', 'stone', 'ashlar', 'ren
 const WALLS = 6;
 
 /** How deep and warm brick and clay tile print; tunable as `game.brick`. */
-export const BRICK = { depth: uniform(1.34), tint: uniform(new THREE.Color(1.1, 1.06, 0.95)), bump: uniform(1.6) };
+export const BRICK = { depth: uniform(1.15), tint: uniform(new THREE.Color(1.1, 1.06, 0.95)), bump: uniform(1.6) };
 
 type Surfaces = Record<string, { source: string; size: [number, number] }>;
 

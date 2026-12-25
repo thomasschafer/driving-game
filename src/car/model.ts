@@ -86,7 +86,7 @@ function materials(environment: THREE.Texture, lamps: Lamps, smear: Glow): Recor
 
   // Hard braking throws a little red on to the paint round the lamps.
   const lampLight = across.sub(vec2(0.7, 1.0)).length().div(0.26).pow(2).add(1).reciprocal();
-  paint.emissiveNode = vec3(0.035, 0.0006, 0.0012).mul(lampLight).mul(lamps.brake).mul(positionGeometry.x.smoothstep(-2.2, -2.45));
+  paint.emissiveNode = vec3(0.011, 0.0002, 0.0004).mul(lampLight).mul(lamps.brake).mul(positionGeometry.x.smoothstep(-2.2, -2.45));
 
   const gloss = make({ color: 0x050506, roughness: 0.3, specularIntensity: 0.3, clearcoat: 1, clearcoatRoughness: 0.02 });
   /** Clear or tinted, with reflections that stay at full strength however clear it is. */
@@ -102,8 +102,11 @@ function materials(environment: THREE.Texture, lamps: Lamps, smear: Glow): Recor
     m.emissiveNode = mix(vec3(r * 0.35, g * 0.12, b * 0.12), vec3(r, g, b), core).mul(typeof glow === 'number' ? float(glow) : glow);
     return m;
   };
+  const brakes = lamp(0, [1, 0.018, 0.05], lamps.brake.mul(BRAKE_LEVEL));
+  // The strip at the top of the back window is red even when it's off; the lenses in the tail lamps are nearly clear.
+  brakes.colorNode = mix(vec3(0.012, 0.004, 0.004), vec3(0.16, 0.003, 0.004), positionGeometry.y.smoothstep(1.4, 1.45));
   const side = positionGeometry.z.lessThan(0).select(lamps.left, lamps.right);
-  const housing = make({ color: 0x0b0a0b, roughness: 0.32, clearcoat: 0.5, clearcoatRoughness: 0.15 });
+  const housing = make({ roughness: 0.45, specularIntensity: 0.4 });
   const ribs = positionGeometry.y.div(0.0042).fract().sub(0.5).abs().smoothstep(0.2, 0.4);
   housing.colorNode = mix(vec3(0.0035), vec3(0.013, 0.0125, 0.013), ribs);
   housing.emissiveNode = vec3(1, 0.012, 0.03).mul(fromGuide().div(-0.011).exp()).mul(0.42).mul(lamps.tail).mul(behind);
@@ -114,7 +117,7 @@ function materials(environment: THREE.Texture, lamps: Lamps, smear: Glow): Recor
     paint, gloss, glass: glass(0.42), glass_dark: glass(rearWindow()), lens: glass(0.1, 0x020202),
     chrome: plain(0xd4d6da, 0.13, 1), trim: rubber, wiper: rubber, gap: plain(0x020202, 0.95), mirror: mirrorGlass(plain(0xffffff, 0.02, 1)),
     lining: plain(0x2b2b2c, 0.95), cloth: plain(0x8d8f8c, 0.8), lamp_dark: housing, satin: plain(0x0c0c0d, 0.34),
-    tail_glow: lamp(0x2a0205, [1, 0.018, 0.05], lamps.tail), brake_glow: lamp(0x1c0c0d, [1, 0.018, 0.05], lamps.brake.mul(BRAKE_LEVEL)),
+    tail_glow: lamp(0x2a0205, [1, 0.018, 0.05], lamps.tail), brake_glow: brakes,
     indicator: lamp(0x3a3836, [1, 0.3, 0.012], side.mul(5)), reverse: lamp(0x55575a, [1, 0.98, 0.93], lamps.reverse.mul(5)),
     head_glow: lamp(0x9a9c9e, [1, 0.97, 0.92], 2.6), reflector: make({ color: 0x5c0406, roughness: 0.15, clearcoat: 1 }),
     shadow: new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide }),
@@ -208,7 +211,7 @@ export class CarModel {
     const at = uv().sub(vec2(0.92, 0.5)).mul(vec2(length, width));
     const lampAt = (z: number) => at.sub(vec2(0, z)).length().div(0.62).pow(2).add(1).pow(-2);
     const edge = uv().sub(0.5).abs().mul(2).oneMinus().smoothstep(0, 0.3);
-    material.colorNode = vec3(0.05, 0.0012, 0.002).mul(lampAt(0.68).add(lampAt(-0.68))).mul(edge.x.mul(edge.y)).mul(this.lamps.brake);
+    material.colorNode = vec3(0.032, 0.0008, 0.0014).mul(lampAt(0.68).add(lampAt(-0.68))).mul(edge.x.mul(edge.y)).mul(this.lamps.brake);
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(length, width).rotateX(-Math.PI / 2), material);
     mesh.position.set(-2.62 - length * 0.38, 0.002, 0);
     return mesh;

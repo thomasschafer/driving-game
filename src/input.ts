@@ -5,6 +5,27 @@ const KEYS: Record<string, 'left' | 'right' | 'throttle' | 'brake' | 'handbrake'
   ArrowDown: 'brake', KeyS: 'brake', Space: 'handbrake',
 };
 const DEAD_ZONE = 0.08;
+/** Worn triggers don't rest at zero. */
+const TRIGGER_DEAD_ZONE = 0.05;
+
+/** The first ordinary gamepad, if the browser has one and lets the page see it. */
+function gamepad(): Gamepad | undefined {
+  try {
+    return navigator.getGamepads?.().find((p) => p?.mapping === 'standard') ?? undefined;
+  } catch {
+    // A page embedded without permission for gamepads.
+    return undefined;
+  }
+}
+
+/** A reading between -1 and 1, or 0 if it's missing or broken. */
+function reading(value: number | undefined): number {
+  return value !== undefined && Number.isFinite(value) ? Math.max(-1, Math.min(1, value)) : 0;
+}
+
+function trigger(value: number | undefined): number {
+  return Math.max(0, (reading(value) - TRIGGER_DEAD_ZONE) / (1 - TRIGGER_DEAD_ZONE));
+}
 
 /** Keyboard and gamepad driving controls. Key presses ramp up and down, so the car isn't all or nothing. */
 export class Input {
@@ -37,13 +58,13 @@ export class Input {
     s.steer = ramp(s.steer, on('left') - on('right'), 2.6, 4);
     s.handbrake = on('handbrake') === 1;
 
-    const pad = navigator.getGamepads().find((p) => p?.mapping === 'standard');
+    const pad = gamepad();
     if (!pad) return s;
-    const axis = pad.axes[0] ?? 0;
+    const axis = reading(pad.axes[0]);
     const steer = Math.abs(axis) < DEAD_ZONE ? 0 : -Math.sign(axis) * ((Math.abs(axis) - DEAD_ZONE) / (1 - DEAD_ZONE)) ** 1.6;
     return {
-      throttle: Math.max(s.throttle, pad.buttons[7]?.value ?? 0),
-      brake: Math.max(s.brake, pad.buttons[6]?.value ?? 0),
+      throttle: Math.max(s.throttle, trigger(pad.buttons[7]?.value)),
+      brake: Math.max(s.brake, trigger(pad.buttons[6]?.value)),
       steer: steer || s.steer,
       handbrake: s.handbrake || (pad.buttons[0]?.pressed ?? false),
     };

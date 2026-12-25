@@ -59,7 +59,8 @@ type Surface = 'paint' | 'solid' | 'cabin' | 'glass' | 'plate';
 function own(read: (car: CarLook) => number) {
   return uniform(0).onObjectUpdate(({ object }) => {
     const car = object?.userData.car as CarLook | undefined;
-    return car && read(car);
+    if (!car) throw new Error('A car was drawn without saying how it looks');
+    return read(car);
   });
 }
 

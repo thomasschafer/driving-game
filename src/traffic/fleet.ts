@@ -46,7 +46,7 @@ class Appearance {
   private blink = 0;
   private settled = false;
 
-  constructor(like: CarLook, plate: number, readonly size: CarSize, readonly body: THREE.Group, readonly slot: number) {
+  constructor(like: CarLook, plate: number, readonly size: CarSize, readonly body: THREE.Group) {
     this.look = { type: like.type, wheel: like.wheel, colour: like.colour, metallic: like.metallic, dirt: like.dirt * 0.8, plate, lights: this.lights };
     for (const mesh of body.children) mesh.userData.car = this.look;
   }
@@ -107,7 +107,6 @@ const rocking = new THREE.Matrix4();
 const lowered = new THREE.Matrix4();
 const matrix = new THREE.Matrix4();
 const ONE = new THREE.Vector3(1, 1, 1);
-const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
 
 /** A head and shoulders, with the origin at the top of the seat. */
 function driver(): THREE.BufferGeometry {
@@ -155,7 +154,9 @@ export class Fleet {
   private readonly shade: THREE.InstancedMesh;
   private readonly drivers: THREE.InstancedMesh;
   private readonly wheels = new Map<string, THREE.InstancedMesh>();
-  private readonly slots: (Appearance | undefined)[];
+  /** Drawn as instances that every car shares, and listed afresh each frame, so that only those in use cost anything. */
+  private readonly shared: readonly THREE.InstancedMesh[];
+  private readonly most: number;
   private readonly plates: number[];
   /** Bodies of cars that have gone, by type, to use again. */
   private readonly spare = new Map<string, THREE.Group[]>();
@@ -163,7 +164,7 @@ export class Fleet {
   constructor(private readonly models: CarModels, private readonly ground: Ground, private readonly quality: Quality, private readonly parked: readonly CarLook[], private readonly random: () => number) {
     // One spare while a car that has gone gives up its place.
     const most = quality.traffic + 1;
-    this.slots = Array.from({ length: most }, () => undefined);
+    this.most = most;
     const taken = new Set(parked.map((p) => p.plate));
     this.plates = Array.from({ length: PLATES }, (_, i) => i).filter((i) => !taken.has(i));
     if (this.plates.length < most) throw new Error('There are too few number plates left for the traffic');
@@ -174,13 +175,15 @@ export class Fleet {
     this.drivers.layers.set(DETAIL_LAYER);
     this.drivers.frustumCulled = false;
     for (const design of new Set(parked.map((p) => p.wheel))) this.wheels.set(design, models.wheels(design, most * WHEELS));
-    for (const mesh of [this.shade, this.drivers, ...this.wheels.values()]) {
-      for (let i = 0; i < mesh.count; i++) mesh.setMatrixAt(i, HIDDEN);
+    this.shared = [this.shade, this.drivers, ...this.wheels.values()];
+    for (const mesh of this.shared) {
+      mesh.count = 0;
       this.root.add(mesh);
     }
   }
 
   update(traffic: Traffic, camera: THREE.Vector3, dt: number): void {
+    for (const mesh of this.shared) mesh.count = 0;
     for (const [car, appearance] of this.shown) if (!traffic.cars.includes(car)) this.drop(car, appearance);
     for (const car of traffic.cars) {
       const known = this.shown.get(car);
@@ -198,15 +201,16 @@ export class Fleet {
       appearance.distant = distant;
       this.trim(appearance, distance);
     }
-    for (const mesh of [this.shade, this.drivers, ...this.wheels.values()]) mesh.instanceMatrix.needsUpdate = true;
+    for (const mesh of this.shared) mesh.instanceMatrix.needsUpdate = true;
   }
 
   /** Wheels, driver and shade, which are instances shared by every car. */
-  private trim({ slot, look, size, root, body, spin, steer, detailed }: Appearance, distance: number): void {
+  private trim({ look, size, root, body, spin, steer, detailed }: Appearance, distance: number): void {
+    if (distance < SHADED_TO) this.shade.setMatrixAt(this.shade.count++, matrix.makeScale(size.length, 1, size.width).setPosition(0, 0.02, 0).premultiply(root));
+    if (!detailed) return;
     const wheels = this.wheels.get(look.wheel)!;
-    for (let i = 0; i < WHEELS; i++) wheels.setMatrixAt(slot * WHEELS + i, detailed ? wheelPlace(size, i, steer, spin, matrix).premultiply(root) : HIDDEN);
-    this.drivers.setMatrixAt(slot, detailed ? matrix.makeTranslation(size.seat[0] - 0.15, size.seat[1] + 0.05, 0.37).premultiply(body.matrix) : HIDDEN);
-    this.shade.setMatrixAt(slot, distance < SHADED_TO ? matrix.makeScale(size.length, 1, size.width).setPosition(0, 0.02, 0).premultiply(root) : HIDDEN);
+    for (let i = 0; i < WHEELS; i++) wheels.setMatrixAt(wheels.count++, wheelPlace(size, i, steer, spin, matrix).premultiply(root));
+    this.drivers.setMatrixAt(this.drivers.count++, matrix.makeTranslation(size.seat[0] - 0.15, size.seat[1] + 0.05, 0.37).premultiply(body.matrix));
   }
 
   private dress(car: TrafficCar): Appearance {
@@ -214,12 +218,10 @@ export class Fleet {
     const like = alike[Math.floor(this.random() * alike.length)];
     if (!like) throw new Error(`No parked car to copy for a "${car.shape.name}"`);
     const plate = this.plates.shift()!;
-    const slot = this.slots.indexOf(undefined);
-    if (slot < 0) throw new Error('More traffic than there is room to draw');
+    if (this.shown.size >= this.most) throw new Error('More traffic than there is room to draw');
     const body = this.spare.get(like.type)?.pop() ?? this.models.car(like, false);
     body.matrixAutoUpdate = body.visible = false;
-    const appearance = new Appearance(like, plate, this.models.size(like.type), body, slot);
-    this.slots[slot] = appearance;
+    const appearance = new Appearance(like, plate, this.models.size(like.type), body);
     this.shown.set(car, appearance);
     this.root.add(appearance.body);
     return appearance;
@@ -231,10 +233,6 @@ export class Fleet {
     const { type } = appearance.look;
     this.spare.set(type, [...(this.spare.get(type) ?? []), appearance.body]);
     this.models.crowds.hide(appearance.look);
-    this.slots[appearance.slot] = undefined;
     this.plates.push(appearance.look.plate);
-    for (let i = 0; i < WHEELS; i++) this.wheels.get(appearance.look.wheel)!.setMatrixAt(appearance.slot * WHEELS + i, HIDDEN);
-    this.drivers.setMatrixAt(appearance.slot, HIDDEN);
-    this.shade.setMatrixAt(appearance.slot, HIDDEN);
   }
 }

@@ -6,7 +6,9 @@ public/assets/textures/textures.json.
 import io, json, sys, time, urllib.request
 from pathlib import Path
 
+import numpy as np
 from PIL import Image
+from scipy import ndimage
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "public" / "assets" / "textures"
@@ -17,12 +19,20 @@ SURFACES = {  # our name: (Poly Haven asset, pixels)
     "stone": ("rustic_stone_wall", 1024), "render": ("white_stucco", 1024),
     "ashlar": ("white_sandstone_bricks_03", 1024),
     "tiles": ("clay_roof_tiles_03", 2048), "slate": ("roof_slates_03", 1024), "paving": ("concrete_pavement", 2048),
-    "asphalt": ("asphalt_04", 2048), "asphalt_old": ("asphalt_02", 2048), "grass": ("leafy_grass", 2048),
+    "asphalt": ("asphalt_04", 2048), "asphalt_old": ("tarred_gravel", 2048), "grass": ("leafy_grass", 2048),
     "setts": ("herringbone_pavement_03", 2048),
     "concrete": ("concrete_wall_008", 1024), "bark": ("bark_brown_02", 1024),
 }
 
 REAL_SIZE = {"brick_dark": [1.35, 1.35]}  # Metres, where the published size gives bricks twice too big.
+
+
+
+def even_out(image, strength=.88):
+    """Take out slow changes in brightness and colour across a scan, which show as a pattern when it repeats over a wall."""
+    a = np.asarray(image).astype("f4") + 1
+    slow = ndimage.gaussian_filter(a, (a.shape[0] * .07, a.shape[1] * .07, 0), mode="wrap")
+    return Image.fromarray(np.clip(a * (a.mean((0, 1)) / slow) ** strength - 1, 0, 255).astype("u1"))
 
 
 def get(url):
@@ -54,6 +64,8 @@ def main():
             image = Image.open(io.BytesIO(raw.read_bytes())).convert("RGB")
             if suffix != "c" and size > 1024 and name not in ("asphalt", "paving", "brick_old"):
                 image = image.resize((1024, 1024), Image.LANCZOS)
+            if suffix == "c":
+                image = even_out(image)
             image.save(target, quality=quality, method=6)
         if name in sys.argv:
             print(name, meta[name])
