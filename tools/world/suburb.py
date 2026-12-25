@@ -3,14 +3,16 @@ import random
 
 import numpy as np
 import shapely
-from shapely.geometry import LineString, Point
+from shapely.geometry import LineString, Point, Polygon
 
 from furniture import spin
 from ground import KERB, road_width
 from kit import Frame
-from parking import HOME_PLATES, HOMES, SIZES, Fleet, frame_at
+from parking import HOME_PLATES, HOMES, SIZES, Fleet, frame_at, outline
 
 STEEL = (.20, .215, .22)
+# Oncoming traffic needs somewhere to pull in: this many metres of road with nobody parked on either side, and how often.
+PASSING_PLACE, PASSING_EVERY = 15.0, 55.0
 
 
 def turn(a, b):
@@ -50,12 +52,13 @@ def lights(batch, layout, height, kerb):
     return posts
 
 
-def parked(world, layout, height):
-    """Cars left along residential roads, on one side at a time, clear of junctions."""
+def parked(world, layout, height, clearway):
+    """Cars left along residential roads, on one side at a time, with passing places, clear of junctions and of `clearway`."""
     rng, find, cars = random.Random(5), width_at(world), []
     fleet = Fleet(rng, HOMES, HOME_PLATES)
     others = [LineString(r["pts"]) for r in world["roads"] if r["tags"]["highway"] in ("primary", "tertiary", "unclassified", "residential", "service")]
     tree = shapely.STRtree(others)
+    shapely.prepare(clearway)
     for name, line in layout.lines.items():
         if name == "town":
             continue
@@ -71,10 +74,12 @@ def parked(world, layout, height):
                 spot = Point(p + n * side * (width / 2 + 1))
                 clear = all(turn(d, np.subtract(others[i].coords[-1], others[i].coords[0]) / max(others[i].length, 1)) < .35 for i in tree.query(spot.buffer(8), predicate="intersects"))
                 bend = max(turn(frame_at(line, np.clip(s + a, 1, line.length - 1))[1], d) for a in (-14, -8, 8, 14))
-                if bend > .22 or tags["highway"] == "primary" or width < 5 or not clear or layout.decks.distance(Point(p)) < 12 or rng.random() < .2:
+                if bend > .22 or tags["highway"] == "primary" or width < 5 or not clear or layout.decks.distance(Point(p)) < 12 or rng.random() < .1:
                     continue
                 kind = fleet.kind()
                 length, wide, _ = SIZES[kind]
+                if abs(s % PASSING_EVERY - PASSING_EVERY / 2) < (PASSING_PLACE + length) / 2:
+                    continue
                 heading = np.arctan2(d[1], d[0]) + rng.gauss(0, .035 if rng.random() < .15 else .012)
                 # Most people stop facing the way they were driving, on the left.
                 facing = side if rng.random() < .75 else -side
@@ -84,7 +89,11 @@ def parked(world, layout, height):
                 beside = [Point(p + d * k + n * side * (width / 2 + over)) for k in (-length / 2, 0, length / 2)]
                 up = rng.random() < .2 and abs((s - 16 + 15.5) % 31 - 15.5) > length / 2 + .5 and all(layout.walk.contains(q) for q in beside)
                 at = p + n * side * (width / 2 - wide / 2 + (over if up else -rng.uniform(.06, .24)))
-                cars.append(fleet.car(kind, at, heading, height, KERB if up else 0, side * facing))
-            s += rng.uniform(12, 45)
-            side = -side if rng.random() < .5 else side
+                car = fleet.car(kind, at, heading, height, KERB if up else 0, side * facing)
+                if not clearway.intersects(Polygon(outline(car))):
+                    cars.append(car)
+            s += rng.uniform(8, 30)
+            if rng.random() < .5:
+                # Room for drivers to cross from one side of the road to the other between the parked cars.
+                side, s = -side, s + 16
     return cars

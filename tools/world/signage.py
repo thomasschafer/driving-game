@@ -7,6 +7,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
 from furniture import spin
+from ground import ISLAND
 from kit import Frame, flat_polygon, polygons
 from parking import BAYS, frame_at, outline
 from plants import shrub, tuft
@@ -298,7 +299,7 @@ def wire(batch, a, b, sag, r=.011):
 def islands(street, gives, rng):
     """Planting and chevrons on roundabouts, and lit bollards at the tips of the islands that divide the traffic."""
     batch, lanes = street.batch, street.layout.lanes
-    rounds = [Polygon(r) for g in polygons(lanes) for r in g.interiors if Polygon(r).distance(street.layout.everything) < 12 and Polygon(r).area < 420]
+    rounds = [Polygon(r) for g in polygons(lanes) for r in g.interiors if Polygon(r).distance(street.layout.everything) < 12 and Polygon(r).area < ISLAND]
     entries = [g for g in gives if g.roundabout]
     if not entries:
         raise ValueError("no roundabouts found")

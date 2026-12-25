@@ -1,4 +1,5 @@
 """Roads, pavements, water and open ground, laid over the LIDAR terrain, with the bridges it's missing put back."""
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -13,6 +14,10 @@ from shapely.ops import linemerge, substring, unary_union
 from kit import Frame, flat_polygon, polygons
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+from frontage import load
+from routes import lines as route_lines
+
 FAR = 230.0                   # Metres from the driven roads that get proper ground.
 FINE, FINEST, STEP, COARSE = 42.0, 1.5, 3.0, 12.0
 KERB = .085
@@ -21,6 +26,7 @@ CROWN = .055                  # How much higher the middle of a road is than its
 SETTS_FROM = 205.0            # Block paving starts where the High Street does.
 WIDTHS = {"primary": 6.8, "tertiary": 6.0, "unclassified": 5.4, "residential": 5.2, "service": 3.4, "living_street": 4.5}
 PAVEMENT = 1.9
+ISLAND = 420.0                # Square metres below which ground with road all round it is a traffic island.
 GREEN_USES = ("grass", "recreation_ground", "village_green", "cemetery", "meadow", "churchyard")
 
 
@@ -80,6 +86,31 @@ class Terrain:
         data = np.load(ROOT / "data" / "terrain.npz")
         self.z, self.x0, self.y1 = ndimage.gaussian_filter(data["z"] / 100.0, 1.8), float(data["x0"]), float(data["y1"])
         self.bridges, self.roads, self.waters = [], None, []
+        self.level_across(load())
+
+    def level_across(self, world, flat=5.2, back=11.0):
+        """
+        Make the driven roads and their pavements level from side to side, as they're cut into the hills they cross. The ground returns
+        to its own slope between `flat` and `back` metres from the centre line. Bridges are left alone, as the ground there is a river bed.
+        """
+        total, weight, most = np.zeros_like(self.z), np.zeros_like(self.z), np.zeros_like(self.z)
+        bridges = unary_union([LineString(r["pts"]) for r in world["roads"] if r["tags"].get("bridge") == "yes"])
+        for line in route_lines(world).values():
+            stops = np.arange(0, line.length + .5, .5)
+            profile = ndimage.gaussian_filter1d(self.bare(shapely.get_coordinates(shapely.line_interpolate_point(line, stops))), 5, mode="nearest")
+            x0, y0, x1, y1 = line.buffer(back).bounds
+            rows, cols = (np.arange(max(0, int(a)), int(b) + 2) for a, b in ((self.y1 - y1, self.y1 - y0), (x0 - self.x0, x1 - self.x0)))
+            r, c = (v.ravel() for v in np.meshgrid(rows, cols, indexing="ij"))
+            points = shapely.points(self.x0 + c + .5, self.y1 - r - .5)
+            gap = shapely.distance(points, line)
+            near = (gap < back) & (shapely.distance(points, bridges) > 14)
+            r, c, points = r[near], c[near], points[near]
+            t = np.clip((back - gap[near]) / (back - flat), 0, 1)
+            w = t * t * (3 - 2 * t)
+            total[r, c] += w * np.interp(shapely.line_locate_point(line, points), stops, profile)
+            weight[r, c] += w
+            most[r, c] = np.maximum(most[r, c], w)
+        self.z = np.where(weight > 0, self.z * (1 - most) + most * total / np.maximum(weight, 1e-9), self.z)
 
     def crown_roads(self, world, everything):
         """Raise the middle of every road a little, so that rain would run to the kerbs."""
@@ -127,6 +158,32 @@ def road_width(road):
     return WIDTHS[kind] * (.72 if tags.get("oneway") == "yes" and kind != "service" else 1)
 
 
+def tapered(line, world):
+    """The surface of a driven road, whose width changes gradually from one stretch to the next."""
+    roads = [(LineString(r["pts"]), road_width(r)) for r in world["roads"] if r["tags"]["highway"] in WIDTHS]
+    tree = STRtree([path for path, _ in roads])
+    stops = np.linspace(0, line.length, int(line.length) + 1)
+    points = shapely.line_interpolate_point(line, stops)
+    # The road under a point halfway to the next stop, as at a junction several are equally close.
+    under = shapely.line_interpolate_point(line, np.minimum(stops + .5, line.length - .01))
+    wide = np.empty(len(stops))
+    for i, p in enumerate(under):
+        on = [k for k in tree.query(p, predicate="dwithin", distance=.05) if roads[k][0].distance(points[i]) < .6]
+        if not on:
+            raise ValueError(f"no road under a driven line at {p}")
+        wide[i] = min(roads[k][1] for k in on)
+    wide = ndimage.gaussian_filter1d(wide, 5, mode="nearest")
+    discs = shapely.buffer(points, wide / 2, quad_segs=12)
+    return unary_union([a.union(b).convex_hull for a, b in zip(discs[:-1], discs[1:])])
+
+
+def rounded(lanes, radius=4.5, most=55.0):
+    """Kerbs curve round the corners of junctions and the insides of bends. Islands and the gaps between roads stay as they are."""
+    islands = unary_union([Polygon(r) for g in polygons(lanes) for r in g.interiors if Polygon(r).area < ISLAND])
+    corners = polygons(lanes.buffer(radius).buffer(-radius).difference(lanes))
+    return unary_union([lanes, *(c.buffer(.01) for c in corners if c.area < most and not c.intersects(islands.buffer(-.05)))])
+
+
 def add_bridges(world, everything, terrain):
     ways = [r for r in world["roads"] if r["tags"].get("bridge") == "yes" and r["tags"]["highway"] in WIDTHS and LineString(r["pts"]).distance(everything) < 1]
     groups = {}
@@ -159,14 +216,17 @@ class Layout:
         near = [Polygon(b["poly"]) for b in world["buildings"]]
         self.solid = solid = unary_union([p for p in near if p.is_valid and p.distance(self.everything) < FAR])
         self.decks = decks = unary_union([b.shape for b in terrain.bridges])
-        roads = []
+        outer = [line for name, line in lines.items() if name != "town"]
+        driven, roads = unary_union(outer).buffer(.05), [tapered(line, world) for line in outer]
         for r in world["roads"]:
             if r["tags"].get("highway") in WIDTHS:
                 path = LineString(r["pts"])
                 if path.distance(self.everything) < FAR:
-                    roads.append(path.buffer(road_width(r) / 2, cap_style="round", join_style="round"))
+                    rest = path.difference(driven)
+                    if not rest.is_empty:
+                        roads.append(rest.buffer(road_width(r) / 2, cap_style="round", join_style="round"))
         main = self.town.buffer(2.65, cap_style="flat")
-        lanes = unary_union(roads + [main]).buffer(1.2).buffer(-1.2).difference(solid.buffer(.9)).buffer(-.9).buffer(1.8).buffer(-.9).simplify(.03)
+        lanes = rounded(unary_union(roads + [main])).buffer(1.2).buffer(-1.2).difference(solid.buffer(.9)).buffer(-.9).buffer(1.8).buffer(-.9).simplify(.03)
         self.lanes = lanes = lanes.intersection(region)
         self.walk = walk = unary_union([lanes.buffer(PAVEMENT), self.town.buffer(14)]).difference(lanes).difference(solid.buffer(-.4)).intersection(region)
         self.water = unary_union([shape for shape, _ in terrain.waters])
@@ -179,7 +239,7 @@ class Layout:
         self.gardens = rest.difference(self.yard)
         self.ramps, self.drives = [], []
         # Roundabouts, and the islands that divide the traffic.
-        self.islands = unary_union([Polygon(r) for g in polygons(lanes) for r in g.interiors if Polygon(r).area < 420])
+        self.islands = unary_union([Polygon(r) for g in polygons(lanes) for r in g.interiors if Polygon(r).area < ISLAND])
 
     def add_ramp(self, at, half):
         """Drop the kerb nearest to a point, for `half` metres either way along it."""

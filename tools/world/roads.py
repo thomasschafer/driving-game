@@ -281,10 +281,15 @@ def crossing(paint, layout, at, d, chord, waits, rainbow):
                 paint.bar(zigzag, .1)
 
 
-def corner_lines(paint, layout, gives):
-    """Double yellow lines along the main road, and round the corners of junctions."""
+def no_waiting(layout, gives):
+    """Where the kerbs have double yellow lines outside the town: along the main roads, and round the corners of junctions."""
     bends = unary_union([Point(g.node).buffer(13) for g in gives if g.painted and RANK[g.major["tags"]["highway"]] >= 3])
-    zone = unary_union([bends, *(layout.lines[n].buffer(9) for n in ("wey", "flambard", "link"))]).difference(layout.town.buffer(8)).intersection(layout.everything.buffer(20)).difference(layout.islands.buffer(1))
+    return unary_union([bends, *(layout.lines[n].buffer(9) for n in ("wey", "flambard", "link"))]).difference(layout.town.buffer(8)).intersection(layout.everything.buffer(20)).difference(layout.islands.buffer(1))
+
+
+def corner_lines(paint, layout, gives):
+    """Double yellow lines."""
+    zone = no_waiting(layout, gives)
     for inset in (.30, .48):
         edge = layout.lanes.buffer(-inset).boundary.intersection(zone)
         merged = linemerge(edge) if edge.geom_type == "MultiLineString" else edge
@@ -304,9 +309,9 @@ def level_crossings(layout):
     return out
 
 
-def keep_clear(world, layout):
-    """Where nobody may park: on the railway, by crossings with lights, and at stop lines."""
-    return unary_union([p.buffer(16) for p in level_crossings(layout)] + [Point(at).buffer(19) for at, *_ in signal_crossings(world, layout)] + [s.line.buffer(12) for s in stops(world, layout)])
+def keep_clear(world, layout, gives):
+    """Where nobody may park: on yellow lines, where turning traffic swings out by junctions, on the railway, by crossings with lights, and at stop lines."""
+    return unary_union([no_waiting(layout, gives)] + [Point(g.node).buffer(24) for g in gives if g.painted] + [p.buffer(16) for p in level_crossings(layout)] + [Point(at).buffer(19) for at, *_ in signal_crossings(world, layout)] + [s.line.buffer(12) for s in stops(world, layout)])
 
 
 def lettering(paint, layout):
