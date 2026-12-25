@@ -4,7 +4,7 @@ Read this first when picking the project up. It describes how things are now.
 
 ## Goal and scope
 
-A photorealistic browser driving game on an M2 Pro MacBook (16 GB) in Chrome. One car (Volvo EX90), one place (Godalming, then Farncombe), one chase camera, one fixed time of day, dry weather, parked cars and light traffic but no people. The drive is a 3 km loop on the real roads: the High Street and Bridge Street (`town`), Bridge Road over the Wey (`wey`), Meadrow to Farncombe station (`farncombe`), and Nightingale Road back over the railway (`nightingale`). `tools/routes.py` defines it.
+A photorealistic browser driving game on an M2 Pro MacBook (16 GB) in Chrome. It also has to run well on a Pixel 9 Pro. One car (Volvo EX90), one place (all of Godalming and Farncombe, about 100 km of road), one chase camera, one fixed time of day, dry weather, with parked cars, traffic and people. The player can jump to any road from the map. Tests and tools also use a loop through both town centres, whose named parts (`town`, `flambard`, `link`, `wey`, `farncombe`, `nightingale`) `tools/routes.py` defines.
 
 ## Constraints
 
@@ -62,6 +62,7 @@ World coordinates are metres east (x) and north (y) of British National Grid 497
 - `src/quality.ts` says what each graphics setting means at each level, from low to ultra. `src/settings.ts` keeps what the player chose in the browser (`src/panel.ts` is where they choose it), and drops it if the game doesn't get going with it. Touch devices start on low, others on high. `?quality=low|medium|high|ultra` overrides everything saved, for comparing. Resolution drops by itself while frames are slow, unless that's switched off.
 - `src/bigmap.ts` is the map that opens from the small one, where the player picks a road to drive from. `src/world/roadmap.ts` finds the nearest road and a spot on it with room for the car.
 
+- The world comes in 256 m tiles, described in `docs/world-tiles.md`. `src/world/streamer.ts` decides which to load and unload as the car moves, `src/world/world.ts` puts their parts in place, and `far.glb` stands in for the streets of those that aren't loaded. Anything taken out of the scene has to go through `release()`, or the renderer keeps what it needs to draw it for good.
 - `src/assets.ts` downloads everything, a few files at a time with retries. The loading bar's total comes from the file sizes at build time, so every file in `public/assets` must be one the game loads (or be excluded there), or the bar won't reach 100%.
 
 ## Serving to a phone
@@ -98,7 +99,6 @@ What matters most is the number of draws, then triangles. It draws about 1,300 o
 ## Known gaps, most visible first
 
 - Buildings with no photo are plausible inventions, and so are the lawns by the council offices. The Cricketers was modelled from a distant photo only.
-- Side streets have roads and houses only. Collision ends 60 m from the loop.
 - Traffic doesn't use the side streets, and drivers don't sound their horns.
 - A player who drives the wrong way up a narrow street full of traffic has to wait while the queue backs up.
 
