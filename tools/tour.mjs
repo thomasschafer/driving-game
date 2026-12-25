@@ -23,19 +23,6 @@ await page.goto(`http://localhost:${process.env.PORT ?? 5173}/?still&ratio=1&roa
 await page.waitForFunction(() => document.documentElement.dataset.complete === 'yes', null, { timeout: 180000 });
 await page.evaluate(async () => {
   for (const id of ['hud', 'help', 'credits', 'map', 'cog']) document.getElementById(id).style.display = 'none';
-  const { model, camera, THREE } = window.game;
-  const update = model.update.bind(model);
-  model.update = (vehicle, braking) => {
-    update(vehicle, braking);
-    if (!window.pin) return;
-    const { eye, target, lens } = window.pin;
-    const [c, s] = [Math.cos(vehicle.heading), Math.sin(vehicle.heading)];
-    const at = ([ahead, side, up]) => new THREE.Vector3(vehicle.x + ahead * c - side * s, vehicle.z + up, -(vehicle.y + ahead * s + side * c));
-    camera.position.copy(at(eye));
-    camera.lookAt(at(target));
-    camera.fov = lens;
-    camera.updateProjectionMatrix();
-  };
   window.routes = (await (await fetch('/assets/ground.json')).json()).routes;
 });
 for (const [i, view] of views.entries()) {
@@ -51,9 +38,8 @@ for (const [i, view] of views.entries()) {
     }
     const [[ax, ay], [bx, by]] = [route[k - 1], route[k]];
     const t = left / length(k);
-    const start = { x: ax + (bx - ax) * t, y: ay + (by - ay) * t, heading: Math.atan2(by - ay, bx - ax) + (at < 0 || Object.is(at, -0) ? Math.PI : 0) };
-    window.pin = eye && { eye, target, lens };
-    window.game.start(start);
+    window.game.pin(eye && [eye, target, lens]);
+    return window.game.goTo({ x: ax + (bx - ax) * t, y: ay + (by - ay) * t, heading: Math.atan2(by - ay, bx - ax) + (at < 0 || Object.is(at, -0) ? Math.PI : 0) });
   }, view);
   const from = await page.evaluate(() => Number(document.documentElement.dataset.frames));
   await page.waitForFunction((n) => Number(document.documentElement.dataset.frames) > n + 20, from, { timeout: 60000 });

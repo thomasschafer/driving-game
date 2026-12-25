@@ -91,8 +91,11 @@ async function play(): Promise<void> {
     people.reset(at);
     sun.withShadowsHeld(() => reflections.refresh(place(), [model.solid]));
   };
+  const triple = (name: string) => (params.get(name) ?? '').split(',').map(Number);
+  /** A camera fixed to the car, for looking at things: where from, where to, and the lens in degrees. */
+  let pinned: readonly [eye: readonly number[], target: readonly number[], fov: number] | undefined = import.meta.env.DEV && params.has('eye') ? [triple('eye'), triple('target'), Number(params.get('fov') ?? 40)] : undefined;
   const audio = new CarAudio();
-  if (import.meta.env.DEV) Object.assign(window, { game: { THREE, start, audio, chase, camera: chase.camera, look: LOOK, brick: BRICK, sunlight: sun.light, scene, model, sun, renderer, people, get vehicle() { return vehicle; }, get traffic() { return others; } } });
+  if (import.meta.env.DEV) Object.assign(window, { game: { THREE, audio, chase, camera: chase.camera, look: LOOK, brick: BRICK, sunlight: sun.light, scene, model, sun, renderer, people, goTo: start, pin: (view: typeof pinned) => (pinned = view), get vehicle() { return vehicle; }, get traffic() { return others; } } });
   const asked = params.get('ratio');
   let ratio = asked === null ? settings.resolution : Math.min(devicePixelRatio, Number(asked));
   if (!(ratio > 0)) throw new Error(`Bad ?ratio= value: ${asked}`);
@@ -165,8 +168,6 @@ async function play(): Promise<void> {
   setTimeout(() => (help.style.opacity = '0'), 8000);
 
   const frozen = params.has('still');
-  const triple = (name: string) => (params.get(name) ?? '').split(',').map(Number);
-  const pinned = import.meta.env.DEV && params.has('eye') ? ([triple('eye'), triple('target'), Number(params.get('fov') ?? 40)] as const) : undefined;
   let last = performance.now();
   report(`ready: ${innerWidth}x${innerHeight} at ratio ${ratio}, shaders ${Math.round(last - preparing)} ms`);
   // Frames stop while the page is out of sight, so only what's between two frames in sight counts.

@@ -269,6 +269,7 @@ def build(cell, fine=.006, flap=False):
     s = Surface(body, (-2.72, 0.0, .15), (2.5, 1.06, 1.8), cell, "paint")
     fine = min(cell, fine)
     s.refine(lambda p: np.maximum(polygon_sdf(p[:, [1, 2]], [(.44, .86), (1.1, .86), (1.1, 1.24), (.68, 1.24), (.68, 1.55), (.6, 1.55), (.66, 1.24), (.68, 1.0), (.44, 1.0)]), p[:, 0] + 2.0), fine, sealed=True)
+    s.refine_bends(.07 if fine < .01 else .16, .004)
     # Steps and edges across the tailgate, and where the spoiler meets the glass.
     s.refine(lambda p: np.maximum(np.minimum(np.abs(p[:, 2] - 1.155) - .025, np.abs(p[:, 2] - .855) - .03), np.maximum(p[:, 0] + 2.4, p[:, 1] - .72)), fine, sealed=True)
     s.refine(lambda p: np.maximum(np.minimum(np.abs(p[:, 2] - 1.130) - .034, np.abs(p[:, 2] - .972) - .030), np.maximum(p[:, 0] + 2.4, p[:, 1] - .72)), fine * .65, sealed=True)
@@ -314,7 +315,7 @@ def build(cell, fine=.006, flap=False):
     for door in (FRONT_DOOR, REAR_DOOR):
         s.groove(side(poly(door, .012)), .0042, "gap", .014, PAINT)
     s.groove(lambda p: polygon_sdf(p[:, [0, 2]], REAR_BUMPER), .0032, "gap", .008, PAINT, lambda p: np.maximum(.72 - p[:, 1], p[:, 0] + 1.6))
-    s.groove(rear(poly(TAILGATE, .045)), .0062, "gap", .014, ("paint", "lamp_dark"), lambda p: p[:, 2] - 1.665)
+    s.groove(rear(poly(TAILGATE, .045)), .0062, "gap", .014, ("paint", "lamp_dark"), lambda p: p[:, 0] + 2.11)
     s.groove(bonnet_field, .0045, "gap", .014, PAINT)
     s.groove(above(poly(both(GLASS_ROOF), .02), 1.5), .004, "gap", .006, ("paint", "gloss"))
     # The tailgate's edge across the roof.
