@@ -205,7 +205,7 @@ function coverageMipmaps(source: THREE.Texture, anisotropy: number): THREE.DataT
 
 /**
  * Pack base + extra shape variants (same vertex/index topology) into a single InterleavedBuffer so every tree stays well
- * within WebGPU's 8-vertex-buffer limit while drawing multiple crown shapes in one InstancedMesh.
+ * within WebGPU's 8-vertex-buffer limit while drawing multiple crown shapes in one draw.
  */
 function packVariants(base: THREE.BufferGeometry, extras: readonly THREE.BufferGeometry[], label: string): THREE.BufferGeometry {
   const baseIdx = base.index;
@@ -361,7 +361,8 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
     const depth = vOpenness.mul(0.64).add(0.34);
     const outerWarm = mix(vec3(0.95, 0.99, 0.98), vec3(1.03, 1.01, 0.94), vOpenness);
     const green = leaf.rgb.mul(depth).mul(outerWarm);
-    material.colorNode = mix(green, trunk, isBark);
+    const toned = attribute<'vec3'>('instTone', 'vec3');
+    material.colorNode = mix(green, trunk, isBark).mul(varying(toned, 'vTreeTone'));
     // Sun filters through a crown, so leaves in its shade keep some, more of it further out. All or nothing would pick out single cards.
     material.receivedShadowNode = Fn(([shade]: [THREE.Node<'vec3'>]) => mix(shade, vec3(1), vOpenness.mul(FILTERED).mul(isBark.oneMinus()))) as unknown as typeof material.receivedShadowNode;
     material.aoNode = mix(vOpenness.mul(0.46).add(0.30), vOpenness.mul(0.65).add(0.28), isBark);
@@ -404,6 +405,11 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
 
   const root = new THREE.Group();
   root.matrixWorldAutoUpdate = false;
+  const writeTone = (groveObj: Grove, slot: number, at: Placement) => {
+    const { r, g, b } = tone(at);
+    groveObj.instTone.setXYZ(slot, r, g, b);
+    groveObj.instTone.needsUpdate = true;
+  };
   /** Write one tree's pose into a grove slot; scale 0 hides the slot. */
   const writePose = (groveObj: Grove, slot: number, at: Placement, visible: boolean, share: number, variant: number) => {
     const [x, y, z, height, width] = at;
@@ -415,7 +421,7 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
   /** Room for some trees of one kind. */
   const grove = (baseModel: THREE.BufferGeometry, room: number, shadows: boolean, variantCount: 1 | 2 | 4): Grove => {
     // The model's own data is shared, while each mesh owns its per-instance pose and (share, variant) attributes.
-    const geometry = new THREE.BufferGeometry();
+    const geometry = new THREE.InstancedBufferGeometry();
     geometry.setIndex(baseModel.index);
     for (const [name, values] of Object.entries(baseModel.attributes)) geometry.setAttribute(name, values);
     const instPos = new THREE.InstancedBufferAttribute(new Float32Array(room * 4), 4);
@@ -424,11 +430,14 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
     const instMeta = new THREE.InstancedBufferAttribute(metaInit, 4);
     geometry.setAttribute('instPos', instPos);
     geometry.setAttribute('instMeta', instMeta);
-    const mesh = new THREE.InstancedMesh(geometry, materials[variantCount], room);
-    mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(room * 3).fill(1), 3);
+    const instTone = new THREE.InstancedBufferAttribute(new Float32Array(room * 3).fill(1), 3);
+    geometry.setAttribute('instTone', instTone);
+    geometry.instanceCount = room;
+    // Not an InstancedMesh, whose shader depends on how many it holds: each block of trees would have to compile its own.
+    const mesh = new THREE.Mesh(geometry, materials[variantCount]);
     mesh.castShadow = mesh.receiveShadow = shadows;
     root.add(mesh);
-    return { mesh, instPos, instMeta };
+    return { mesh, geometry, instPos, instMeta, instTone };
   };
   /** Simple trees, one mesh for each kind in a block. */
   const simple = (plan: Plan, size: number, shadows: boolean): Standing[] =>
@@ -437,14 +446,12 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
       const variantCount: 1 | 2 | 4 = farKind === 'lime' ? 4 : 1;
       const g = grove(farModels.get(farKind)!, trees.length, shadows, variantCount);
       const standing = trees.map(({ kind, at }, slot) => {
-        const matrix = placement(at);
         const variant = variantOf(kind, at, true);
-        g.mesh.setMatrixAt(slot, matrix);
-        g.mesh.setColorAt(slot, tone(at));
+        writeTone(g, slot, at);
         writePose(g, slot, at, true, 2, variant);
-        return { kind, at, matrix, grove: g, slot, farVariant: variant, detail: undefined, share: 0 };
+        return { kind, at, grove: g, slot, farVariant: variant, detail: undefined, share: 0 };
       });
-      g.mesh.computeBoundingSphere();
+      g.geometry.boundingSphere = around(trees);
       return standing;
     });
   simple(thinned(places.far, quality.woodland), FAR_BLOCK, false);
@@ -456,8 +463,9 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
     const variantCount: 1 | 2 | 4 = kind === 'lime' || kind === 'oak' ? 2 : 1;
     const g = grove(nearModels.get(kind)!, Math.max(1, places.near[kind].length), true, variantCount);
     g.mesh.frustumCulled = false;
-    g.mesh.count = 0;
-    return [kind, { grove: g, free: [] as number[] }] as const;
+    // Starting with one empty slot gets each kind ready to draw while the game loads, not when the first one comes near.
+    g.geometry.instanceCount = 1;
+    return [kind, { grove: g, free: [0] as number[] }] as const;
   }));
   const ahead = new THREE.Vector3();
   const reach = DETAILED_TO * quality.treeRange;
@@ -474,11 +482,9 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
         const close = gap < ALL_ROUND + slack || (gap < reach + slack && dx * ahead.x + dz * ahead.z > gap * (tree.detail === undefined ? 0.2 : 0));
         const { grove: det, free } = detailed.get(tree.kind)!;
         if (close && tree.detail === undefined) {
-          tree.detail = free.pop() ?? det.mesh.count++;
-          det.mesh.setMatrixAt(tree.detail, tree.matrix);
-          det.mesh.setColorAt(tree.detail, tone(tree.at));
+          tree.detail = free.pop() ?? det.geometry.instanceCount++;
+          writeTone(det, tree.detail, tree.at);
           writePose(det, tree.detail, tree.at, true, 0, variantOf(tree.kind, tree.at, false));
-          det.mesh.instanceMatrix.needsUpdate = det.mesh.instanceColor!.needsUpdate = true;
         }
         const share = close ? (blend > 0 ? Math.min(1, Math.max(0, (reach - gap) / blend)) : 1) : 0;
         if (tree.detail !== undefined && (share !== tree.share || share === 0)) {
@@ -486,17 +492,12 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
           det.instMeta.needsUpdate = true;
         }
         if (!close && tree.detail !== undefined) {
-          det.mesh.setMatrixAt(tree.detail, NOWHERE);
           det.instMeta.setXY(tree.detail, 0, 0);
-          det.mesh.instanceMatrix.needsUpdate = det.instMeta.needsUpdate = true;
+          det.instMeta.needsUpdate = true;
           free.push(tree.detail);
           tree.detail = undefined;
         }
         if (share === tree.share) continue;
-        if ((share === 1) !== (tree.share === 1)) {
-          tree.grove.mesh.setMatrixAt(tree.slot, share === 1 ? NOWHERE : tree.matrix);
-          tree.grove.mesh.instanceMatrix.needsUpdate = true;
-        }
         writePose(tree.grove, tree.slot, tree.at, share < 1, 2 + share, tree.farVariant);
         tree.share = share;
       }
@@ -504,16 +505,17 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
   };
 }
 
-/** A mesh with room for some trees of one kind, and each slot's pose and (share, variant) attributes. */
+/** A mesh with room for some trees of one kind, and each slot's pose, (share, variant) and colour attributes. */
 interface Grove {
-  readonly mesh: THREE.InstancedMesh;
+  readonly mesh: THREE.Mesh;
+  readonly geometry: THREE.InstancedBufferGeometry;
   readonly instPos: THREE.InstancedBufferAttribute;
   readonly instMeta: THREE.InstancedBufferAttribute;
+  readonly instTone: THREE.InstancedBufferAttribute;
 }
 
 /** A tree near the route: its place in a mesh of simple trees and, while it's close, in one of detailed trees, whose share of it is `share`. */
 interface Standing extends Placed {
-  readonly matrix: THREE.Matrix4;
   readonly grove: Grove;
   readonly slot: number;
   readonly farVariant: number;
@@ -528,8 +530,15 @@ function thinned(plan: Plan, share: number): Plan {
   return Object.fromEntries(kept) as Plan;
 }
 
-/** Shrinks an instance to nothing. */
-const NOWHERE = new THREE.Matrix4().makeScale(0, 0, 0);
+/** A sphere that holds some trees, whichever way they're turned. */
+function around(trees: readonly Placed[]): THREE.Sphere {
+  const box = new THREE.Box3();
+  for (const { at: [x, y, z, height, width] } of trees) {
+    // Crowns can spread a little beyond their nominal width.
+    box.expandByPoint(new THREE.Vector3(x - width, z - 1, -y - width)).expandByPoint(new THREE.Vector3(x + width, z + height * 1.1, -y + width));
+  }
+  return box.getBoundingSphere(new THREE.Sphere());
+}
 
 /** Natural June variation between individual trees without pushing into lime or blue-green. */
 function tone([x, y]: Placement): THREE.Color {
@@ -537,11 +546,6 @@ function tone([x, y]: Placement): THREE.Color {
   const b = (((x * 0.293 + y * 0.719) % 1) + 1) % 1;
   const bright = 0.88 + 0.22 * a;
   return new THREE.Color(bright * (0.95 + 0.10 * b), bright * (0.98 + 0.05 * b), bright * (0.96 - 0.08 * b));
-}
-
-function placement([x, y, z, height, width]: Placement): THREE.Matrix4 {
-  const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), (x * 13.7 + y * 7.1) % 6.283);
-  return new THREE.Matrix4().compose(new THREE.Vector3(x, z - 0.1, -y), turn, new THREE.Vector3(width / 0.7, height, width / 0.7));
 }
 
 /** Trees by the kind they look like from far away and the square block of ground they're on, so that blocks out of view can be skipped. */
