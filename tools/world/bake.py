@@ -4,8 +4,6 @@ Direct sun is left out, because the game casts that live with shadows. The resul
 sqrt(E / BAKE_SCALE) so that 8 bits are enough.
 """
 import json
-import multiprocessing as mp
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -15,14 +13,12 @@ from scipy.spatial import cKDTree
 ASSETS = Path(__file__).resolve().parents[2] / "public" / "assets"
 BAKE_SCALE = 5.0
 SUN_BEARING, SUN_BOOST = np.radians(142), 1.45   # As in src/render/sky.ts.
-RAYS, BOUNCES = 16 if "--draft" in sys.argv else 144, 2
+BOUNCES = 2
 WEATHER_HEIGHT = 12.0
-GRAIN = .5 if "--draft" in sys.argv else .28            # How much neighbouring samples differ by chance, as a ratio.
 ALBEDO = {"brick_old": (.30, .17, .12), "brick_red": (.36, .17, .11), "brick_dark": (.20, .11, .09), "stone": (.33, .27, .19), "render": (.72, .71, .69), "tiles": (.24, .11, .07),
           "slate": (.12, .13, .14), "setts": (.10, .095, .09), "pavers": (.17, .10, .08), "paving": (.36, .33, .29), "asphalt": (.10, .10, .10), "asphalt_old": (.12, .12, .12),
-          "grass": (.09, .13, .04), "ashlar": (.52, .47, .38), "concrete": (.40, .39, .36), "clay": (.30, .13, .08), "lead": (.2, .21, .22), "glass": (.03, .03, .03), "under": (.1, .1, .1), "field": (.07, .11, .04), "water": (.03, .04, .035), "hedge": (.05, .085, .025)}
+          "grass": (.09, .13, .04), "ashlar": (.52, .47, .38), "concrete": (.40, .39, .36), "clay": (.30, .13, .08), "lead": (.2, .21, .22), "glass": (.03, .03, .03), "under": (.1, .1, .1), "around": (.10, .12, .07), "field": (.07, .11, .04), "water": (.03, .04, .035), "hedge": (.05, .085, .025)}
 CLEAR = {"cutout", "decal", "shopglass", "sign", "lamp", "marking", "lantern"}
-_state = {}
 
 
 def subdivide(part, size, limit=6):
@@ -64,11 +60,11 @@ class Sky:
         return np.where(d[:, 2:3] < 0, light * .15, light)
 
 
-def cosine(n, rng, strata=None):
+def cosine(n, rng, strata=None, rays=1):
     a, b = rng.random(len(n)), rng.random(len(n))
     if strata is not None:
-        side = int(np.sqrt(RAYS))
-        a, b = (strata % side + a) / side, (strata // side + b) / (RAYS / side)
+        side = int(np.sqrt(rays))
+        a, b = (strata % side + a) / side, (strata // side + b) / (rays / side)
     r, phi = np.sqrt(a), 2 * np.pi * b
     helper = np.where(np.abs(n[:, :1]) > .9, [[0., 1., 0.]], [[1., 0., 0.]])
     t = np.cross(helper, n)
@@ -77,26 +73,31 @@ def cosine(n, rng, strata=None):
     return (r * np.cos(phi))[:, None] * t + (r * np.sin(phi))[:, None] * s + np.sqrt(np.maximum(1 - a, 0))[:, None] * n
 
 
-def _setup(triangles, albedo, normal):
-    from embreex import rtcore_scene
-    from embreex.mesh_construction import TriangleMesh
-    scene = rtcore_scene.EmbreeScene()
-    TriangleMesh(scene, triangles.astype("f4"))
-    _state.update(scene=scene, albedo=albedo, normal=normal, sky=Sky())
+class Scene:
+    """Everything that light meets, with what each triangle reflects."""
+
+    def __init__(self, triangles, albedo):
+        from embreex import rtcore_scene
+        from embreex.mesh_construction import TriangleMesh
+        self.traced = rtcore_scene.EmbreeScene()
+        self.mesh = TriangleMesh(self.traced, triangles.astype("f4"))
+        normal = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+        self.normal = normal / np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-12)
+        self.albedo, self.sky = albedo, Sky()
 
 
-def _trace(job):
-    points, normals, seed = job
-    scene, sky, rng = _state["scene"], _state["sky"], np.random.default_rng(seed)
+def trace(state, points, normals, rays, seed):
+    """The light that falls on each point, and the share of its rays that hit the back of something."""
+    scene, sky, rng = state.traced, state.sky, np.random.default_rng(seed)
     n = len(points)
-    who = np.repeat(np.arange(n), RAYS)
+    who = np.repeat(np.arange(n), rays)
     origin, facing = points[who], normals[who]
     through, light = np.ones((len(who), 3)), np.zeros((len(who), 3))
     alive = np.arange(len(who))
-    strata = np.tile(np.arange(RAYS), n)
+    strata = np.tile(np.arange(rays), n)
     buried = np.zeros(n)
     for bounce in range(BOUNCES + 1):
-        d = cosine(facing, rng, strata if bounce == 0 else None)
+        d = cosine(facing, rng, strata if bounce == 0 else None, rays)
         hit = scene.run(origin.astype("f4"), d.astype("f4"), output=1)
         prim, far = hit["primID"], hit["tfar"]
         miss = prim < 0
@@ -104,13 +105,13 @@ def _trace(job):
         if bounce == BOUNCES or miss.all():
             break
         on = ~miss
-        g = _state["normal"][prim[on]]
+        g = state.normal[prim[on]]
         if bounce == 0:
             behind = (g * d[on]).sum(1) > 0
-            np.add.at(buried, who[np.nonzero(on)[0][behind]], 1 / RAYS)
+            np.add.at(buried, who[np.nonzero(on)[0][behind]], 1 / rays)
         g = np.where((g * d[on]).sum(1, keepdims=True) > 0, -g, g)
         p = origin[on] + d[on] * far[on, None] + g * .004
-        through, alive = through[on] * _state["albedo"][prim[on]], alive[on]
+        through, alive = through[on] * state.albedo[prim[on]], alive[on]
         cos = g @ sky.sun
         lit = np.nonzero(cos > 0)[0]
         if len(lit):
@@ -118,33 +119,33 @@ def _trace(job):
             clear = lit[blocked < 0]
             light[alive[clear]] += through[clear] * sky.power / np.pi * cos[clear, None]
         origin, facing = p, g
-    return np.column_stack([np.pi * light.reshape(n, RAYS, 3).mean(1), buried])
+    return np.column_stack([np.pi * light.reshape(n, rays, 3).mean(1), buried])
 
 
-def calmed(light, where, reach=1.1, others=12):
+def calmed(light, where, grain, reach=1.1, others=12):
     """
     Take the grain out of the traced light, which shows as blotches on big pale walls, by averaging each sample with those beside
-    it that face the same way. Neighbours that differ by a lot are left out, so that contact shadows stay sharp.
+    it that face the same way. Neighbours that differ by a lot are left out, so that contact shadows stay sharp. `grain` is how much
+    they differ by chance, as a ratio.
     """
-    gap, near = cKDTree(where).query(where, others, distance_upper_bound=reach * 2.2, workers=-1)
+    gap, near = cKDTree(where).query(where, others, distance_upper_bound=reach * 2.2)
     near = np.where(np.isfinite(gap), near, np.arange(len(where))[:, None])
     tone = np.log(light @ [.2126, .7152, .0722] + .02)
-    weight = np.exp(-np.minimum(gap, 99) ** 2 / (2 * reach ** 2)) * np.exp(-(tone[near] - tone[:, None]) ** 2 / (2 * GRAIN ** 2))
+    weight = np.exp(-np.minimum(gap, 99) ** 2 / (2 * reach ** 2)) * np.exp(-(tone[near] - tone[:, None]) ** 2 / (2 * grain ** 2))
     weight[:, 0] = 1
     return np.einsum("ij,ijk->ik", weight, light[near]) / weight.sum(1, keepdims=True)
 
 
-def bake(parts, height, blockers=None):
+def bake(parts, around, height, rays, seed=0):
     """
     Adds a `light` array (n, 4) to every part: baked light, then height above the ground as a share of WEATHER_HEIGHT, for
-    weathering.
+    weathering. `around` holds what else casts shade and reflects light, but isn't lit itself.
     """
-    solids = [(k, p) for k, p in {**parts, **(blockers or {})}.items() if k not in CLEAR]
+    solids = [(k, p) for k, p in [*parts.items(), *around] if k not in CLEAR]
     triangles = np.concatenate([p["position"][p["index"]] for _, p in solids])
     albedo = np.concatenate([np.clip((p["colour"][p["index"]][:, 0, :3] if k not in ("glass",) else 1) * np.array(ALBEDO.get(k, (1, 1, 1))) * (.8 if k not in ALBEDO else 1), 0, .85)
                              * np.ones((len(p["index"]), 1)) for k, p in solids])
-    normal = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
-    normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-12)
+    scene = Scene(triangles, albedo)
     points, normals, spans, base = [], [], {}, 0
     for k, p in parts.items():
         flat = np.linalg.norm(p["normal"], axis=1) < .5
@@ -165,19 +166,13 @@ def bake(parts, height, blockers=None):
         spans[k] = (base, inverse.ravel())
         base += len(first)
     points, normals = np.concatenate(points), np.concatenate(normals)
-    print("tracing", len(points), "samples against", len(triangles), "triangles")
-    order = np.arange(0, len(points), 2500)
-    jobs = [(points[i:i + 2500], normals[i:i + 2500], i) for i in order]
-    with mp.get_context("spawn").Pool(8, _setup, (triangles, albedo, normal)) as pool:
-        light = np.concatenate(pool.map(_trace, jobs, chunksize=2))
+    light = np.concatenate([trace(scene, points[i:i + 2500], normals[i:i + 2500], rays, seed + i) for i in range(0, len(points), 2500)])
     # Samples that mostly see the backs of surfaces start inside something solid, so borrow from the nearest good neighbour.
     bad, light = light[:, 3] > .2, light[:, :3]
     where = np.column_stack([points, normals * 3])
-    light[bad] = light[~bad][cKDTree(where[~bad]).query(where[bad], workers=-1)[1]]
-    print("replaced", f"{bad.mean():.1%}", "of samples")
-    light = calmed(light, where)
+    light[bad] = light[~bad][cKDTree(where[~bad]).query(where[bad])[1]]
+    light = calmed(light, where, .28 * np.sqrt(144 / rays) ** .55)
     for k, (start, inverse) in spans.items():
         e = light[start + inverse]
         parts[k]["light"] = np.column_stack([np.sqrt(np.clip(e / BAKE_SCALE, 0, 1)), np.clip((parts[k]["position"][:, 2] - height(parts[k]["position"][:, :2])) / WEATHER_HEIGHT, 0, 1)]).astype("f4")
-    print("mean irradiance", light.mean(0).round(2), "max", light.max().round(2))
-    return parts
+    return len(points)

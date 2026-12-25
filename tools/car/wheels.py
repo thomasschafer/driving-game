@@ -131,7 +131,16 @@ def van():
     return assemble(rim, plate, "satin", "satin", [("worn", P.lathe([(.23, .12), (.225, .19), (.16, .225), (.0001, .235)], 18)), *[("disc", n) for n in nuts(5, .30, .165, .03)]])
 
 
-WHEELS = {"five": five, "ten": ten, "blades": blades, "steel": steel, "van": van}
+def bus():
+    """A 17.5-inch commercial steel bus wheel with eight cooling holes, heavy nut ring and deep centre hub."""
+    rim, dish = .63, dome([(0, .09), (.20, .09), (.28, .12), (.42, .125), (.51, .065), (.58, .10), (.63, .165)])
+    hole = lambda q: np.hypot(turned(q, 8)[:, 0] - .445, turned(q, 8)[:, 1] * .85) - .052
+    plate = face(lambda q: -hole(q), dish, .055, rim, .022, .012)
+    hub = P.lathe([(.225, .09), (.220, .195), (.185, .235), (.125, .248), (.0001, .250)], 20)
+    return assemble(rim, plate, "wheel_trim", "wheel_trim", [("satin", hub), *[("disc", n) for n in nuts(8, .295, .135, .026)]])
+
+
+WHEELS = {"five": five, "ten": ten, "blades": blades, "steel": steel, "van": van, "bus": bus}
 
 
 def distant(radius):

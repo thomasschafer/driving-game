@@ -34,18 +34,18 @@ from shapely import STRtree
 from shapely.geometry import LineString, MultiLineString, Point, Polygon, box
 from shapely.ops import linemerge, unary_union
 
-from ground import Layout, Terrain, WIDTHS, add_bridges, road_width, rounded
+import plan
+from kit import polygons
 from parking import outline
+from streets import WIDTHS, public, road_width
 
 ROOT = FilePath(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
-from frontage import load
-from routes import everything, lines
 
 ASSETS = ROOT / "public" / "assets"
 CACHE_DIR = ROOT / "out" / "traffic_cache"
-CACHE_VERSION = "v3"
-JUNC_CACHE_VERSION = "v4"
+CACHE_VERSION = "v4"
+JUNC_CACHE_VERSION = "v5"
 TILE_SIZE = 256.0
 SPACING = 2.0
 
@@ -53,14 +53,13 @@ SPACING = 2.0
 FRONT, REAR, HALF = 3.96, 1.12, 0.985
 MARGIN = 0.12
 
-# Compact UK single-decker town midi-bus (Optare Solo M710 proportions), measured from its rear axle.
-BUS_FRONT, BUS_REAR, BUS_HALF, BUS_LOCK = 5.10, 1.90, 1.08, 0.210
+# Modern UK single-decker town midibus (7.6 m x 2.2 m, 3.9 m wheelbase), measured from its rear axle.
+BUS_FRONT, BUS_REAR, BUS_HALF, BUS_LOCK = 5.70, 1.90, 1.10, 0.220
 
-# Drivable road classes, default widths (m), default cruising speeds (m/s), traffic flow weights, and junction priority ranks.
-EXTRA_WIDTHS = {"secondary": 6.4, "primary_link": 5.2, "secondary_link": 5.0, "tertiary_link": 4.8}
+# Drivable road classes (subset of streets.WIDTHS excluding service), default cruising speeds (m/s), traffic flow weights, and junction priority ranks.
 SPEEDS = {
     "primary": 13.0, "primary_link": 11.5,
-    "secondary": 13.0, "secondary_link": 11.5,
+    "secondary": 13.0,
     "tertiary": 12.2, "tertiary_link": 10.5,
     "unclassified": 11.0,
     "residential": 8.9,
@@ -68,7 +67,7 @@ SPEEDS = {
 }
 FLOW = {
     "primary": 8.0, "primary_link": 6.0,
-    "secondary": 6.0, "secondary_link": 5.0,
+    "secondary": 6.0,
     "tertiary": 4.0, "tertiary_link": 3.5,
     "unclassified": 1.8,
     "residential": 0.9,
@@ -76,13 +75,13 @@ FLOW = {
 }
 RANK = {
     "primary": 5, "primary_link": 5,
-    "secondary": 5, "secondary_link": 5,
+    "secondary": 5,
     "tertiary": 4, "tertiary_link": 4,
     "unclassified": 3,
     "residential": 3,
     "living_street": 2,
 }
-BUS_KINDS = {"primary", "primary_link", "secondary", "secondary_link", "tertiary", "tertiary_link"}
+BUS_KINDS = {"primary", "primary_link", "secondary", "tertiary", "tertiary_link"}
 BUS_EXTRA_NAMES = {"Bridge Street", "High Street", "Wharf Street", "The Burys"}
 
 TOWN_SPEED = 7.2
@@ -91,10 +90,6 @@ SIDEWAYS = 1.9                # m/s^2 in bends.
 ONE_WAY_NAMES = ("High Street",)
 SHARPEST = 122                # Degrees that anyone turns through in one go at an ordinary junction.
 MIN_LEG = 7.5                 # Shortest road leg allowed between junctions.
-PASSING_EVERY = 75.0          # Metres between passing places on narrow country lanes.
-PASSING_LEN = 24.0            # Length of each passing place.
-PASSING_WIDTH = 6.4           # Road width at a passing place on a country lane.
-TURNING_CIRCLE_R = 6.2        # Radius of an OSM turning_circle node where buildings allow.
 
 # Known junction radii and give-way overrides along the existing 4 km loop.
 WIDER = {(569, 1185): 20.0, (358, 112): 26.0, (286, 504): 22.0, (447, 1170): 21.0}
@@ -113,182 +108,99 @@ RUN_UP = 14.0
 SEEN_TO, POST = 520.0, 10.0
 
 
-# ---- Single interface to ground.py / Layout and built tile assets
-
-def effective_width(road):
-    """Drivable road width in metres, honouring explicit OSM widths and narrow country lanes."""
-    tags = road["tags"]
-    kind = tags["highway"]
-    base = road_width(road) if kind in WIDTHS else EXTRA_WIDTHS[kind] * (0.72 if tags.get("oneway") == "yes" else 1.0)
-    raw = tags.get("width")
-    if raw:
-        m = re.match(r"^\s*(\d+(?:\.\d+)?)", str(raw))
-        if m:
-            w = float(m.group(1))
-            if 2.4 <= w <= 14.0:
-                return max(w, 3.3)
-    if tags.get("oneway") != "yes" and tags.get("junction") != "roundabout":
-        if tags.get("lanes") == "1":
-            return min(base, 3.6)
-        if kind == "unclassified" and tags.get("lane_markings") == "no" and tags.get("name") not in ("High Street", "Bridge Street", "Great George Street", "Stuart Court"):
-            return min(base, 3.8)
-    return base
-
+# ---- Single interface to plan.py / Layout and built tile assets
 
 class WorldSurface:
     """
-    Everything traffic_data.py needs from ground.py's Layout and the built world assets:
-      - road tarmac polygons (lanes) per area
-      - solid wall segments (buildings, walls, fences, posts, bridge parapets, parked cars) per area
-      - parked car polygons per area
-      - ground/bridge heights
-    Uses Layout from ground.py wherever it covers the map (today's 4 km loop, and the whole town once Layout is tiled),
-    and builds matching per-area tarmac and building walls directly from world.json everywhere else.
+    Everything traffic_data.py needs from plan.py's Layout / Surface and the built world tiles:
+      - road tarmac polygons (lanes) per area from Layout.lanes across both towns
+      - solid wall segments and parked car polygons from public/assets/world/<I>_<J>.json where built
+      - building wall fallback from world.json for any tile not yet built
+      - ground and bridge heights from Surface
     """
 
-    def __init__(self, world, ways, terrain, extra_widenings=()):
-        self.world = world
-        self.terrain = terrain
-        self.extra_widenings = list(extra_widenings)
-        # Bridge all roads over rivers/rail across the whole town.
-        all_lines = MultiLineString([LineString(r["pts"]) for r in world["roads"] if r["tags"].get("highway") in SPEEDS])
-        add_bridges(world, all_lines, terrain)
-        self.layout = Layout(world, ways, terrain)
-        self.layout_region = self.layout.region
+    def __init__(self, whole):
+        self.world = whole.world
+        self.surface = whole.surface
+        self.layout = whole.layout
+        self.layout_region = whole.layout.region
         shapely.prepare(self.layout_region)
 
-        # Load walls and parked cars from tiled assets (public/assets/world) if present, else ground.json & parked.json.
-        self.tiled = (ASSETS / "world" / "world.json").exists()
-        self._tile_walls = defaultdict(list)
-        self._tile_parked = defaultdict(list)
-        if self.tiled:
-            meta = json.loads((ASSETS / "world" / "world.json").read_text())
-            for ti, tj in meta["tiles"]:
-                tf = ASSETS / "world" / f"{ti}_{tj}.json"
-                if not tf.exists():
+        # Read parked cars and walls from every built tile JSON in public/assets/world/.
+        self._built_tiles = set()
+        self._tile_walls = {}
+        self._tile_parked = {}
+        world_dir = ASSETS / "world"
+        if world_dir.exists():
+            for tf in sorted(world_dir.glob("*.json")):
+                m = re.fullmatch(r"(-?\d+)_(-?\d+)", tf.stem)
+                if not m:
                     continue
+                tk = (int(m.group(1)), int(m.group(2)))
                 td = json.loads(tf.read_text())
-                if td.get("walls"):
-                    self._tile_walls[(ti, tj)] = td["walls"]
-                if td.get("parked"):
-                    self._tile_parked[(ti, tj)] = [Polygon(outline(c)) for c in td["parked"]]
-            self.legacy_box = Polygon()
-            self.legacy_walls = np.empty((0, 4), float)
-            self.legacy_cars = []
-        else:
-            gdata = json.loads((ASSETS / "ground.json").read_text())
-            self.legacy_box = box(gdata["x0"], gdata["y0"], gdata["x0"] + gdata["cols"] * gdata["cell"], gdata["y0"] + gdata["rows"] * gdata["cell"])
-            raw_walls = np.array(gdata["walls"], float) if gdata.get("walls") else np.empty((0, 4), float)
-            # Exclude the 4 synthetic outer perimeter edges that ground.json placed around the old 4 km loop.
-            if len(raw_walls):
-                wlen = np.hypot(raw_walls[:, 2] - raw_walls[:, 0], raw_walls[:, 3] - raw_walls[:, 1])
-                raw_walls = raw_walls[wlen < 400.0]
-            self.legacy_walls = raw_walls
-            self.legacy_cars = [Polygon(outline(c)) for c in json.loads((ASSETS / "parked.json").read_text())] if (ASSETS / "parked.json").exists() else []
+                self._built_tiles.add(tk)
+                walls = np.asarray(td["walls"], float) if td.get("walls") else np.empty((0, 4), float)
+                self._tile_walls[tk] = walls
+                parked = []
+                for c in td.get("parked") or ():
+                    poly = Polygon(outline(c))
+                    if poly.is_valid and not poly.is_empty:
+                        parked.append((poly, poly.bounds))
+                self._tile_parked[tk] = parked
 
-        # Spatial indexes for fast per-area fallback geometry outside Layout.region.
-        self._all_roads = []
-        for r in world["roads"]:
-            hw = r["tags"].get("highway")
-            if hw in SPEEDS or hw in WIDTHS:
-                line = LineString(r["pts"])
-                if line.length > 0.1:
-                    w = effective_width(r) if hw in SPEEDS else road_width(r)
-                    self._all_roads.append((line, w, hw))
-        self._road_tree = STRtree([r[0] for r in self._all_roads])
-
-        self._buildings = [Polygon(b["poly"]) for b in world["buildings"] if Polygon(b["poly"]).is_valid and Polygon(b["poly"]).area > 1.0]
-        self._bldg_tree = STRtree(self._buildings)
-        self._bldg_walls = []
-        for poly in self._buildings:
-            coords = list(poly.exterior.coords)
-            for a, b in zip(coords[:-1], coords[1:]):
-                self._bldg_walls.append((a[0], a[1], b[0], b[1]))
-        self._bldg_walls = np.array(self._bldg_walls, float) if self._bldg_walls else np.empty((0, 4), float)
+        # Building walls fallback for tiles that haven't been built yet.
+        bldg_walls = []
+        for b in self.world["buildings"]:
+            poly = Polygon(b["poly"])
+            if poly.is_valid and poly.area > 1.0:
+                coords = list(poly.exterior.coords)
+                for a, bpt in zip(coords[:-1], coords[1:]):
+                    bldg_walls.append((a[0], a[1], bpt[0], bpt[1]))
+        self._bldg_walls = np.array(bldg_walls, float) if bldg_walls else np.empty((0, 4), float)
         self._bldg_wall_tree = STRtree(shapely.linestrings(self._bldg_walls.reshape(-1, 2, 2))) if len(self._bldg_walls) else None
-        self._legacy_wall_tree = STRtree(shapely.linestrings(self.legacy_walls.reshape(-1, 2, 2))) if len(self.legacy_walls) else None
-        self._legacy_car_tree = STRtree(self.legacy_cars) if self.legacy_cars else None
-        self._extra_tree = STRtree(self.extra_widenings) if self.extra_widenings else None
-
-        # Turning circle nodes from OSM.
-        self._turning_circles = [Point(p["p"]) for p in world["points"] if p["tags"].get("highway") in ("turning_circle", "turning_loop")]
-        self._tc_tree = STRtree(self._turning_circles) if self._turning_circles else None
-
-    def set_widenings(self, shapes):
-        self.extra_widenings = [s for s in shapes if not s.is_empty]
-        self._extra_tree = STRtree(self.extra_widenings) if self.extra_widenings else None
 
     def height(self, pts):
-        return self.terrain(pts)
+        return self.surface(pts)
+
+    def bare_height(self, pts):
+        return self.surface.low(pts)
 
     def area(self, bounds, pad=45.0):
         """Return (lanes_geom, walls_array [N,4], parked_polys) for a padded bounding box."""
         x0, y0, x1, y1 = bounds
-        win = box(x0 - pad, y0 - pad, x1 + pad, y1 + pad)
-        outer = win.buffer(22.0)
+        ox0, oy0, ox1, oy1 = x0 - pad - 22.0, y0 - pad - 22.0, x1 + pad + 22.0, y1 + pad + 22.0
 
-        # 1. Lanes polygon: use Layout.lanes inside Layout.region, fallback builder outside.
-        in_layout = self.layout_region.contains(win)
-        if in_layout:
-            lanes = self.layout.lanes.intersection(outer)
-        else:
-            road_idxs = self._road_tree.query(outer, predicate="intersects")
-            bldg_idxs = self._bldg_tree.query(outer, predicate="intersects")
-            solid = unary_union([self._buildings[int(i)] for i in bldg_idxs]) if len(bldg_idxs) else Polygon()
-            pieces = [self._all_roads[int(i)][0].intersection(outer.buffer(10)).buffer(self._all_roads[int(i)][1] / 2.0, cap_style="round", join_style="round") for i in road_idxs]
-            if self._tc_tree is not None:
-                for ti in self._tc_tree.query(outer, predicate="intersects"):
-                    pieces.append(self._turning_circles[int(ti)].buffer(TURNING_CIRCLE_R))
-            if self._extra_tree is not None:
-                for ei in self._extra_tree.query(outer, predicate="intersects"):
-                    pieces.append(self.extra_widenings[int(ei)])
-            fallback = unary_union(pieces) if pieces else Polygon()
-            if not fallback.is_empty:
-                fallback = rounded(fallback).buffer(1.2).buffer(-1.2)
-                if not solid.is_empty:
-                    fallback = fallback.difference(solid.buffer(0.6))
-                fallback = fallback.buffer(-0.4).buffer(0.4).simplify(0.03).intersection(outer)
-            if self.layout_region.intersects(outer):
-                kept_layout = self.layout.lanes.intersection(outer)
-                lanes = unary_union([kept_layout, fallback.difference(self.layout_region)])
-            else:
-                lanes = fallback
+        # 1. Lanes polygon directly from plan's Layout.lanes (clipped to rectangle for speed).
+        clipped = shapely.make_valid(shapely.clip_by_rect(self.layout.lanes, ox0, oy0, ox1, oy1))
+        polys = polygons(clipped)
+        lanes = unary_union(polys) if polys else Polygon()
 
-        # 2. Walls and parked cars.
+        # 2. Walls and parked cars from built tile JSONs, falling back to building walls for unbuilt tiles.
         walls_parts = []
         parked = []
-        if self.tiled:
-            ti0, tj0 = int(math.floor((x0 - pad) / TILE_SIZE)), int(math.floor((y0 - pad) / TILE_SIZE))
-            ti1, tj1 = int(math.floor((x1 + pad) / TILE_SIZE)), int(math.floor((y1 + pad) / TILE_SIZE))
-            for ti in range(ti0, ti1 + 1):
-                for tj in range(tj0, tj1 + 1):
-                    if self._tile_walls[(ti, tj)]:
-                        walls_parts.append(np.asarray(self._tile_walls[(ti, tj)], float))
-                    parked.extend(self._tile_parked[(ti, tj)])
-            if not walls_parts and self._bldg_wall_tree is not None:
-                idxs = self._bldg_wall_tree.query(outer, predicate="intersects")
-                if len(idxs):
-                    walls_parts.append(self._bldg_walls[idxs])
-        else:
-            if self._legacy_wall_tree is not None and self.legacy_box.intersects(outer):
-                idxs = self._legacy_wall_tree.query(outer, predicate="intersects")
-                if len(idxs):
-                    walls_parts.append(self.legacy_walls[idxs])
-            if self._bldg_wall_tree is not None and not self.legacy_box.contains(outer):
-                idxs = self._bldg_wall_tree.query(outer, predicate="intersects")
-                if len(idxs):
-                    bw = self._bldg_walls[idxs]
-                    # Avoid duplicating walls already inside legacy_box.
-                    if self.legacy_box.intersects(outer):
-                        lx0, ly0, lx1, ly1 = self.legacy_box.bounds
-                        mx, my = (bw[:, 0] + bw[:, 2]) * 0.5, (bw[:, 1] + bw[:, 3]) * 0.5
-                        outside = (mx < lx0) | (mx > lx1) | (my < ly0) | (my > ly1)
-                        bw = bw[outside]
-                    if len(bw):
-                        walls_parts.append(bw)
-            if self._legacy_car_tree is not None and self.legacy_box.intersects(outer):
-                idxs = self._legacy_car_tree.query(outer, predicate="intersects")
-                parked = [self.legacy_cars[int(i)] for i in idxs]
+        unbuilt_boxes = []
+        ti0, tj0 = int(math.floor(ox0 / TILE_SIZE)), int(math.floor(oy0 / TILE_SIZE))
+        ti1, tj1 = int(math.floor(ox1 / TILE_SIZE)), int(math.floor(oy1 / TILE_SIZE))
+        for ti in range(ti0, ti1 + 1):
+            for tj in range(tj0, tj1 + 1):
+                tk = (ti, tj)
+                if tk in self._built_tiles:
+                    tw = self._tile_walls[tk]
+                    if len(tw):
+                        hit = (np.maximum(tw[:, 0], tw[:, 2]) >= ox0) & (np.minimum(tw[:, 0], tw[:, 2]) <= ox1) & (np.maximum(tw[:, 1], tw[:, 3]) >= oy0) & (np.minimum(tw[:, 1], tw[:, 3]) <= oy1)
+                        if hit.any():
+                            walls_parts.append(tw[hit])
+                    for poly, (px0, py0, px1, py1) in self._tile_parked[tk]:
+                        if px1 >= ox0 and px0 <= ox1 and py1 >= oy0 and py0 <= oy1:
+                            parked.append(poly)
+                else:
+                    unbuilt_boxes.append(box(max(ox0, ti * TILE_SIZE), max(oy0, tj * TILE_SIZE), min(ox1, (ti + 1) * TILE_SIZE), min(oy1, (tj + 1) * TILE_SIZE)))
+
+        if unbuilt_boxes and self._bldg_wall_tree is not None:
+            unbuilt = unary_union(unbuilt_boxes)
+            idxs = self._bldg_wall_tree.query(unbuilt, predicate="intersects")
+            if len(idxs):
+                walls_parts.append(self._bldg_walls[idxs])
 
         walls = np.concatenate(walls_parts, axis=0) if walls_parts else np.empty((0, 4), float)
         return lanes, walls, parked
@@ -392,27 +304,32 @@ def parse_maxspeed(tags, kind, narrow):
 
 # ---- The network
 
-def chosen(world, terrain_box):
+def chosen(world, terrain_box, flyovers=()):
     """Road segments that cars may use inside `terrain_box`, pointing the way traffic goes if one-way."""
     out = []
     omitted_access = Counter()
+    flown = unary_union([f.path for f in flyovers]).buffer(0.6) if flyovers else None
+    if flown is not None:
+        shapely.prepare(flown)
     for road in world["roads"]:
         tags = road["tags"]
         kind = tags.get("highway")
         if kind not in SPEEDS:
             continue
-        if tags.get("access") in ("private", "no") or tags.get("motor_vehicle") in ("private", "no"):
+        if not public(road) or tags.get("motor_vehicle") in ("private", "no"):
             omitted_access[tags.get("name") or kind] += 1
             continue
         name = tags.get("name")
         ow_tag = tags.get("oneway")
         oneway = ow_tag in ("yes", "-1") or tags.get("junction") == "roundabout" or name in ONE_WAY_NAMES
         pts = road["pts"][::-1] if ow_tag == "-1" else road["pts"]
-        width = effective_width(road)
+        width = road_width(road)
         for a, b in zip(pts[:-1], pts[1:]):
             part = LineString([a, b]).intersection(terrain_box)
             for g in getattr(part, "geoms", [part]):
                 if g.is_empty or g.geom_type != "LineString" or g.length < 0.2:
+                    continue
+                if flown is not None and flown.contains(g.interpolate(0.5, normalized=True)):
                     continue
                 p, q = tuple(np.round(g.coords[0], 3)), tuple(np.round(g.coords[-1], 3))
                 if p != q:
@@ -764,42 +681,6 @@ def split(segments, joints, terrain_box):
     return legs, inner, short_dead_stubs
 
 
-def plan_passing_places(legs, world, layout_region):
-    """For narrow country lanes outside today's Layout.region, choose passing places clear of buildings."""
-    bpolys = [Polygon(b["poly"]) for b in world["buildings"] if Polygon(b["poly"]).is_valid]
-    btree = STRtree(bpolys)
-    widenings = []
-    for leg in legs:
-        if not leg.narrow:
-            continue
-        line = LineString(leg.points)
-        if line.length < 55.0:
-            continue
-        # Only synthetically widen outside Layout.region (inside Layout.region we strictly follow kerb.png).
-        if layout_region.intersects(line):
-            continue
-        s = PASSING_EVERY * 0.65
-        while s < line.length - 30.0:
-            best_s = None
-            for shift in (0.0, 8.0, -8.0, 16.0, -16.0):
-                cand = s + shift
-                if cand < 22.0 or cand > line.length - 22.0:
-                    continue
-                sub = shapely.ops.substring(line, cand - PASSING_LEN / 2, cand + PASSING_LEN / 2)
-                bulb = sub.buffer(PASSING_WIDTH / 2.0, cap_style="round")
-                hits = btree.query(bulb.buffer(0.8), predicate="intersects")
-                if len(hits) == 0:
-                    best_s = cand
-                    widenings.append(bulb)
-                    break
-            if best_s is not None:
-                leg.passing.append((best_s - PASSING_LEN / 2, best_s + PASSING_LEN / 2))
-                s = best_s + PASSING_EVERY
-            else:
-                s += PASSING_EVERY * 0.5
-    return widenings
-
-
 # ---- Shaping a path
 
 class Room:
@@ -835,8 +716,8 @@ class Room:
         e = 0.1
         return at(0, 0), np.stack([at(e, 0) - at(-e, 0), at(0, e) - at(0, -e)], 1) / (2 * e)
 
-    def clearance_route(self, start_xy, end_xy):
-        """Clearance-maximizing Dijkstra path through the room grid, as a fallback homotopy when direct fitting fails."""
+    def clearance_route(self, start_xy, end_xy, left_of=None):
+        """Clearance-maximizing Dijkstra path through the room grid, keeping left of `left_of` when two-way."""
         clearance = np.minimum(self.fields[0], self.fields[1] - 0.15)
         rows, cols = self.shape
         # Downsample 2x (0.30 m cells) for speed.
@@ -850,6 +731,23 @@ class Room:
             return None
         # Cost strongly penalizes cells with clearance < HALF + 0.15.
         penalty = np.where(c2 > HALF + 0.25, 1.0, np.where(c2 > HALF - 0.1, 1.0 + 30.0 * (HALF + 0.25 - c2) ** 2, 120.0 + 200.0 * np.maximum(0.0, HALF - c2)))
+        if left_of is not None and len(left_of) >= 2:
+            cl = LineString(left_of)
+            if cl.length > 2.0:
+                samples = shapely.get_coordinates(shapely.line_interpolate_point(cl, np.linspace(0.0, cl.length, max(4, int(cl.length / 2.0) + 1))))
+                tang = np.gradient(samples, axis=0)
+                tang /= np.maximum(np.linalg.norm(tang, axis=1, keepdims=True), 1e-6)
+                tree = cKDTree(samples)
+                on_road = np.argwhere(c2 > 0.0)
+                if len(on_road):
+                    xy = np.column_stack([self.x0 + on_road[:, 1] * step, self.y0 + on_road[:, 0] * step])
+                    _, idx = tree.query(xy)
+                    diff = xy - samples[idx]
+                    signed_left = diff[:, 1] * tang[idx, 0] - diff[:, 0] * tang[idx, 1]
+                    wrong_side = signed_left < -0.4
+                    if wrong_side.any():
+                        rr, cc = on_road[wrong_side, 0], on_road[wrong_side, 1]
+                        penalty[rr, cc] += 2.5 + np.clip(-signed_left[wrong_side] - 0.4, 0.0, 4.0) * 1.5
         dist = np.full((r2, k2), np.inf, "f4")
         dist[s] = 0.0
         came = {}
@@ -948,9 +846,9 @@ def shaped(reference, room, start=None, end=None, stiff=45.0, hold=1.0, rounds=1
 class Judge:
     """Checks that a path clears kerbs and everything solid, within steering lock."""
 
-    def __init__(self, lanes, walls, front=FRONT, rear=REAR, half=HALF, lock=FULL_LOCK):
+    def __init__(self, lanes, walls, front=FRONT, rear=REAR, half=HALF, lock=FULL_LOCK, road_pad=-0.04):
         self.solid = STRtree(shapely.linestrings(walls.reshape(-1, 2, 2))) if len(walls) else None
-        self.road = lanes.buffer(0.06)
+        self.road = lanes.buffer(road_pad)
         shapely.prepare(self.road)
         self.front, self.rear, self.half, self.lock = front, rear, half, lock
 
@@ -1110,14 +1008,17 @@ def fit_leg_task(task):
             # Tier 1: standard left-hand lane.
             for stiff in (45.0, 70.0, 30.0, 100.0, 20.0):
                 yield shaped(middle, around, stiff=stiff)
+            # Tier 1b: stay in the left lane with tighter clearances before ever crossing the centreline.
+            for stiff, hold, kg, cg in ((45.0, 0.45, 0.12, 0.20), (25.0, 0.30, 0.08, 0.14)):
+                yield shaped(middle, around, stiff=stiff, hold=hold, rounds=140, tightest=0.195, kerb_gap=kg, car_gap=cg)
             # Tier 2: use the other half of the road / centreline, as real drivers do round parked cars or tight bends.
-            for scale in (0.5, 0.0):
+            for scale in (0.6, 0.0):
                 alt = spaced(offset(whole, wide, oneway, passing, reverse, scale=scale))
                 if len(alt) == len(middle):
                     for stiff, hold in ((35.0, 0.35), (20.0, 0.20), (60.0, 0.50)):
                         yield shaped(alt, around, stiff=stiff, hold=hold, rounds=150, tightest=0.195)
-            # Tier 3: clearance-maximizing grid Dijkstra homotopy through Room.
-            route = around.clearance_route(whole[0], whole[-1])
+            # Tier 3: clearance-maximizing grid Dijkstra homotopy through Room (keeping left of islands on two-way roads).
+            route = around.clearance_route(whole[0], whole[-1], left_of=None if oneway else whole)
             if route is not None and len(route) >= 3:
                 alt = spaced(route)
                 # Keep proportional trim for run-up ends.
@@ -1376,20 +1277,17 @@ def determine_major_arms(joint_inner, joint_centre, gives_way_pts):
 
 def build_network(use_cache=True):
     t0 = time.perf_counter()
-    world, terrain = load(), Terrain()
-    ways = lines(world)
-    rows, cols = terrain.z.shape
-    terrain_box = box(terrain.x0 + 4.0, terrain.y1 - rows + 4.0, terrain.x0 + cols - 4.0, terrain.y1 - 4.0)
+    whole, _ = plan.load()
+    world = whole.world
+    surface = WorldSurface(whole)
+    print(f"Loaded plan and {len(surface._built_tiles)} built tile JSONs in {time.perf_counter() - t0:.1f}s")
+    terrain_box = whole.layout.region.buffer(-4.0)
 
-    segments, chosen_report = chosen(world, terrain_box)
+    segments, chosen_report = chosen(world, terrain_box, whole.layout.flyovers)
     joints = junctions(segments, world)
     legs, inner, short_stubs = split(segments, joints, terrain_box)
 
-    surface = WorldSurface(world, ways, terrain)
-    widenings = plan_passing_places(legs, world, surface.layout_region)
-    surface.set_widenings(widenings)
-
-    town = ways["town"].buffer(1.0)
+    town = whole.layout.town.buffer(1.0)
     crossings = [s for part, joint in zip(inner, joints) if joint[2] != "roundabout" for s in part]
     key = lambda p: tuple(np.round(p, 2))
     gives_way_pts = [np.array(p["p"], float) for p in world["points"] if p["tags"].get("highway") == "give_way"]
@@ -1597,7 +1495,7 @@ def build_network(use_cache=True):
         omitted_uturns=len(omitted_uturns),
         pruned=pruned_report,
     )
-    return world, terrain, surface, legs, joints, paths, speed_gaps, report
+    return world, surface, legs, joints, paths, speed_gaps, report
 
 
 def largest_scc(alive, paths):
@@ -1750,7 +1648,8 @@ def ensure_connected(paths, speed_gaps, legs):
 def _bus_check_tile(task):
     tile_key, items, lanes_wkb, walls = task
     lanes = shapely.from_wkb(lanes_wkb)
-    judge = Judge(lanes, walls, front=BUS_FRONT, rear=BUS_REAR, half=BUS_HALF, lock=BUS_LOCK)
+    # Full 7.6 m x 2.2 m bus body checks strict solid wall clearance; allow 20 cm kerb overhang above wheel track.
+    judge = Judge(lanes, walls, front=BUS_FRONT, rear=BUS_REAR, half=BUS_HALF, lock=BUS_LOCK, road_pad=0.20)
     ok = []
     for pid, control in items:
         if not judge(control):
@@ -1961,7 +1860,7 @@ def _sight_worker(pair_chunk):
     return pair_chunk[clear]
 
 
-def sight(world, terrain, data, use_cache=True):
+def sight(world, surface, data, use_cache=True):
     """Posts every POST metres along the roads, and sparse visibility lists looking past buildings and hills."""
     t0 = time.perf_counter()
     # Collect posts cleanly using a spatial grid (O(N), not O(N^2)).
@@ -2004,7 +1903,7 @@ def sight(world, terrain, data, use_cache=True):
     cols = int(math.ceil((float(posts[:, 0].max()) + 24.0 - x0) / cell)) + 1
     rows = int(math.ceil((float(posts[:, 1].max()) + 24.0 - y0) / cell)) + 1
     gx, gy = np.meshgrid(x0 + np.arange(cols) * cell, y0 + np.arange(rows) * cell)
-    ground = terrain.bare(np.column_stack([gx.ravel(), gy.ravel()])).reshape(rows, cols).astype("f4")
+    ground = surface.bare_height(np.column_stack([gx.ravel(), gy.ravel()])).reshape(rows, cols).astype("f4")
     tall = []
     for b in world["buildings"]:
         poly = Polygon(b["poly"])
@@ -2014,7 +1913,7 @@ def sight(world, terrain, data, use_cache=True):
                 tall.append((shrunk, float(b["eaves"])))
     top = rasterize(tall, out_shape=(rows, cols), transform=rasterio.Affine(cell, 0, x0 - cell / 2, 0, cell, y0 - cell / 2), fill=0.0, dtype="f4") if tall else np.zeros((rows, cols), "f4")
     solid = np.maximum(ground, top)
-    level = terrain(posts).astype("f4")
+    level = surface.height(posts).astype("f4")
 
     tree = cKDTree(posts)
     pairs = tree.query_pairs(SEEN_TO, output_type="ndarray").astype(np.int32)
@@ -2067,7 +1966,7 @@ def encode_varint(out, val):
     out.append(val)
 
 
-def pack_traffic_v2(paths, legs, data, speed_gaps, found_zones, posts, seen_adj, surface, terrain):
+def pack_traffic_v2(paths, legs, data, speed_gaps, found_zones, posts, seen_adj):
     """
     Pack the entire 103 km traffic network into a single compact JSON (< 4 MB uncompressed, < 100 ms load on phone):
       - `control`: base64 binary stream, per path: int32 x0 (cm), int32 y0 (cm), then (n-1) int16 (dx, dy) cm deltas
@@ -2078,8 +1977,6 @@ def pack_traffic_v2(paths, legs, data, speed_gaps, found_zones, posts, seen_adj,
     ctrl_buf = bytearray()
     speed_buf = bytearray()
     path_meta = []
-
-    legacy_known = surface.legacy_box.buffer(-6.0) if not surface.tiled else None
 
     for p, d, gaps in zip(paths, data, speed_gaps):
         c_mm = np.round(p.control * 1000.0).astype(np.int32)
@@ -2107,10 +2004,6 @@ def pack_traffic_v2(paths, legs, data, speed_gaps, found_zones, posts, seen_adj,
         )
         if p.bus:
             entry["bus"] = True
-        if legacy_known is not None and not legacy_known.contains(LineString(q)):
-            samples = max(2, min(len(q), int(math.ceil(d[4] / 8.0)) + 1))
-            z_pts = q[np.linspace(0, len(q) - 1, samples).round().astype(int)]
-            entry["z"] = [round(float(z), 2) for z in terrain(z_pts)]
         path_meta.append(entry)
 
     posts_dm = np.round(posts * 10.0)
@@ -2168,11 +2061,11 @@ def draw_overview(out_path, surface, paths, data, found_zones, legs):
     plt.close(fig)
 
     # 2. 12 detailed panels spread across both towns (roundabouts, mini-roundabouts, narrow country lanes, loop, Farncombe, Charterhouse, Ockford).
-    narrow_legs = sorted([l for l in legs if l.narrow and l.passing], key=lambda l: LineString(l.points).length, reverse=True)
+    narrow_legs = sorted([l for l in legs if l.narrow], key=lambda l: LineString(l.points).length, reverse=True)
     extra_narrow = []
     for nl in narrow_legs[:2]:
         mid = nl.points[len(nl.points) // 2]
-        extra_narrow.append((f"{nl.name or 'Narrow lane'} (passing)", float(mid[0]), float(mid[1]), 110))
+        extra_narrow.append((f"{nl.name or 'Narrow lane'}", float(mid[0]), float(mid[1]), 110))
     while len(extra_narrow) < 2:
         extra_narrow.append(("Binscombe / Charterhouse", 100, 1700, 120))
     windows = [
@@ -2222,7 +2115,7 @@ def draw_overview(out_path, surface, paths, data, found_zones, legs):
 def main():
     t_start = time.perf_counter()
     use_cache = "--no-cache" not in sys.argv
-    world, terrain, surface, legs, joints, paths, speed_gaps, report = build_network(use_cache=use_cache)
+    world, surface, legs, joints, paths, speed_gaps, report = build_network(use_cache=use_cache)
     found, data = compute_zones(paths, joints)
 
     if "--zones" in sys.argv:
@@ -2253,8 +2146,8 @@ def main():
     if "--plot" in sys.argv:
         draw_overview(sys.argv[sys.argv.index("--plot") + 1], surface, paths, data, found, legs)
 
-    posts, seen_adj = sight(world, terrain, data, use_cache=use_cache)
-    out = pack_traffic_v2(paths, legs, data, speed_gaps, found, posts, seen_adj, surface, terrain)
+    posts, seen_adj = sight(world, surface, data, use_cache=use_cache)
+    out = pack_traffic_v2(paths, legs, data, speed_gaps, found, posts, seen_adj)
     text = json.dumps(out, separators=(",", ":"))
     (ASSETS / "traffic.json").write_text(text)
     size_mb = len(text.encode()) / (1024 * 1024)

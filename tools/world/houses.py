@@ -5,16 +5,15 @@ import random
 import mapbox_earcut as earcut
 import numpy as np
 import shapely
-from shapely.geometry import LineString, MultiPolygon, Point, Polygon
-from shapely.ops import split, unary_union
+from shapely.geometry import LineString, Point, Polygon
+from shapely.ops import split
 
 import details
-import facade
+from eras import era_of
 from facade import BLACK, CREAM, GOLD, WHITE, Style, _hanging_sign, _draw_sign_quad, front as build_front
-from frontage import frontages, load as load_world
 from kit import Frame
+from streets import seeded
 import modern
-from routes import DRIVABLE, everything, lines as route_lines
 import signs as sign_atlas
 import styles as street_styles
 
@@ -73,6 +72,11 @@ VALID_ARCHETYPES = (
     "edwardian_semi",
     "interwar_1930s",
     "postwar_infill",
+    "council",
+    "estate_1970s",
+    "estate_modern",
+    "villa",
+    "cottage",
     "modern_townhouse",
     "bungalow",
     "flats",
@@ -104,11 +108,10 @@ def _outward_normal(p, q):
     return np.array([d[1] / w, -d[0] / w])
 
 
-def _merge_poi_tags(world, near_ids):
+def _merge_poi_tags(world, all_b, tree):
     """Merge OSM point-of-interest tags into the building polygon that contains each point."""
-    polys = {b["id"]: Polygon(b["poly"]) for b in world["buildings"] if b["id"] in near_ids and Polygon(b["poly"]).is_valid}
-    merged = {b["id"]: dict(b["tags"]) for b in world["buildings"] if b["id"] in near_ids}
-    for pt in world.get("points", []):
+    merged = {bid: dict(b["tags"]) for bid, _, b, _ in all_b}
+    for pt in world["points"]:
         t = pt["tags"]
         if not any(k in t for k in ("name", "shop", "amenity", "office", "brand")):
             continue
@@ -117,58 +120,35 @@ def _merge_poi_tags(world, near_ids):
             "telephone", "atm", "grit_bin", "vending_machine", "drinking_water", "parcel_locker",
         ):
             continue
-        p = Point(pt["p"])
-        for bid, poly in polys.items():
-            if poly.contains(p):
-                dst = merged[bid]
-                for key in ("name", "shop", "amenity", "office", "brand", "cuisine", "trade"):
-                    if key in t and (key not in dst or dst[key] == "yes"):
-                        dst[key] = t[key]
-                break
+        for i in tree.query(Point(pt["p"]), predicate="intersects")[:1]:
+            dst = merged[all_b[i][0]]
+            for key in ("name", "shop", "amenity", "office", "brand", "cuisine", "trade"):
+                if key in t and (key not in dst or dst[key] == "yes"):
+                    dst[key] = t[key]
     return merged
 
 
-def _build_context():
-    """Precompute routes, roads, merged POI tags, touching clusters and street names once per process."""
-    world = load_world()
-    ways = route_lines(world)
-    all_routes = everything(ways)
-    suburb_routes = everything({k: ways[k] for k in ("wey", "farncombe", "nightingale")})
-    slabs_ids = {f["id"] for f in frontages(world)}
-
-    drivable_roads = []
-    service_roads = []
-    for r in world["roads"]:
-        hw = r["tags"].get("highway", "")
-        line = LineString(r["pts"])
-        name = r["tags"].get("name", "")
-        if hw in DRIVABLE:
-            drivable_roads.append((line, name, hw))
-        elif hw == "service":
-            service_roads.append((line, name, hw))
-
-    # Index buildings within 85 m of any route so terrace/semi membership and large circuit landmarks are covered.
+def prepare(world, streets, driven, slabs_ids):
+    """Work out what every building in the world needs to know about its neighbours and its street. `use` puts it, or part of it, to work."""
+    all_routes = shapely.geometry.MultiLineString([s.line for s in streets])
+    drivable_roads = [(s.line, s.name, s.kind) for s in streets]
+    service_roads = [(LineString(r["pts"]), r["tags"].get("name", ""), "service") for r in world["roads"] if r["tags"]["highway"] == "service"]
+    roads = shapely.STRtree([s.line for s in streets])
     all_b = []
-    near_ids = set()
     for b in world["buildings"]:
         poly = Polygon(b["poly"])
         if not poly.is_valid or poly.area < 4.0:
             continue
-        d_route = float(poly.distance(all_routes))
-        if d_route > 85.0:
-            continue
         if not poly.exterior.is_ccw:
             poly = Polygon(poly.exterior.coords[::-1])
-        all_b.append((b["id"], poly, b, d_route))
-        if d_route < 50.0 or (poly.area > 450.0 and d_route < 78.0):
-            near_ids.add(b["id"])
+        all_b.append((b["id"], poly, b, 0.0))
+    _, gaps = roads.query_nearest(np.array([poly for _, poly, _, _ in all_b]), all_matches=False, return_distance=True)
+    all_b = [(bid, poly, b, float(gap)) for (bid, poly, b, _), gap in zip(all_b, gaps)]
 
     by_id = {bid: (poly, b, d_route) for bid, poly, b, d_route in all_b}
-    eff_tags = _merge_poi_tags(world, near_ids)
-
     # Touching-building clusters (Union-Find over buildings within 0.35 m of each other).
     tree = shapely.STRtree([poly for _, poly, _, _ in all_b])
-    idx_of = {bid: i for i, (bid, _, _, _) in enumerate(all_b)}
+    eff_tags = _merge_poi_tags(world, all_b, tree)
     parent = list(range(len(all_b)))
 
     def find(x):
@@ -184,7 +164,7 @@ def _build_context():
 
     touching = defaultdict(list)
     for i, (bid, poly, _, _) in enumerate(all_b):
-        for j in tree.query(poly.buffer(0.35), predicate="intersects"):
+        for j in sorted(tree.query(poly, predicate="dwithin", distance=0.35)):
             if j <= i:
                 continue
             other_id, other_poly, _, _ = all_b[j]
@@ -227,10 +207,8 @@ def _build_context():
             cluster_of[m] = info
 
     return dict(
-        world=world,
-        ways=ways,
         all_routes=all_routes,
-        suburb_routes=suburb_routes,
+        driven=driven,
         slabs_ids=slabs_ids,
         drivable_roads=drivable_roads,
         service_roads=service_roads,
@@ -243,10 +221,35 @@ def _build_context():
     )
 
 
-def get_context():
+def cut(ctx, bounds):
+    """The part of a context that buildings within some bounds need."""
+    area = shapely.box(*bounds)
+    wider = area.buffer(60)
+    all_b = [b for b in ctx["all_b"] if b[1].intersects(area)]
+    ids = {b[0] for b in all_b}
+    near = lambda roads: [r for r in roads if r[0].intersects(wider)]
+    return dict(
+        all_routes=shapely.clip_by_rect(ctx["all_routes"], *area.buffer(120).bounds),
+        driven=ctx["driven"],
+        slabs_ids=ctx["slabs_ids"] & ids,
+        drivable_roads=near(ctx["drivable_roads"]),
+        service_roads=near(ctx["service_roads"]),
+        by_id={bid: ctx["by_id"][bid] for bid in ids},
+        eff_tags={bid: ctx["eff_tags"][bid] for bid in ids},
+        touching={bid: ctx["touching"][bid] for bid in ids if bid in ctx["touching"]},
+        cluster_of={bid: ctx["cluster_of"][bid] for bid in ids},
+        all_b=all_b,
+    )
+
+
+def use(ctx):
     global _CONTEXT
+    _CONTEXT = dict(ctx, tree=shapely.STRtree([poly for _, poly, _, _ in ctx["all_b"]]))
+
+
+def get_context():
     if _CONTEXT is None:
-        _CONTEXT = _build_context()
+        raise RuntimeError("houses.use() must be called before building houses")
     return _CONTEXT
 
 
@@ -256,12 +259,39 @@ def _nearest_street(ctx, poly):
         d = float(poly.distance(line))
         if d < best_d:
             best_line, best_name, best_d = line, name, d
-    if best_d > 35.0 and ctx["service_roads"]:
+    if best_line is None or best_d > 35.0 and ctx["service_roads"]:
         for line, name, _ in ctx["service_roads"]:
             d = float(poly.distance(line))
             if d < best_d:
                 best_line, best_name, best_d = line, name, d
     return best_line, best_name, best_d
+
+
+def _era(ctx, poly, street):
+    """When a house was built, away from the drives round the town, whose houses are chosen street by street."""
+    if poly.distance(ctx["driven"]) < 40:
+        return None
+    kind = next((k for _, name, k in ctx["drivable_roads"] if name == street), "residential")
+    return era_of(street, kind)
+
+
+def _dwelling(era, homes, area, eaves, ridge, rng):
+    """The kind of house for an era, a size, and how many are joined together."""
+    if era == "victorian":
+        if homes >= 3 or area < 62:
+            return "victorian_terrace"
+        return "villa" if homes == 1 and area > 135 else "edwardian_semi"
+    if era == "villa":
+        return ("villa" if area > 95 else "cottage") if homes == 1 else "edwardian_semi" if homes == 2 else "victorian_terrace"
+    if era == "cottage":
+        return "villa" if area > 125 and homes == 1 else "cottage"
+    if era == "interwar":
+        return "interwar_1930s" if homes < 3 else "council"
+    if era == "council":
+        return "council"
+    if era == "modern":
+        return "estate_modern"
+    return "estate_1970s"
 
 
 def _classify_archetype(ctx, bid, poly, b, tags, street_name, cluster):
@@ -316,6 +346,10 @@ def _classify_archetype(ctx, bid, poly, b, tags, street_name, cluster):
     crng = random.Random(cluster["id"] * 31 + 7)
     st = street_name or ""
 
+    era = _era(ctx, poly, st)
+    if era is not None:
+        return _dwelling(era, n_dwell, area, ev_h, rg_h, crng)
+
     if n_dwell >= 3:
         # Llanaway Close / Little Thatch are late-20th-century townhouses; Farncombe/Nightingale/Flambard rows are Victorian terraces.
         if st in ("Llanaway Close", "Little Thatch", "Mayen Place"):
@@ -352,12 +386,12 @@ def _classify_archetype(ctx, bid, poly, b, tags, street_name, cluster):
 
 
 def sign_names():
-    """Collect (key -> (display_text, font_idx)) for road-visible suburban shops, pubs, stations, supermarkets and offices."""
+    """Collect (key -> (display_text, font_idx, whether it's on one of the named drives)) for road-visible suburban shops, pubs, stations, supermarkets and offices."""
     from landmarks import LANDMARKS
     ctx = get_context()
     out = {}
     for bid, (poly, b, d_route) in ctx["by_id"].items():
-        limit = 45.0 if poly.area > 300.0 else 24.0
+        limit = 45.0 if poly.area > 300.0 else 26.0
         if d_route >= limit or bid in ctx["slabs_ids"] or bid in LANDMARKS:
             continue
         tags = ctx["eff_tags"].get(bid, b["tags"])
@@ -369,7 +403,7 @@ def sign_names():
             label = name.replace("Farncombe railway station", "FARNCOMBE")
             if len(label) > 26:
                 label = label.split(" - ")[0].split(" Ltd")[0][:24].strip()
-            out[f"suburb:{bid}"] = (label, (bid // 7) % 9)
+            out[f"suburb:{bid}"] = (label, (bid // 7) % 9, poly.distance(ctx["driven"]) < 30)
     return out
 
 
@@ -1092,6 +1126,8 @@ def _build_residential(batch, bid, poly, pts, info, cluster, ground, eaves, ridg
     levels = 1 if (archetype == "bungalow" or rel_eaves < 4.0) else (3 if rel_eaves >= 7.6 else 2)
 
     # Cluster-shared materials & architectural style (so terrace & semi neighbours match!).
+    # Whole estates were built of the same bricks and tiles, whatever the houses do among themselves.
+    erng = seeded("estate", info["street_name"], archetype)
     if archetype == "victorian_terrace":
         use_stock = crng.random() < 0.38
         wall_mat = "brick_old" if use_stock else "brick_red"
@@ -1157,6 +1193,86 @@ def _build_residential(batch, bid, poly, pts, info, cluster, ground, eaves, ridg
         has_string = False
         front_gable = False
         gable_finish = "brick"
+    elif archetype == "council":
+        rendered = erng.random() < 0.38
+        wall_mat = "render" if rendered else erng.choice(("brick_red", "brick_old", "brick_old"))
+        wall_tint = erng.choice(RENDER_TINTS) if rendered else erng.choice(((.78, .62, .54), (.90, .78, .66), (.84, .70, .58)))
+        upper_mat, upper_tint = (wall_mat, wall_tint) if rendered or erng.random() < 0.6 else ("render", RENDER_TINTS[0])
+        roof_mat = "tiles"
+        lintel_kind = "none" if rendered else "soldier"
+        bay_kind = "none"
+        two_storey_bay = False
+        porch_kind = "modern"
+        win_kind = "casement_1930s" if hrng.random() < 0.35 else "wide_casement"
+        roof_kind = "full_hip" if erng.random() < 0.55 else "gable"
+        has_string = False
+        front_gable = False
+        gable_finish = "brick"
+    elif archetype == "estate_1970s":
+        wall_mat = erng.choice(("brick_old", "brick_old", "brick_dark", "brick_red"))
+        wall_tint = {"brick_old": erng.choice(((.88, .76, .60), (.80, .68, .56), (.96, .84, .66))), "brick_dark": (1.25, 1.05, .90), "brick_red": (.82, .68, .60)}[wall_mat]
+        upper_style = erng.choices(("tile_hung", "weatherboard", "brick", "render"), (.40, .28, .20, .12))[0]
+        if upper_style == "tile_hung":
+            upper_mat, upper_tint = "tiles", erng.choice(((.66, .50, .42), (.80, .60, .48), (.52, .44, .42)))
+        elif upper_style == "weatherboard":
+            upper_mat, upper_tint = "plain", erng.choice(((.84, .83, .78), (.84, .83, .78), (.12, .09, .07), (.42, .47, .46)))
+        else:
+            upper_mat, upper_tint = (wall_mat, wall_tint) if upper_style == "brick" else ("render", RENDER_TINTS[0])
+        roof_mat = "tiles"
+        lintel_kind = "none"
+        bay_kind = "none"
+        two_storey_bay = False
+        porch_kind = "modern"
+        win_kind = "wide_casement"
+        roof_kind = "gable"
+        has_string = False
+        front_gable = False
+        gable_finish = "tile_hung" if upper_style == "tile_hung" else "brick"
+    elif archetype == "estate_modern":
+        wall_mat = erng.choice(("brick_red", "brick_red", "brick_old"))
+        wall_tint = erng.choice(((1.02, .82, .70), (.92, .72, .60))) if wall_mat == "brick_red" else erng.choice(((1.06, .95, .74), (.98, .84, .68)))
+        upper_style = crng.choices(("brick", "render", "tile_hung"), (.60, .20, .20))[0]
+        upper_mat, upper_tint = {"brick": (wall_mat, wall_tint), "render": ("render", RENDER_TINTS[1]), "tile_hung": ("tiles", (.78, .58, .48))}[upper_style]
+        roof_mat = "tiles" if erng.random() < 0.72 else "slate"
+        lintel_kind = "arch_keystone" if erng.random() < 0.4 else "soldier"
+        bay_kind = "canted" if crng.random() < 0.3 else "none"
+        two_storey_bay = False
+        porch_kind = "edwardian"
+        win_kind = "casement_1930s"
+        roof_kind = "gable"
+        has_string = upper_mat == wall_mat and erng.random() < 0.5
+        front_gable = levels >= 2 and crng.random() < 0.45
+        gable_finish = "timber" if upper_style == "render" and erng.random() < 0.5 else "brick"
+    elif archetype == "villa":
+        # The big houses of the 1890s to 1920s, many by followers of Lutyens: Bargate stone or soft brick, tile-hung above.
+        wall_mat = crng.choices(("stone", "brick_red", "brick_old"), (.40, .38, .22))[0]
+        wall_tint = BARGATE_COL if wall_mat == "stone" else crng.choice(RED_BRICK_TINTS) if wall_mat == "brick_red" else crng.choice(STOCK_BRICK_TINTS)
+        upper_style = crng.choices(("tile_hung", "render", "same"), (.55, .20, .25))[0]
+        upper_mat, upper_tint = {"tile_hung": ("tiles", crng.choice(((.86, .62, .50), (.74, .54, .44)))), "render": ("render", RENDER_TINTS[1]), "same": (wall_mat, wall_tint)}[upper_style]
+        roof_mat = "tiles" if crng.random() < 0.85 else "slate"
+        lintel_kind = "stone" if upper_style == "same" and wall_mat != "stone" else "none"
+        bay_kind = "canted" if crng.random() < 0.6 else "none"
+        two_storey_bay = levels >= 2 and crng.random() < 0.4
+        porch_kind = "edwardian"
+        win_kind = crng.choice(("casement_1930s", "sash_plain", "casement_1930s"))
+        roof_kind = "gable" if crng.random() < 0.7 else "full_hip"
+        has_string = False
+        front_gable = levels >= 2 and crng.random() < 0.75
+        gable_finish = {"tile_hung": "tile_hung", "render": "timber", "same": "brick"}[upper_style]
+    elif archetype == "cottage":
+        wall_mat = crng.choices(("stone", "brick_old", "render"), (.50, .28, .22))[0]
+        wall_tint = {"stone": BARGATE_COL, "brick_old": (.98, .84, .72), "render": RENDER_TINTS[0]}[wall_mat]
+        upper_mat, upper_tint = ("tiles", (.80, .58, .46)) if levels >= 2 and crng.random() < 0.4 else (wall_mat, wall_tint)
+        roof_mat = "tiles"
+        lintel_kind = "none" if wall_mat != "brick_old" else "arch_keystone"
+        bay_kind = "none"
+        two_storey_bay = False
+        porch_kind = "edwardian" if crng.random() < 0.5 else "modern"
+        win_kind = "casement_1930s"
+        roof_kind = "gable"
+        has_string = False
+        front_gable = False
+        gable_finish = "tile_hung" if upper_mat == "tiles" else "brick"
     else:  # postwar_infill
         wall_mat = crng.choices(("brick_old", "brick_red", "render"), (.45, .40, .15))[0]
         wall_tint = crng.choice(RENDER_TINTS) if wall_mat == "render" else crng.choice(MODERN_BRICK_TINTS)
@@ -1184,7 +1300,12 @@ def _build_residential(batch, bid, poly, pts, info, cluster, ground, eaves, ridg
     if upper_mat == wall_mat:
         upper_tint = wall_tint
     rk = crng.uniform(0.82, 1.04)
-    roof_tint = (rk, rk * 0.96, rk * 0.92) if roof_mat == "tiles" else (rk * 0.94, rk * 0.96, rk * 1.02)
+    if archetype in ("council", "estate_1970s", "estate_modern", "interwar_1930s") and roof_mat == "tiles":
+        # Concrete tiles, which have gone brown or grey, all alike down the road. Clay stays redder.
+        rk = erng.uniform(0.62, 0.92) * crng.uniform(0.95, 1.05)
+        roof_tint = tuple(rk * c for c in erng.choice(((1.0, 0.90, 0.84), (0.86, 0.90, 0.92), (1.0, 0.80, 0.70), (0.80, 0.82, 0.84))))
+    else:
+        roof_tint = (rk, rk * 0.96, rk * 0.92) if roof_mat == "tiles" else (rk * 0.94, rk * 0.96, rk * 1.02)
     base_trim = crng.choice(TRIMS[:2])
     trim = base_trim if hrng.random() < 0.72 else hrng.choice(TRIMS)
     door_col = hrng.choice(DOOR_COLOURS)
@@ -1202,7 +1323,7 @@ def _build_residential(batch, bid, poly, pts, info, cluster, ground, eaves, ridg
         else:
             chimney_mode = "none"
     else:
-        chimney_mode = "standard" if archetype != "postwar_infill" or crng.random() < 0.45 else "none"
+        chimney_mode = "standard" if archetype not in ("postwar_infill", "estate_1970s", "estate_modern") or crng.random() < 0.45 else "none"
 
     z_fn, axis, across, middle, half, rise, hip_data = _build_roof_and_shells(
         batch, poly, pts, info, ground, eaves, ridge, angle, wall_mat, wall_tint,
@@ -1299,7 +1420,7 @@ def _build_residential(batch, bid, poly, pts, info, cluster, ground, eaves, ridg
         if is_primary and w >= 3.5:
             # Decide porch position & bay/garage span based on width and handedness.
             porch_w = min(1.22, max(0.96, w * 0.22))
-            has_garage = (archetype in ("postwar_infill", "bungalow") and w >= 6.8 and crng.random() < 0.72)
+            has_garage = (archetype in ("postwar_infill", "bungalow", "estate_1970s", "estate_modern") and w >= 6.8 and crng.random() < 0.72)
 
             if has_garage:
                 gw = 2.38
@@ -1491,7 +1612,7 @@ def _build_residential(batch, bid, poly, pts, info, cluster, ground, eaves, ridg
                 pipe_u = w - 0.08
             else:
                 pipe_u = 0.14 if door_on_right else w - 0.14
-            details.party_drainpipe(f, pipe_u, 0.0, eave_min - 0.08, hopper=(archetype in ("victorian_terrace", "edwardian_semi")))
+            details.party_drainpipe(f, pipe_u, 0.0, eave_min - 0.08, hopper=(archetype in ("victorian_terrace", "edwardian_semi", "villa")))
         if close and levels >= 2 and eave_min > 4.2 and hrng.random() < 0.42:
             au = (0.38 if door_on_right else w - 0.38)
             av = eave_min - 0.58
@@ -2046,8 +2167,7 @@ def build(batch, poly, ground, eaves, ridge, angle, seed):
     if entry is None:
         return False
     orig_poly, b, d_route = entry
-    max_d = 75.0 if orig_poly.area > 450.0 else 45.0
-    if d_route >= max_d or seed in ctx["slabs_ids"]:
+    if seed in ctx["slabs_ids"]:
         return False
     # Never override a clipped High Street back fragment.
     if abs(poly.area - orig_poly.area) > max(4.0, orig_poly.area * 0.25):

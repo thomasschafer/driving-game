@@ -14,7 +14,7 @@ const VANS = new Set(['panel', 'courier']);
 export const carShapes: readonly CarShape[] = (() => {
   const file = read('parked.glb');
   const { nodes } = JSON.parse(file.toString('utf8', 20, 20 + file.readUInt32LE(12))) as { nodes: { name: string; extras?: { length?: number; width: number; rear: number; base: number } }[] };
-  return nodes.flatMap(({ name, extras: e }) => (e?.length ? [{ name, kind: VANS.has(name) ? ('van' as const) : ('car' as const), front: e.length / 2 - e.rear, back: e.length / 2 + e.rear, half: e.width / 2, wheelbase: e.base, mass: 1400 }] : []));
+  return nodes.flatMap(({ name, extras: e }) => (e?.length && name !== 'bus' ? [{ name, kind: VANS.has(name) ? ('van' as const) : ('car' as const), front: e.length / 2 - e.rear, back: e.length / 2 + e.rear, half: e.width / 2, wheelbase: e.base, mass: 1400 }] : []));
 })();
 
 /** Every traffic vehicle shape, including cars, vans and the single-decker town bus. */

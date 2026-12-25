@@ -6,23 +6,9 @@ import numpy as np
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon
 from shapely.ops import split
 
-from frontage import load as load_world
 import houses
 from kit import Frame
 import modern
-from routes import everything, lines as route_lines
-
-_ROUTES = None
-_RBOUNDS = None
-
-
-def _all_routes():
-    """Full driven loop from routes.lines(world), loaded once for distance tiering."""
-    global _ROUTES, _RBOUNDS
-    if _ROUTES is None:
-        _ROUTES = everything(route_lines(load_world()))
-        _RBOUNDS = _ROUTES.bounds
-    return _ROUTES, _RBOUNDS
 
 BLACK = (.018, .018, .02)
 SOFFIT = (.36, .35, .33)
@@ -48,12 +34,8 @@ RENDER_TINTS = (
 
 
 def _route_gap(poly):
-    """Fast distance from a building polygon to the driven loop."""
-    routes, (rx0, ry0, rx1, ry1) = _all_routes()
-    x0, y0, x1, y1 = poly.bounds
-    if x1 < rx0 - 235 or x0 > rx1 + 235 or y1 < ry0 - 235 or y0 > ry1 + 235:
-        return 999.0
-    return float(poly.distance(routes))
+    """Distance from a building to the nearest street."""
+    return float(poly.distance(houses.get_context()["all_routes"]))
 
 
 def _vary_wall_tint(wall, tint, rng):
@@ -389,7 +371,7 @@ def mass(batch, poly, ground, eaves, ridge, angle, wall, roof, tint, skip=lambda
         valid = [(i, w) for i, (p, q, w) in enumerate(edges) if w >= 3.2 and not skip(p, q)]
         if valid:
             # Prefer a long wall facing closest to the driven loop.
-            routes, _ = _all_routes()
+            routes = houses.get_context()["all_routes"]
             door_edge = max(valid, key=lambda iw: iw[1] - .15 * Point((edges[iw[0]][0] + edges[iw[0]][1]) / 2).distance(routes))[0]
 
     # Optionally place 1-2 dormers on a steep near building's main eaves wall.

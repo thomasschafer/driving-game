@@ -48,7 +48,8 @@ const LONG_WAIT = 10;
 const GIVEN_UP = 90;
 
 const NEAREST = 55;
-const FURTHEST = 440;
+/** Kept inside World's 420 m loaded-ground radius so traffic never needs unloaded ground. */
+const FURTHEST = 390;
 /** Seconds after which a car that's stuck goes, once nobody can see it. */
 const STUCK = 30;
 
@@ -268,11 +269,14 @@ export class Traffic {
       if (!busOptions.length) return undefined;
       options = busOptions;
     }
+    const requireGround = this.ground.has(this.player.x, this.player.y);
     const weights = options.map((turn) => {
       const road = turn.kind === 'turn' && turn.then.length ? this.roads.path(turn.then[0]!) : turn;
       // Going off the edge of the map in front of the player would mean stopping there.
       const ends = road.leadsOff !== undefined;
-      return turn.weight * (ends ? (this.endInSight(road) ? 1e-6 : 0.5) : 1);
+      let weight = turn.weight * (ends ? (this.endInSight(road) ? 1e-6 : 0.5) : 1);
+      if (requireGround && !this.ground.has((road.box[0] + road.box[2]) / 2, (road.box[1] + road.box[3]) / 2)) weight *= 1e-4;
+      return weight;
     });
     let pick = this.options.random() * weights.reduce((a, b) => a + b, 0);
     return options.find((_, i) => (pick -= weights[i]!) <= 0) ?? options.at(-1);
@@ -807,6 +811,7 @@ export class Traffic {
   // ---- Coming and going
 
   private populate(dt: number): void {
+    const requireGround = this.ground.has(this.player.x, this.player.y);
     for (let i = this.cars.length - 1; i >= 0; i--) {
       const car = this.cars[i]!;
       if (this.inSight(car)) {
@@ -818,7 +823,7 @@ export class Traffic {
       const distance = Math.hypot(car.x - this.player.x, car.y - this.player.y);
       // Whoever is leaving the map can go as soon as they're out of sight.
       const ended = car.path.leadsOff !== undefined;
-      const reason = ended ? 'arrived' : car.mode.kind === 'stranded' ? 'stranded' : distance > FURTHEST ? 'distant' : car.waiting > STUCK && distance > 30 ? 'stuck' : undefined;
+      const reason = ended ? 'arrived' : car.mode.kind === 'stranded' ? 'stranded' : distance > FURTHEST || (requireGround && !this.ground.has(car.x, car.y)) ? 'distant' : car.waiting > STUCK && distance > 30 ? 'stuck' : undefined;
       if (!reason) continue;
       this.removed[reason]++;
       this.remove(car);
@@ -856,7 +861,7 @@ export class Traffic {
     const maxBuses = Math.min(2, Math.max(1, Math.floor(this.options.count / 10)));
     if (path.bus && this.busShapes.length && path.length - s > 25) {
       const busesNow = this.cars.reduce((n, c) => n + (c.isBus ? 1 : 0), 0);
-      if (busesNow < maxBuses && random() < 0.14) {
+      if (busesNow < maxBuses && random() < 0.35) {
         return this.busShapes[Math.floor(random() * this.busShapes.length)]!;
       }
     }
@@ -874,6 +879,7 @@ export class Traffic {
     if (!roads.length) return;
 
     const p: Point = { x: 0, y: 0, angle: 0, bend: 0 };
+    const requireGround = this.ground.has(this.player.x, this.player.y);
     let best: { path: Path; s: number; score: number } | undefined;
     const tries = Math.min(50, Math.max(20, roads.length * 2));
     for (let i = 0; i < tries; i++) {
@@ -897,8 +903,12 @@ export class Traffic {
       // Not where it would have to stop at once, nor among anybody coming the other way.
       if (path.crossings.some((c) => s > c.start - 35 && s < c.end + 2 && (s < c.start + 1 || c.end > path.length - 5 || this.taken(c)))) continue;
       path.at(s, p);
+      if (requireGround) {
+        const [c, sn] = [Math.cos(p.angle), Math.sin(p.angle)];
+        if (!this.ground.has(p.x, p.y) || !this.ground.has(p.x + 5 * c, p.y + 5 * sn) || !this.ground.has(p.x - 3 * c, p.y - 3 * sn)) continue;
+      }
       const distance = Math.hypot(p.x - this.player.x, p.y - this.player.y);
-      if (distance < (beginning ? 25 : NEAREST) || distance > FURTHEST - 40) continue;
+      if (distance < (beginning ? 25 : NEAREST) || distance > FURTHEST - 35) continue;
       if (this.cars.some((c) => Math.hypot(c.x - p.x, c.y - p.y) < 30)) continue;
       // Main roads carry noticeably more traffic than closes.
       const score = random() * path.weight ** 0.85 * (distance < 240 ? 1 : 0.25);

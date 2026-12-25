@@ -1,29 +1,21 @@
 import * as THREE from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { attribute, float, mix, step, uniform, uv, vec2, vec3 } from 'three/tsl';
+import { attribute, uv, vec2 } from 'three/tsl';
 import type { Quality } from '../quality';
 import { DETAIL_LAYER } from '../render/layers';
 import { type CarLook, type CarModels, type CarSize, type Lights, PLATES, wheelPlace } from '../world/cars';
 import type { Ground } from '../world/ground';
 import { DETAILED_TO } from '../world/parked';
-import { BUS_SHAPE, type CarShape, type TrafficCar } from './car';
+import { type CarShape, type TrafficCar } from './car';
 import type { Traffic } from './simulation';
 
 /** Kilograms for each cubic metre of a car's outline, which comes to about 1.2 t for a small car and 2.1 t for a van. */
 const DENSITY = 110;
 
 const VANS = new Set(['panel', 'courier']);
-
-const BUS_SIZE: CarSize = {
-  length: 7.0,
-  width: 2.16,
-  height: 2.75,
-  radius: 0.42,
-  rear: -1.6,
-  base: 4.1,
-  hub: 0.95,
-  seat: [2.5, 1.35],
-};
+/** Weyline Surrey green for the moving town buses. */
+const BUS_COLOUR: readonly [number, number, number] = [0.009, 0.072, 0.042];
+const BUS_MASS = 7400;
 
 /** The traffic's types of vehicle: ordinary cars and vans matching parked ones, plus a single-decker town bus. */
 export function trafficShapes(models: CarModels, parked: readonly CarLook[]): CarShape[] {
@@ -40,7 +32,16 @@ export function trafficShapes(models: CarModels, parked: readonly CarLook[]): Ca
       mass: length * width * height * DENSITY,
     };
   });
-  vehicles.push(BUS_SHAPE);
+  const bus = models.size('bus');
+  vehicles.push({
+    name: 'bus',
+    kind: 'bus',
+    front: bus.length / 2 - bus.rear,
+    back: bus.length / 2 + bus.rear,
+    half: bus.width / 2,
+    wheelbase: bus.base,
+    mass: BUS_MASS,
+  });
   return vehicles;
 }
 
@@ -61,6 +62,8 @@ class Appearance {
   /** On the ground under the car, facing the way it does. */
   readonly root = new THREE.Matrix4();
   readonly tilt = { pitch: 0, roll: 0, z: 0 };
+  /** The last height that was known, for cars going where the ground isn't loaded. */
+  private level = 0;
   detailed = false;
   distant = false;
   spin = 0;
@@ -69,7 +72,7 @@ class Appearance {
   private blink = 0;
   private settled = false;
 
-  constructor(like: CarLook, plate: number, readonly size: CarSize, readonly body: THREE.Group, readonly isBus = false) {
+  constructor(like: CarLook, plate: number, readonly size: CarSize, readonly body: THREE.Group) {
     this.look = { type: like.type, wheel: like.wheel, colour: like.colour, metallic: like.metallic, dirt: like.dirt * 0.8, plate, lights: this.lights };
     for (const mesh of body.children) mesh.userData.car = this.look;
   }
@@ -79,7 +82,7 @@ class Appearance {
     const { size, tilt, sway, lights } = this;
     const [c, s] = [Math.cos(car.heading), Math.sin(car.heading)];
     const known = car.onRoute ? car.path.height(car.s) : undefined;
-    const height = (along: number, across: number) => ground.height(car.x + along * c - across * s, car.y + along * s + across * c);
+    const height = (along: number, across: number) => ground.heightOr(car.x + along * c - across * s, car.y + along * s + across * c, this.level);
     const [rear, front, half] = [size.rear, size.rear + size.base, size.hub];
     const [rl, rr, fl, fr] = known === undefined ? [height(rear, half), height(rear, -half), height(front, half), height(front, -half)] : [known, known, known, known];
     const pitch = Math.atan2((fl + fr - rl - rr) / 2, size.base);
@@ -91,6 +94,7 @@ class Appearance {
     tilt.pitch += (pitch - tilt.pitch) * ease;
     tilt.roll += (roll - tilt.roll) * ease;
     tilt.z += (z - tilt.z) * ease;
+    this.level = z;
 
     const steps = Math.max(1, Math.ceil(dt * 60));
     for (let i = 0; i < steps; i++) {
@@ -131,81 +135,6 @@ const lowered = new THREE.Matrix4();
 const matrix = new THREE.Matrix4();
 const ONE = new THREE.Vector3(1, 1, 1);
 
-/** A compact Surrey town bus with livery, glazed windows, headlights, brake lights and indicators. */
-function makeBusFactory(): () => THREE.Group {
-  const paintBox = (w: number, h: number, d: number, x: number, y: number, z: number, rgb: readonly [number, number, number], lamp = 1) => {
-    const g = new THREE.BoxGeometry(w, h, d).translate(x, y, z);
-    const { count } = g.getAttribute('position');
-    const col = new Float32Array(count * 4);
-    for (let i = 0; i < count; i++) {
-      col[i * 4] = rgb[0];
-      col[i * 4 + 1] = rgb[1];
-      col[i * 4 + 2] = rgb[2];
-      col[i * 4 + 3] = lamp;
-    }
-    g.setAttribute('color', new THREE.BufferAttribute(col, 4));
-    return g;
-  };
-  const { length, width, height } = BUS_SIZE;
-  const green = [0.025, 0.14, 0.06] as const;
-  const cream = [0.68, 0.65, 0.56] as const;
-  const roof = [0.58, 0.58, 0.56] as const;
-  const trim = [0.04, 0.045, 0.05] as const;
-  const glass = [0.03, 0.05, 0.06] as const;
-  const dest = [0.85, 0.52, 0.05] as const;
-
-  const parts = [
-    // Lower green body skirt and bumpers.
-    paintBox(length - 0.12, 0.92, width, 0, 0.78, 0, green),
-    paintBox(length, 0.28, width + 0.02, 0, 0.42, 0, trim),
-    // Upper cream waist and roof.
-    paintBox(length - 0.16, 1.38, width - 0.06, 0, 1.92, 0, cream),
-    paintBox(length - 0.5, 0.16, width - 0.28, -0.05, height - 0.12, 0, roof),
-    // Side window band, windscreen, rear window, and LED route display.
-    paintBox(length - 0.85, 0.95, width - 0.02, -0.08, 1.92, 0, glass),
-    paintBox(0.08, 1.35, width - 0.22, length / 2 - 0.06, 1.72, 0, glass),
-    paintBox(0.08, 0.86, width - 0.34, -length / 2 + 0.06, 1.95, 0, glass),
-    paintBox(0.06, 0.24, 1.25, length / 2 - 0.04, 2.48, 0, dest),
-    // Headlights (running = 0.70), brake lights (0.85), and left/right indicators (0.55; -z is left, +z is right).
-    paintBox(0.08, 0.18, 0.32, length / 2 - 0.02, 0.72, -0.82, [0.95, 0.94, 0.9], 0.7),
-    paintBox(0.08, 0.18, 0.32, length / 2 - 0.02, 0.72, 0.82, [0.95, 0.94, 0.9], 0.7),
-    paintBox(0.08, 0.14, 0.18, length / 2 - 0.02, 0.72, -1.04, [0.9, 0.4, 0.02], 0.55),
-    paintBox(0.08, 0.14, 0.18, length / 2 - 0.02, 0.72, 1.04, [0.9, 0.4, 0.02], 0.55),
-    paintBox(0.08, 0.26, 0.22, -length / 2 + 0.02, 0.92, -0.88, [0.6, 0.02, 0.02], 0.85),
-    paintBox(0.08, 0.26, 0.22, -length / 2 + 0.02, 0.92, 0.88, [0.6, 0.02, 0.02], 0.85),
-    paintBox(0.08, 0.16, 0.2, -length / 2 + 0.02, 0.7, -0.88, [0.9, 0.4, 0.02], 0.55),
-    paintBox(0.08, 0.16, 0.2, -length / 2 + 0.02, 0.7, 0.88, [0.9, 0.4, 0.02], 0.55),
-  ];
-  const geometry = mergeGeometries(parts);
-  if (!geometry) throw new Error('Could not build bus geometry');
-
-  const own = (read: (car: CarLook) => number) => uniform(0).onObjectUpdate(({ object }) => {
-    const car = object?.userData.car as CarLook | undefined;
-    if (!car) throw new Error('A bus was drawn without appearance data');
-    return read(car);
-  });
-  const tint = attribute<'vec4'>('color', 'vec4');
-  const material = new THREE.MeshStandardNodeMaterial({ metalness: 0.12, roughness: 0.38 });
-  material.colorNode = tint.rgb;
-  const is = (mark: number) => step(tint.a.sub(mark).abs(), 0.04);
-  const side = attribute<'vec3'>('position', 'vec3').z;
-  const blinking = side.lessThan(0).select(own((c) => c.lights?.left ?? 0), own((c) => c.lights?.right ?? 0));
-  const amber = vec3(1, 0.26, 0.004).mul(2.8);
-  const brake = vec3(1, 0.006, 0.004).mul(own((c) => c.lights?.brake ?? 0).mul(2.6));
-  const front = vec3(1, 0.98, 0.94).mul(own((c) => c.lights?.running ?? 0).mul(2.4));
-  material.emissiveNode = brake.mul(is(0.85)).add(front.mul(is(0.7))).add(amber.mul(blinking).mul(is(0.55)));
-  material.roughnessNode = mix(float(0.36), float(0.06), step(tint.rgb.length(), 0.1));
-
-  return () => {
-    const group = new THREE.Group();
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    group.add(mesh);
-    return group;
-  };
-}
-
 /** A head and shoulders, with the origin at the top of the seat. */
 function driver(): THREE.BufferGeometry {
   const paint = (geometry: THREE.BufferGeometry, colour: readonly [number, number, number]) => {
@@ -244,6 +173,8 @@ function underside(count: number): THREE.InstancedMesh {
 
 /** Metres within which the shade under cars shows. */
 const SHADED_TO = 95;
+/** Parked cars use number plates below this index; moving traffic takes the rest. */
+const TRAFFIC_PLATES_FROM = 120;
 
 /** Draws the traffic. */
 export class Fleet {
@@ -252,8 +183,6 @@ export class Fleet {
   private readonly shade: THREE.InstancedMesh;
   private readonly drivers: THREE.InstancedMesh;
   private readonly wheels = new Map<string, THREE.InstancedMesh>();
-  private readonly busWheel: string;
-  private readonly makeBus: () => THREE.Group;
   /** Drawn as instances that every car shares, and listed afresh each frame, so that only those in use cost anything. */
   private readonly shared: readonly THREE.InstancedMesh[];
   private readonly most: number;
@@ -265,8 +194,7 @@ export class Fleet {
     // One spare while a car that has gone gives up its place.
     const most = quality.traffic + 1;
     this.most = most;
-    const taken = new Set(parked.map((p) => p.plate));
-    this.plates = Array.from({ length: PLATES }, (_, i) => i).filter((i) => !taken.has(i));
+    this.plates = Array.from({ length: PLATES - TRAFFIC_PLATES_FROM }, (_, i) => i + TRAFFIC_PLATES_FROM);
     if (this.plates.length < most) throw new Error('There are too few number plates left for the traffic');
     this.shade = underside(most);
     const clothes = new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.85 });
@@ -274,10 +202,8 @@ export class Fleet {
     this.drivers = new THREE.InstancedMesh(driver(), clothes, most);
     this.drivers.layers.set(DETAIL_LAYER);
     this.drivers.frustumCulled = false;
-    const designs = new Set(parked.map((p) => p.wheel));
+    const designs = new Set([...parked.map((p) => p.wheel), 'bus']);
     for (const design of designs) this.wheels.set(design, models.wheels(design, most * WHEELS));
-    this.busWheel = designs.has('van') ? 'van' : designs.has('steel') ? 'steel' : [...designs][0]!;
-    this.makeBus = makeBusFactory();
     this.shared = [this.shade, this.drivers, ...this.wheels.values()];
     for (const mesh of this.shared) {
       mesh.count = 0;
@@ -297,47 +223,36 @@ export class Fleet {
       // Hold on to the detailed version a little longer than it takes to earn it, so as not to flicker between the two.
       const range = DETAILED_TO * this.quality.detailRange;
       const detailed = distance < (appearance.detailed ? range * 1.08 : range);
-      if (appearance.isBus) {
-        // Buses aren't in parked.glb's crowd instancer; their mesh is lightweight enough to keep visible while in sight.
-        appearance.detailed = detailed;
-        appearance.body.visible = seen || detailed;
-        appearance.distant = false;
-      } else {
-        appearance.body.visible = appearance.detailed = detailed;
-        const distant = !detailed && seen;
-        if (distant) this.models.crowds.show(appearance.look, appearance.body.matrix);
-        else if (appearance.distant) this.models.crowds.hide(appearance.look);
-        appearance.distant = distant;
-      }
+      appearance.body.visible = appearance.detailed = detailed;
+      const distant = !detailed && seen;
+      if (distant) this.models.crowds.show(appearance.look, appearance.body.matrix);
+      else if (appearance.distant) this.models.crowds.hide(appearance.look);
+      appearance.distant = distant;
       this.trim(appearance, distance);
     }
     for (const mesh of this.shared) mesh.instanceMatrix.needsUpdate = true;
   }
 
   /** Wheels, driver and shade, which are instances shared by every car. */
-  private trim({ look, size, root, body, spin, steer, detailed, isBus }: Appearance, distance: number): void {
+  private trim({ look, size, root, body, spin, steer, detailed }: Appearance, distance: number): void {
     if (distance < SHADED_TO) this.shade.setMatrixAt(this.shade.count++, matrix.makeScale(size.length, 1, size.width).setPosition(0, 0.02, 0).premultiply(root));
-    if (!detailed && !isBus) return;
+    if (!detailed) return;
     const wheels = this.wheels.get(look.wheel)!;
     for (let i = 0; i < WHEELS; i++) wheels.setMatrixAt(wheels.count++, wheelPlace(size, i, steer, spin, matrix).premultiply(root));
-    if (detailed) this.drivers.setMatrixAt(this.drivers.count++, matrix.makeTranslation(size.seat[0] - 0.15, size.seat[1] + 0.05, 0.37).premultiply(body.matrix));
+    this.drivers.setMatrixAt(this.drivers.count++, matrix.makeTranslation(size.seat[0] - 0.15, size.seat[1] + 0.05, size.seat[2] ?? 0.37).premultiply(body.matrix));
   }
 
   private dress(car: TrafficCar): Appearance {
     const plate = this.plates.shift()!;
     if (this.shown.size >= this.most) throw new Error('More traffic than there is room to draw');
-    if (car.isBus) {
-      const like: CarLook = { type: 'bus', wheel: this.busWheel, colour: [0.025, 0.14, 0.06], metallic: false, dirt: 0.2, plate };
-      const body = this.spare.get('bus')?.pop() ?? this.makeBus();
-      body.matrixAutoUpdate = body.visible = false;
-      const appearance = new Appearance(like, plate, BUS_SIZE, body, true);
-      this.shown.set(car, appearance);
-      this.root.add(appearance.body);
-      return appearance;
-    }
-    const alike = this.parked.filter((p) => p.type === car.shape.name);
-    const like = alike[Math.floor(this.random() * alike.length)];
-    if (!like) throw new Error(`No parked car to copy for a "${car.shape.name}"`);
+    const like: CarLook = car.isBus
+      ? { type: 'bus', wheel: 'bus', colour: BUS_COLOUR, metallic: false, dirt: 0.18 + this.random() * 0.2, plate }
+      : (() => {
+          const alike = this.parked.filter((p) => p.type === car.shape.name);
+          const picked = alike[Math.floor(this.random() * alike.length)];
+          if (!picked) throw new Error(`No parked car to copy for a "${car.shape.name}"`);
+          return picked;
+        })();
     const body = this.spare.get(like.type)?.pop() ?? this.models.car(like, false);
     body.matrixAutoUpdate = body.visible = false;
     const appearance = new Appearance(like, plate, this.models.size(like.type), body);
@@ -351,7 +266,7 @@ export class Fleet {
     this.root.remove(appearance.body);
     const { type } = appearance.look;
     this.spare.set(type, [...(this.spare.get(type) ?? []), appearance.body]);
-    if (!appearance.isBus) this.models.crowds.hide(appearance.look);
+    this.models.crowds.hide(appearance.look);
     this.plates.push(appearance.look.plate);
   }
 }

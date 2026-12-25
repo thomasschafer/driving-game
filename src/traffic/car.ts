@@ -14,15 +14,15 @@ export interface CarShape {
   readonly mass: number;
 }
 
-/** Compact UK single-decker town midi-bus (Optare Solo M710 proportions), driven on bus-safe main roads. */
+/** Modern UK single-decker town midibus (7.6 m x 2.2 m, 3.9 m wheelbase), driven on bus-safe main roads. */
 export const BUS_SHAPE: CarShape = {
   name: 'bus',
   kind: 'bus',
-  front: 5.1,
+  front: 5.7,
   back: 1.9,
-  half: 1.08,
-  wheelbase: 4.1,
-  mass: 7200,
+  half: 1.1,
+  wheelbase: 3.9,
+  mass: 7400,
 };
 
 /** A sideways move away from the lane: a quintic in the share of the way from `from` to `to`, both on the car's own odometer. */

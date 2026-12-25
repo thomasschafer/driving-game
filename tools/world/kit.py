@@ -1,10 +1,18 @@
 """Batched geometry building. Coordinates are world metres (x east, y north, z up); UVs are in metres unless a caller says otherwise."""
+import json
+from contextlib import contextmanager
+from pathlib import Path
+
 import numpy as np
 import mapbox_earcut as earcut
 from shapely.geometry import Polygon
 
-# The world is drawn in square blocks this many metres across.
-BLOCK = 96.0
+# The world is drawn in square blocks this many metres across, four to a tile.
+BLOCK = 128.0
+
+
+# How big a piece of the world each repeating texture covers, in metres.
+SIZES = {name: np.array(entry["size"], "f4") for name, entry in json.loads((Path(__file__).resolve().parents[2] / "public" / "assets" / "textures" / "textures.json").read_text()).items()}
 
 
 def block_of(points):
@@ -12,21 +20,59 @@ def block_of(points):
     return np.floor(np.asarray(points)[..., :2] / BLOCK).astype(int)
 
 
-class Batch:
-    """Collects quads and triangles per material."""
+def across(a, b):
+    """The cross product of two vectors, many times quicker than numpy's for one pair."""
+    (ax, ay, az), (bx, by, bz) = a.tolist(), b.tolist()
+    return np.array([ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx])
 
-    def __init__(self):
-        self.data = {}
+
+class Batch:
+    """
+    Collects quads and triangles per material. With a tile, everything around it is built as well, for the light and the walls
+    that show, but kept apart in `around`: a piece belongs to the tile that its middle is in, unless `owned` says otherwise.
+    """
+
+    def __init__(self, tile=None):
+        self.data, self.around, self.bounds, self.owned = {}, {}, tile.bounds if tile is not None else None, None
+
+    def holds(self, x, y):
+        if self.bounds is None:
+            return True
+        x0, y0, x1, y1 = self.bounds
+        return x0 <= x < x1 and y0 <= y < y1
+
+    def near(self, point, margin=8.0):
+        """Whether something at a point could be in the tile. Small things further off than this needn't be built at all."""
+        if self.bounds is None:
+            return True
+        x0, y0, x1, y1 = self.bounds
+        return x0 - margin <= point[0] < x1 + margin and y0 - margin <= point[1] < y1 + margin
+
+    @contextmanager
+    def whole(self, point):
+        """Keep everything added meanwhile together, in the tile that holds a point."""
+        before, self.owned = self.owned, self.holds(*point[:2])
+        try:
+            yield self.owned
+        finally:
+            self.owned = before
 
     def add(self, material, position, normal, uv, index, tint=(1, 1, 1), extra=1.0):
-        n = len(position)
+        n, position = len(position), np.asarray(position, "f8")
+        if not n:
+            return
+        mine = self.owned if self.owned is not None else self.bounds is None or self.holds(*((position[:, :2].min(0) + position[:, :2].max(0)) / 2).tolist())
+        uv = np.asarray(uv, "f8")
+        if material in SIZES:
+            # Whole pictures make no difference to what's seen, and small numbers take less room in the file.
+            uv = uv - np.floor(uv.min(0) / SIZES[material]) * SIZES[material]
         colour = np.empty((n, 4), "f4")
         colour[:, :3], colour[:, 3] = tint, extra
-        self.data.setdefault(material, []).append((np.asarray(position, "f8"), np.asarray(normal, "f4"), np.asarray(uv, "f4"), colour, np.asarray(index, "i8")))
+        (self.data if mine else self.around).setdefault(material, []).append((position, np.asarray(normal, "f4"), np.asarray(uv, "f4"), colour, np.asarray(index, "i8")))
 
-    def parts(self):
+    def parts(self, data=None):
         out = {}
-        for material, items in self.data.items():
+        for material, items in (self.data if data is None else data).items():
             base, index = 0, []
             for p, *_, t in items:
                 index.append(t + base)
@@ -66,17 +112,17 @@ class Frame:
         """Four (u, v, w) corners, anticlockwise seen from the front."""
         c = np.asarray(corners, float)
         p = self.at(c[:, 0], c[:, 1], c[:, 2])
-        n = np.cross(p[1] - p[0], p[3] - p[0])
-        size = np.linalg.norm(n)
+        n = across(p[1] - p[0], p[3] - p[0])
+        size = np.sqrt(n @ n)
         if size < 1e-10:
-            n = np.cross(p[2] - p[1], p[3] - p[1])
-            size = max(np.linalg.norm(n), 1e-10)
+            n = across(p[2] - p[1], p[3] - p[1])
+            size = max(np.sqrt(n @ n), 1e-10)
         n = n / size
         if uv is None:
             # Project on to the axes that best face the quad, so textures keep their scale.
             a, b = p[1] - p[0], p[3] - p[0]
-            a = a / max(np.linalg.norm(a), 1e-9)
-            b = np.cross(n, a)
+            a = a / max(np.sqrt(a @ a), 1e-9)
+            b = across(n, a)
             uv = np.stack([(p - self.o) @ a + c[0, 0] * (abs(a @ self.u) > .5), (p - self.o) @ b + c[0, 1] * 0], 1)
         self.batch.add(material, p, np.repeat(n[None], 4, 0), uv, [[0, 1, 2], [0, 2, 3]], tint, extra)
 

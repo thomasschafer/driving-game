@@ -11,26 +11,8 @@ import { type Player, Traffic } from './simulation';
 const point = (): Point => ({ x: 0, y: 0, angle: 0, bend: 0 });
 const DT = 1 / 30;
 
-/** Distance from (x, y) to the closest segment of the 4 km loop that ground.json / kerb.png cover. */
-function distanceToLoop(x: number, y: number): number {
-  let best = Infinity;
-  for (const route of Object.values(meta.routes)) {
-    for (let i = 1; i < route.length; i++) {
-      const [ax, ay] = route[i - 1]!;
-      const [bx, by] = route[i]!;
-      const [wx, wy] = [bx - ax, by - ay];
-      const t = Math.max(0, Math.min(1, ((x - ax) * wx + (y - ay) * wy) / Math.max(wx * wx + wy * wy, 1e-9)));
-      const d = Math.hypot(x - ax - t * wx, y - ay - t * wy);
-      if (d < best) best = d;
-    }
-  }
-  return best;
-}
-
-/** True inside the real built interior of ground.json / kerb.png (clear of its 230 m cutoff cap and 4 outer perimeter walls). */
-function withinBuiltLoop(x: number, y: number): boolean {
-  const insideBox = x > meta.x0 + 8 && y > meta.y0 + 8 && x < meta.x0 + (meta.cols - 5) * meta.cell && y < meta.y0 + (meta.rows - 5) * meta.cell;
-  return insideBox && distanceToLoop(x, y) < 216;
+function hasGround(x: number, y: number, pad: number): boolean {
+  return [-pad, pad].every((dx) => [-pad, pad].every((dy) => ground.has(x + dx, y + dy)));
 }
 
 function expectSafe(found: Findings): void {
@@ -52,11 +34,9 @@ describe('the lanes', () => {
       roads.path(path).at(s, p);
       const [c, n] = [Math.cos(p.angle), Math.sin(p.angle)];
       const box = { x: p.x + 1.42 * c, y: p.y + 1.42 * n, heading: p.angle, ...wide };
-      if (!withinBuiltLoop(box.x, box.y)) continue;
-      for (const [x1, y1, x2, y2] of ground.wallsNear(box.x, box.y)) {
-        if (Math.hypot(x2 - x1, y2 - y1) > 400) continue;
-        if (crosses(box, x1, y1, x2, y2)) wrong.push(`path ${path} hits something at ${s} m (${box.x.toFixed(1)}, ${box.y.toFixed(1)})`);
-      }
+      // Traffic comes and goes beyond the edge of the world (outer tile walls sit 2 m inside the tile edge).
+      if (!hasGround(box.x, box.y, 5)) continue;
+      for (const [x1, y1, x2, y2] of ground.wallsNear(box.x, box.y)) if (crosses(box, x1, y1, x2, y2)) wrong.push(`path ${path} hits something at ${s} m (${box.x.toFixed(1)}, ${box.y.toFixed(1)})`);
       for (const along of [-1, 1]) for (const across of [-1, 1]) {
         const [a, b] = [along * wide.halfLength, across * (wide.halfWidth - 0.4)];
         if (ground.paved(box.x + a * c - b * n, box.y + a * n + b * c)) wrong.push(`path ${path} is on the pavement at ${s} m (${box.x.toFixed(1)}, ${box.y.toFixed(1)})`);
@@ -78,9 +58,8 @@ describe('the lanes', () => {
         path.at(s, p);
         const [c, n] = [Math.cos(p.angle), Math.sin(p.angle)];
         const box = { x: p.x + ahead * c, y: p.y + ahead * n, heading: p.angle, halfLength, halfWidth: BUS_SHAPE.half };
-        if (!withinBuiltLoop(box.x, box.y)) continue;
+        if (!hasGround(box.x, box.y, 6)) continue;
         for (const [x1, y1, x2, y2] of ground.wallsNear(box.x, box.y)) {
-          if (Math.hypot(x2 - x1, y2 - y1) > 400) continue;
           if (crosses(box, x1, y1, x2, y2)) wrong.push(`bus path ${path.id} hits something at ${s} m (${box.x.toFixed(1)}, ${box.y.toFixed(1)})`);
         }
         for (const along of [-1, 1]) for (const across of [-1, 1]) {
@@ -308,12 +287,12 @@ describe('traffic', () => {
     const { x, y, angle } = roads.path(path).at(s, point());
     return { x: x - left * Math.sin(angle), y: y + left * Math.cos(angle), heading: facing > 0 ? angle : angle + Math.PI, halfLength: 2.52, halfWidth: 0.98, vx: 0, vy: 0 };
   };
-  const insideLoop = (p: (typeof roads.paths)[number]) => {
+  const insideLoaded = (p: (typeof roads.paths)[number]) => {
     const mid = p.at(p.length / 2, point());
-    return withinBuiltLoop(mid.x, mid.y);
+    return hasGround(mid.x, mid.y, 12);
   };
-  const wideRoad = roads.paths.find((p) => p.kind === 'road' && !p.town && p.length > 180 && insideLoop(p) && p.crossings.every((c) => c.start > p.length - 30) && p.leadsOff === undefined)!;
-  const narrow = roads.paths.filter((p) => p.kind === 'road' && p.leadsOff === undefined && insideLoop(p)).flatMap((p) => p.crossings.map((c) => ({ path: p, c }))).find(({ path, c }) => c.start > 35 && c.end - c.start > 55 && c.end < path.length)!;
+  const wideRoad = roads.paths.find((p) => p.kind === 'road' && !p.town && p.length > 180 && insideLoaded(p) && p.crossings.every((c) => c.start > p.length - 30) && p.leadsOff === undefined)!;
+  const narrow = roads.paths.filter((p) => p.kind === 'road' && p.leadsOff === undefined && insideLoaded(p)).flatMap((p) => p.crossings.map((c) => ({ path: p, c }))).find(({ path, c }) => c.start > 35 && c.end - c.start > 55 && c.end < path.length)!;
 
   it('stops behind a car in the road, and goes round it when there is room', () => {
     const player = parked(wideRoad.id, 110);
@@ -371,7 +350,7 @@ describe('traffic', () => {
     const traffic = new Traffic(roads, ground, { count: 1, shapes: carShapes, random: seeded(9) }, start);
     let car = traffic.cars[0]!;
     // Ensure the car is well inside the built ground with room behind it for the player's run-up.
-    for (let tries = 0; tries < 20 && (car.s < 12 || !withinBuiltLoop(car.x, car.y)); tries++) {
+    for (let tries = 0; tries < 20 && (car.s < 12 || !hasGround(car.x, car.y, 12)); tries++) {
       traffic.reset(start);
       car = traffic.cars[0]!;
     }
