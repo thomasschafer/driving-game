@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
-import { attribute, cameraPosition, float, fract, mix, mx_noise_float, positionGeometry, positionLocal, positionWorld, screenCoordinate, sin, step, texture, time, uv, vec2, vec3 } from 'three/tsl';
-import { dequantised, leafNormal } from '../render/geometry';
+import { attribute, cameraPosition, cameraViewMatrix, cos, float, Fn, fract, mix, mx_noise_float, normalGeometry, positionGeometry, positionPrevious, positionViewDirection, positionWorld, screenCoordinate, sin, step, texture, time, uv, varying, vec2, vec3 } from 'three/tsl';
+import { dequantised } from '../render/geometry';
 import type { Assets } from '../assets';
 import type { Quality } from '../quality';
 
@@ -24,6 +24,12 @@ const SLACK = 6;
 const BLEND = 14;
 /** Sizes of the blocks that simple trees are culled in, near the route and beyond it. */
 const [NEAR_BLOCK, FAR_BLOCK] = [240, 400];
+/** Alpha-test cut-off, matched by the coverage-preserving mipmap builder so distant crowns keep the same density. */
+const ALPHA_TEST = 0.44;
+/** Cells across each axis of leaves.webp (4 x 4 grid of power-of-two tiles). */
+const ATLAS_GRID = 4;
+/** Sun direction matching src/render/sky.ts, for backlit leaf translucency. */
+const SUN_DIR = vec3(0.41, 0.74, 0.53);
 
 /**
  * 1 or 0 for each pixel, with fewer 1s the closer a leaf is to the camera and none within CLEAR metres, so that a crown the
@@ -38,45 +44,315 @@ export interface Trees {
   update(camera: THREE.Camera): void;
 }
 
+/**
+ * Build explicit mipmaps for the leaf atlas, scaling each cell's alpha at every mip level so the share of pixels passing
+ * ALPHA_TEST matches mip 0. Prevents distant canopies from thinning out or swelling into solid blobs.
+ */
+function coverageMipmaps(source: THREE.Texture, anisotropy: number): THREE.DataTexture {
+  const bitmap = source.image as ImageBitmap;
+  const size = bitmap.width;
+  if (size !== bitmap.height || (size & (size - 1)) !== 0 || size < ATLAS_GRID * 4) {
+    throw new Error(`leaves.webp must be a square power-of-two texture (got ${bitmap.width}x${bitmap.height})`);
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  if (!context) throw new Error('Could not get a 2D canvas to build leaf mipmaps');
+  context.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  source.dispose();
+
+  const mip0 = new Uint8Array(context.getImageData(0, 0, size, size).data);
+  const threshold = Math.round(ALPHA_TEST * 255);
+  const baseCell = size / ATLAS_GRID;
+  const targetCoverage = new Float32Array(ATLAS_GRID * ATLAS_GRID);
+  for (let cy = 0; cy < ATLAS_GRID; cy++) {
+    for (let cx = 0; cx < ATLAS_GRID; cx++) {
+      let covered = 0;
+      const y0 = cy * baseCell;
+      const x0 = cx * baseCell;
+      for (let y = y0; y < y0 + baseCell; y++) {
+        for (let x = x0; x < x0 + baseCell; x++) {
+          if (mip0[(y * size + x) * 4 + 3]! >= threshold) covered++;
+        }
+      }
+      targetCoverage[cy * ATLAS_GRID + cx] = covered / (baseCell * baseCell);
+    }
+  }
+
+  const mipmaps: { data: Uint8Array; width: number; height: number }[] = [{ data: mip0, width: size, height: size }];
+  let prev = mip0;
+  let prevSize = size;
+  while (prevSize > 1) {
+    const nextSize = prevSize >> 1;
+    const next = new Uint8Array(nextSize * nextSize * 4);
+    for (let y = 0; y < nextSize; y++) {
+      for (let x = 0; x < nextSize; x++) {
+        let r = 0;
+        let g = 0;
+        let b = 0;
+        let aSum = 0;
+        let wSum = 0;
+        for (let oy = 0; oy < 2; oy++) {
+          for (let ox = 0; ox < 2; ox++) {
+            const p = ((y * 2 + oy) * prevSize + (x * 2 + ox)) * 4;
+            const a = prev[p + 3]!;
+            const w = a > 0 ? a : 1;
+            r += prev[p]! * w;
+            g += prev[p + 1]! * w;
+            b += prev[p + 2]! * w;
+            wSum += w;
+            aSum += a;
+          }
+        }
+        const q = (y * nextSize + x) * 4;
+        next[q] = Math.round(r / wSum);
+        next[q + 1] = Math.round(g / wSum);
+        next[q + 2] = Math.round(b / wSum);
+        next[q + 3] = Math.round(aSum * 0.25);
+      }
+    }
+
+    // Preserve per-cell alpha-test coverage while each cell still has at least 2 x 2 texels.
+    const cellSize = nextSize / ATLAS_GRID;
+    if (cellSize >= 2) {
+      for (let cy = 0; cy < ATLAS_GRID; cy++) {
+        for (let cx = 0; cx < ATLAS_GRID; cx++) {
+          const target = targetCoverage[cy * ATLAS_GRID + cx]!;
+          if (target <= 0) continue;
+          const y0 = cy * cellSize;
+          const x0 = cx * cellSize;
+          const total = cellSize * cellSize;
+          let lo = 0.6;
+          let hi = 2.4;
+          for (let stepIdx = 0; stepIdx < 12; stepIdx++) {
+            const mid = (lo + hi) * 0.5;
+            let covered = 0;
+            for (let y = y0; y < y0 + cellSize; y++) {
+              for (let x = x0; x < x0 + cellSize; x++) {
+                const a = next[(y * nextSize + x) * 4 + 3]!;
+                if (a >= 14 && a * mid >= threshold) covered++;
+              }
+            }
+            if (covered / total < target) lo = mid;
+            else hi = mid;
+          }
+          const scale = (lo + hi) * 0.5;
+          for (let y = y0; y < y0 + cellSize; y++) {
+            for (let x = x0; x < x0 + cellSize; x++) {
+              const idx = (y * nextSize + x) * 4 + 3;
+              const a = next[idx]!;
+              next[idx] = a < 14 ? 0 : Math.min(255, Math.round(a * scale));
+            }
+          }
+        }
+      }
+    }
+
+    mipmaps.push({ data: next, width: nextSize, height: nextSize });
+    prev = next;
+    prevSize = nextSize;
+  }
+
+  const map = new THREE.DataTexture(mip0, size, size, THREE.RGBAFormat);
+  map.mipmaps = mipmaps as unknown as THREE.Texture['mipmaps'];
+  map.generateMipmaps = false;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.magFilter = THREE.LinearFilter;
+  map.anisotropy = anisotropy;
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.flipY = false;
+  map.needsUpdate = true;
+  return map;
+}
+
+/**
+ * Pack base + extra shape variants (same vertex/index topology) into a single InterleavedBuffer so every tree stays well
+ * within WebGPU's 8-vertex-buffer limit while drawing multiple crown shapes in one InstancedMesh.
+ */
+function packVariants(base: THREE.BufferGeometry, extras: readonly THREE.BufferGeometry[], label: string): THREE.BufferGeometry {
+  const baseIdx = base.index;
+  const basePos = base.getAttribute('position');
+  const baseNrm = base.getAttribute('normal');
+  const baseUv = base.getAttribute('uv');
+  const baseCol = base.getAttribute('color');
+  const count = basePos?.count ?? 0;
+  if (!baseIdx || !basePos || !baseNrm || !baseUv || !baseCol || count === 0) throw new Error(`${label} base geometry is incomplete`);
+  const extraAttrs = extras.map((extra, i) => {
+    const extraIdx = extra.index;
+    const pos = extra.getAttribute('position');
+    const nrm = extra.getAttribute('normal');
+    const col = extra.getAttribute('color');
+    if (!extraIdx || !pos || !nrm || !col) throw new Error(`${label} variant ${i + 1} is missing attributes`);
+    if (pos.count !== count || extraIdx.count !== baseIdx.count) {
+      throw new Error(`${label} variant ${i + 1} topology mismatch: ${pos.count}/${extraIdx.count} vs ${count}/${baseIdx.count}`);
+    }
+    return { pos, nrm, col };
+  });
+
+  // Base: position(3) + normal(3) + uv(2) + color(4) = 12 floats; each extra variant: posOpen(4) + normal(3) = 7 floats.
+  const stride = 12 + extraAttrs.length * 7;
+  const data = new Float32Array(count * stride);
+  for (let v = 0; v < count; v++) {
+    let o = v * stride;
+    data[o++] = basePos.getX(v);
+    data[o++] = basePos.getY(v);
+    data[o++] = basePos.getZ(v);
+    data[o++] = baseNrm.getX(v);
+    data[o++] = baseNrm.getY(v);
+    data[o++] = baseNrm.getZ(v);
+    data[o++] = baseUv.getX(v);
+    data[o++] = baseUv.getY(v);
+    data[o++] = baseCol.getX(v);
+    data[o++] = baseCol.getY(v);
+    data[o++] = baseCol.getZ(v);
+    data[o++] = baseCol.getW(v);
+    for (const e of extraAttrs) {
+      data[o++] = e.pos.getX(v);
+      data[o++] = e.pos.getY(v);
+      data[o++] = e.pos.getZ(v);
+      data[o++] = e.col.getZ(v);
+      data[o++] = e.nrm.getX(v);
+      data[o++] = e.nrm.getY(v);
+      data[o++] = e.nrm.getZ(v);
+    }
+  }
+  const buffer = new THREE.InterleavedBuffer(data, stride);
+  const packed = new THREE.BufferGeometry();
+  packed.setIndex(baseIdx);
+  packed.setAttribute('position', new THREE.InterleavedBufferAttribute(buffer, 3, 0));
+  packed.setAttribute('normal', new THREE.InterleavedBufferAttribute(buffer, 3, 3));
+  packed.setAttribute('uv', new THREE.InterleavedBufferAttribute(buffer, 2, 6));
+  packed.setAttribute('color', new THREE.InterleavedBufferAttribute(buffer, 4, 8));
+  extraAttrs.forEach((_, i) => {
+    const n = i + 1;
+    const baseOff = 12 + i * 7;
+    packed.setAttribute(`pose${n}`, new THREE.InterleavedBufferAttribute(buffer, 4, baseOff));
+    packed.setAttribute(`norm${n}`, new THREE.InterleavedBufferAttribute(buffer, 3, baseOff + 4));
+  });
+  return packed;
+}
+
+/** Deterministic crown shape variant (0 or 1) for a tree's position; far_lime adds 2 for oaks so they use oak shape & leaves. */
+function variantOf(kind: Kind, [x, y]: Placement, farShared: boolean): number {
+  const shape = kind === 'lime' || kind === 'oak' ? (Math.floor(Math.abs(x * 1.37 + y * 2.13)) & 1) : 0;
+  return farShared && kind === 'oak' ? 2 + shape : shape;
+}
+
 /** Every tree the LIDAR found: detailed ones near the route, simple ones beyond. */
 export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees> {
-  const [{ scene }, places, leafMap, barkMap] = await Promise.all([
+  const [{ scene }, places, rawLeafMap, barkMap] = await Promise.all([
     assets.model('trees.glb'),
     assets.json<{ near: Plan; far: Plan }>('trees.json'),
     assets.texture('textures/leaves', true),
     assets.texture('textures/bark_c', true),
   ]);
   barkMap.wrapS = barkMap.wrapT = THREE.RepeatWrapping;
-  leafMap.anisotropy = 4;
+  barkMap.anisotropy = quality.anisotropy;
+  const leafMap = coverageMipmaps(rawLeafMap, quality.anisotropy);
 
-  // Bark and leaves in one material, told apart by vertex colour, so that a whole tree is one draw.
-  const material = new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide, alphaTest: 0.4 });
-  const paint = attribute<'vec4'>('color', 'vec4');
-  const isBark = paint.r;
-  const openness = paint.b;
-  const leaf = texture(leafMap, uv());
-  const rough = texture(barkMap, uv().mul(vec2(2, 9))).rgb.mul(0.8);
-  // Birches peel to white, with dark bands across and a dark foot.
-  const bands = mx_noise_float(vec3(positionWorld.x.mul(2), positionWorld.y.mul(9), positionWorld.z.mul(2))).smoothstep(0.12, 0.4);
-  const papery = mix(vec3(0.60, 0.58, 0.53), vec3(0.06, 0.055, 0.05), bands.max(positionGeometry.y.smoothstep(0.02, 0.09).oneMinus().mul(0.8)));
-  const trunk = mix(rough, papery, paint.g);
-  // Lighter towards the outside of the crown, with light glowing through towards the sun.
-  const depth = openness.mul(0.85).add(0.3);
-  const green = leaf.rgb.mul(depth);
-  material.colorNode = mix(green, trunk, isBark);
-  // Leaves shade each other from most of the sky.
-  material.aoNode = mix(openness.mul(0.45).add(0.28), float(0.6), isBark);
-  // A detailed tree has its share of the pixels here, from 0 to 1. A simple one has 2 more than the share that it leaves to the other.
-  const share = attribute<'float'>('share', 'float');
-  const shown = mix(step(speckle.add(0.001), share), step(share.sub(2), speckle), step(1.5, share));
-  material.opacityNode = mix(leaf.a.mul(clearOfCamera), 1, isBark).mul(shown);
-  // Leaves are lit as part of the whole crown, whichever way each card faces.
-  material.normalNode = leafNormal;
-  material.roughnessNode = mix(float(0.75), float(0.95), isBark);
-  const facing = positionWorld.sub(cameraPosition).normalize().dot(vec3(0.41, 0.74, 0.53)).max(0);
-  material.emissiveNode = green.mul(facing.pow(2).mul(0.35).add(0.03)).mul(isBark.oneMinus());
-  const sway = sin(time.mul(1.3).add(positionGeometry.x.mul(9)).add(positionGeometry.z.mul(7))).mul(0.004).mul(positionGeometry.y).mul(isBark.oneMinus());
-  material.positionNode = positionLocal.add(vec3(sway, 0, sway.mul(0.6)));
+  /** Build the shared bark + leaf material for 1, 2, or 4 crown-shape variants per draw call. */
+  const makeMaterial = (variants: 1 | 2 | 4): THREE.MeshStandardNodeMaterial => {
+    const material = new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide, alphaTest: ALPHA_TEST });
+    const paint = attribute<'vec4'>('color', 'vec4');
+    const isBark = paint.r;
+    const instPos = attribute<'vec4'>('instPos', 'vec4'); // (x, y, z, yaw)
+    const instMeta = attribute<'vec4'>('instMeta', 'vec4'); // (scaleXZ, scaleY, share, variant)
+    const scaleXZ = instMeta.x;
+    const scaleY = instMeta.y;
+    const share = instMeta.z;
+    const variant = instMeta.w;
+    let localPos: THREE.Node<'vec3'> = positionGeometry;
+    let localNorm: THREE.Node<'vec3'> = normalGeometry;
+    let openness: THREE.Node<'float'> = paint.b;
+    let leafUv: THREE.Node<'vec2'> = uv();
+
+    if (variants === 2) {
+      const v1 = step(0.5, variant);
+      const pose1 = attribute<'vec4'>('pose1', 'vec4');
+      localPos = mix(positionGeometry, pose1.xyz, v1);
+      localNorm = mix(normalGeometry, attribute<'vec3'>('norm1', 'vec3'), v1).normalize();
+      openness = mix(paint.b, pose1.w, v1);
+    } else if (variants === 4) {
+      const w1 = step(0.5, variant).mul(step(variant, 1.5));
+      const w2 = step(1.5, variant).mul(step(variant, 2.5));
+      const w3 = step(2.5, variant);
+      const w0 = float(1).sub(w1).sub(w2).sub(w3);
+      const pose1 = attribute<'vec4'>('pose1', 'vec4');
+      const pose2 = attribute<'vec4'>('pose2', 'vec4');
+      const pose3 = attribute<'vec4'>('pose3', 'vec4');
+      localPos = positionGeometry.mul(w0).add(pose1.xyz.mul(w1)).add(pose2.xyz.mul(w2)).add(pose3.xyz.mul(w3));
+      localNorm = normalGeometry.mul(w0)
+        .add(attribute<'vec3'>('norm1', 'vec3').mul(w1))
+        .add(attribute<'vec3'>('norm2', 'vec3').mul(w2))
+        .add(attribute<'vec3'>('norm3', 'vec3').mul(w3))
+        .normalize();
+      openness = paint.b.mul(w0).add(pose1.w.mul(w1)).add(pose2.w.mul(w2)).add(pose3.w.mul(w3));
+      // Oak cells lie one row below lime cells in the 4 x 4 atlas (v offset -0.25).
+      leafUv = uv().sub(vec2(0, step(1.5, variant).mul(0.25)));
+    }
+
+    const cy = cos(instPos.w);
+    const sy = sin(instPos.w);
+    const rotateY = (v: THREE.Node<'vec3'>) => vec3(v.x.mul(cy).add(v.z.mul(sy)), v.y, v.z.mul(cy).sub(v.x.mul(sy)));
+    const scaledPos = vec3(localPos.x.mul(scaleXZ), localPos.y.mul(scaleY), localPos.z.mul(scaleXZ));
+    const sway = sin(time.mul(1.3).add(instPos.x.mul(0.25)).add(localPos.x.mul(9)).add(localPos.z.mul(7)))
+      .mul(0.0045).mul(scaleY).mul(localPos.y).mul(openness.mul(0.55).add(0.45)).mul(isBark.oneMinus());
+    const worldPos = rotateY(scaledPos).add(instPos.xyz).add(vec3(sway, 0, sway.mul(0.6)));
+    // Transform normal by inverse scale and instance yaw so non-uniform tree widths light accurately.
+    const invNorm = vec3(localNorm.x.div(scaleXZ.max(0.01)), localNorm.y.div(scaleY.max(0.01)), localNorm.z.div(scaleXZ.max(0.01))).normalize();
+    const vWorldNorm = varying(rotateY(invNorm), 'vTreeWorldNorm');
+    const vLocalY = varying(localPos.y, 'vTreeLocalY');
+    const vOpenness = varying(openness, 'vTreeOpenness');
+    const vLeafUv = varying(leafUv, 'vTreeLeafUv');
+
+    const leaf = texture(leafMap, vLeafUv);
+    // Dark furrowed bark, slightly mossy/weathered near the ground and deeper under the canopy.
+    const footDark = vLocalY.smoothstep(0.0, 0.14).mul(0.25).add(0.75);
+    const rough = texture(barkMap, uv().mul(vec2(2, 9))).rgb.mul(0.76).mul(footDark);
+    // Birches peel to silvery white, with dark horizontal lenticel bands and a dark fissured foot.
+    const bands = mx_noise_float(vec3(positionWorld.x.mul(2), positionWorld.y.mul(9), positionWorld.z.mul(2))).smoothstep(0.12, 0.42);
+    const papery = mix(vec3(0.62, 0.60, 0.55), vec3(0.06, 0.055, 0.05), bands.max(vLocalY.smoothstep(0.02, 0.11).oneMinus().mul(0.85)));
+    const trunk = mix(rough, papery, paint.g);
+
+    // A detailed tree has its share of the pixels here, from 0 to 1. A simple one has 2 more than the share that it leaves to the other.
+    const isSimple = step(1.5, share);
+    const shown = mix(step(speckle.add(0.001), share), step(share.sub(2), speckle), isSimple);
+
+    // Sunlit outside, deeply shadowed interior cavities; slight warm tint on outer sunlit tips and world-space dapple.
+    const worldN = vWorldNorm.normalize();
+    const sunDot = worldN.dot(SUN_DIR);
+    // Simple (far) trees have far fewer cards and no shadow maps beyond 140 m, so apply analytic self-shadowing to match near brightness.
+    const farSelfShade = mix(float(0.58), float(0.88), sunDot.smoothstep(-0.35, 0.58).mul(vOpenness.smoothstep(0.08, 0.88)));
+    const selfShade = mix(float(1.0), farSelfShade, isSimple);
+    const dapple = mx_noise_float(positionWorld.mul(1.8)).mul(0.08).add(1.0);
+    const depth = vOpenness.pow(1.15).mul(0.76).add(0.26).mul(selfShade).mul(dapple);
+    const outerWarm = mix(vec3(0.90, 0.96, 1.02), vec3(1.05, 1.02, 0.90), vOpenness);
+    const green = leaf.rgb.mul(depth).mul(outerWarm);
+    material.colorNode = mix(green, trunk, isBark);
+    material.aoNode = mix(vOpenness.pow(1.10).mul(0.68).add(0.22).mul(selfShade), vOpenness.mul(0.70).add(0.26), isBark);
+    material.opacityNode = mix(leaf.a.mul(clearOfCamera), 1, isBark).mul(shown);
+
+    // Leaves are lit as part of their crown lobes while guarded against grazing sky-mirror glints.
+    const viewN = worldN.transformDirection(cameraViewMatrix).normalize();
+    material.normalNode = viewN.add(positionViewDirection.mul(viewN.dot(positionViewDirection).oneMinus().mul(0.46))).normalize();
+    material.roughnessNode = mix(float(0.88), float(0.95), isBark);
+
+    // Warm chlorophyll-filtered translucency where thin sunlit leaves lie between the camera and the sun, kept below HDR white-out.
+    const backlit = positionWorld.sub(cameraPosition).normalize().dot(SUN_DIR).max(0).pow(3.5);
+    const thin = vOpenness.smoothstep(0.15, 0.88);
+    const backStrength = mix(float(0.28), float(0.14), isSimple);
+    material.emissiveNode = green.mul(vec3(0.95, 1.15, 0.25)).mul(backlit.mul(backStrength).mul(thin)).mul(isBark.oneMinus());
+
+    material.positionNode = Fn(() => {
+      positionPrevious.assign(worldPos);
+      return worldPos;
+    })();
+    material.castShadowPositionNode = worldPos;
+    return material;
+  };
+
+  const materials = { 1: makeMaterial(1), 2: makeMaterial(2), 4: makeMaterial(4) };
 
   scene.updateMatrixWorld(true);
   const model = (name: string) => {
@@ -86,35 +362,55 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
   };
   const kinds = Object.keys(KINDS) as Kind[];
   const nearModels = new Map(kinds.map((kind) => [kind, model(`near_${kind}`)]));
+  nearModels.set('lime', packVariants(nearModels.get('lime')!, [model('near_lime_b')], 'near_lime'));
+  nearModels.set('oak', packVariants(nearModels.get('oak')!, [model('near_oak_b')], 'near_oak'));
+
   const farModels = new Map<Kind, THREE.BufferGeometry>(Object.values(KINDS).map((kind) => [kind, model(`far_${kind}`)]));
+  farModels.set('lime', packVariants(farModels.get('lime')!, [model('far_lime_b'), model('far_oak'), model('far_oak_b')], 'far_lime'));
 
   const root = new THREE.Group();
   root.matrixWorldAutoUpdate = false;
+  /** Write one tree's pose into a grove slot; scale 0 hides the slot. */
+  const writePose = (groveObj: Grove, slot: number, at: Placement, visible: boolean, share: number, variant: number) => {
+    const [x, y, z, height, width] = at;
+    const yaw = (x * 13.7 + y * 7.1) % 6.283;
+    groveObj.instPos.setXYZW(slot, x, z - 0.1, -y, yaw);
+    groveObj.instMeta.setXYZW(slot, visible ? width / 0.7 : 0, visible ? height : 0, share, variant);
+    groveObj.instPos.needsUpdate = groveObj.instMeta.needsUpdate = true;
+  };
   /** Room for some trees of one kind. */
-  const grove = (model: THREE.BufferGeometry, room: number, shadows: boolean): Grove => {
-    // The model's own data is shared, but each mesh has its own shares.
+  const grove = (baseModel: THREE.BufferGeometry, room: number, shadows: boolean, variantCount: 1 | 2 | 4): Grove => {
+    // The model's own data is shared, while each mesh owns its per-instance pose and (share, variant) attributes.
     const geometry = new THREE.BufferGeometry();
-    geometry.setIndex(model.index);
-    for (const [name, values] of Object.entries(model.attributes)) geometry.setAttribute(name, values);
-    const shares = new THREE.InstancedBufferAttribute(new Float32Array(room).fill(2), 1);
-    geometry.setAttribute('share', shares);
-    const mesh = new THREE.InstancedMesh(geometry, material, room);
+    geometry.setIndex(baseModel.index);
+    for (const [name, values] of Object.entries(baseModel.attributes)) geometry.setAttribute(name, values);
+    const instPos = new THREE.InstancedBufferAttribute(new Float32Array(room * 4), 4);
+    const metaInit = new Float32Array(room * 4);
+    for (let i = 0; i < room; i++) metaInit[i * 4 + 2] = 2;
+    const instMeta = new THREE.InstancedBufferAttribute(metaInit, 4);
+    geometry.setAttribute('instPos', instPos);
+    geometry.setAttribute('instMeta', instMeta);
+    const mesh = new THREE.InstancedMesh(geometry, materials[variantCount], room);
     mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(room * 3).fill(1), 3);
     mesh.castShadow = mesh.receiveShadow = shadows;
     root.add(mesh);
-    return { mesh, shares };
+    return { mesh, instPos, instMeta };
   };
   /** Simple trees, one mesh for each kind in a block. */
   const simple = (plan: Plan, size: number, shadows: boolean): Standing[] =>
     [...blocks(plan, size)].flatMap(([key, trees]) => {
-      const { mesh, shares } = grove(farModels.get(key.slice(0, key.indexOf(' ')) as Kind)!, trees.length, shadows);
+      const farKind = key.slice(0, key.indexOf(' ')) as Kind;
+      const variantCount: 1 | 2 | 4 = farKind === 'lime' ? 4 : 1;
+      const g = grove(farModels.get(farKind)!, trees.length, shadows, variantCount);
       const standing = trees.map(({ kind, at }, slot) => {
         const matrix = placement(at);
-        mesh.setMatrixAt(slot, matrix);
-        mesh.setColorAt(slot, tone(at));
-        return { kind, at, matrix, mesh, shares, slot, detail: undefined, share: 0 };
+        const variant = variantOf(kind, at, true);
+        g.mesh.setMatrixAt(slot, matrix);
+        g.mesh.setColorAt(slot, tone(at));
+        writePose(g, slot, at, true, 2, variant);
+        return { kind, at, matrix, grove: g, slot, farVariant: variant, detail: undefined, share: 0 };
       });
-      mesh.computeBoundingSphere();
+      g.mesh.computeBoundingSphere();
       return standing;
     });
   simple(thinned(places.far, quality.woodland), FAR_BLOCK, false);
@@ -123,10 +419,11 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
   // Each kind has one mesh of detailed trees, whose slots go to whichever trees are close. A tree keeps its slot while it's
   // close, because temporal anti-aliasing compares every slot with where it was in the last frame.
   const detailed = new Map(kinds.map((kind) => {
-    const { mesh, shares } = grove(nearModels.get(kind)!, Math.max(1, places.near[kind].length), true);
-    mesh.frustumCulled = false;
-    mesh.count = 0;
-    return [kind, { mesh, shares, free: [] as number[] }] as const;
+    const variantCount: 1 | 2 | 4 = kind === 'lime' || kind === 'oak' ? 2 : 1;
+    const g = grove(nearModels.get(kind)!, Math.max(1, places.near[kind].length), true, variantCount);
+    g.mesh.frustumCulled = false;
+    g.mesh.count = 0;
+    return [kind, { grove: g, free: [] as number[] }] as const;
   }));
   const ahead = new THREE.Vector3();
   const reach = DETAILED_TO * quality.treeRange;
@@ -139,49 +436,51 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
         const gap = Math.hypot(dx, dz);
         const slack = tree.detail === undefined ? 0 : SLACK;
         const close = gap < ALL_ROUND + slack || (gap < reach + slack && dx * ahead.x + dz * ahead.z > gap * (tree.detail === undefined ? 0.2 : 0));
-        const { mesh, shares, free } = detailed.get(tree.kind)!;
+        const { grove: det, free } = detailed.get(tree.kind)!;
         if (close && tree.detail === undefined) {
-          tree.detail = free.pop() ?? mesh.count++;
-          mesh.setMatrixAt(tree.detail, tree.matrix);
-          mesh.setColorAt(tree.detail, tone(tree.at));
-          mesh.instanceMatrix.needsUpdate = mesh.instanceColor!.needsUpdate = true;
+          tree.detail = free.pop() ?? det.mesh.count++;
+          det.mesh.setMatrixAt(tree.detail, tree.matrix);
+          det.mesh.setColorAt(tree.detail, tone(tree.at));
+          writePose(det, tree.detail, tree.at, true, 0, variantOf(tree.kind, tree.at, false));
+          det.mesh.instanceMatrix.needsUpdate = det.mesh.instanceColor!.needsUpdate = true;
         }
         const share = close ? Math.min(1, Math.max(0, (reach - gap) / BLEND)) : 0;
         if (tree.detail !== undefined && (share !== tree.share || share === 0)) {
-          shares.setX(tree.detail, share);
-          shares.needsUpdate = true;
+          det.instMeta.setZ(tree.detail, share);
+          det.instMeta.needsUpdate = true;
         }
         if (!close && tree.detail !== undefined) {
-          mesh.setMatrixAt(tree.detail, NOWHERE);
-          mesh.instanceMatrix.needsUpdate = true;
+          det.mesh.setMatrixAt(tree.detail, NOWHERE);
+          det.instMeta.setXY(tree.detail, 0, 0);
+          det.mesh.instanceMatrix.needsUpdate = det.instMeta.needsUpdate = true;
           free.push(tree.detail);
           tree.detail = undefined;
         }
         if (share === tree.share) continue;
         if ((share === 1) !== (tree.share === 1)) {
-          tree.mesh.setMatrixAt(tree.slot, share === 1 ? NOWHERE : tree.matrix);
-          tree.mesh.instanceMatrix.needsUpdate = true;
+          tree.grove.mesh.setMatrixAt(tree.slot, share === 1 ? NOWHERE : tree.matrix);
+          tree.grove.mesh.instanceMatrix.needsUpdate = true;
         }
-        tree.shares.setX(tree.slot, 2 + share);
-        tree.shares.needsUpdate = true;
+        writePose(tree.grove, tree.slot, tree.at, share < 1, 2 + share, tree.farVariant);
         tree.share = share;
       }
     },
   };
 }
 
-/** A mesh with room for some trees of one kind, and how much of each to show. */
+/** A mesh with room for some trees of one kind, and each slot's pose and (share, variant) attributes. */
 interface Grove {
   readonly mesh: THREE.InstancedMesh;
-  readonly shares: THREE.InstancedBufferAttribute;
+  readonly instPos: THREE.InstancedBufferAttribute;
+  readonly instMeta: THREE.InstancedBufferAttribute;
 }
 
 /** A tree near the route: its place in a mesh of simple trees and, while it's close, in one of detailed trees, whose share of it is `share`. */
 interface Standing extends Placed {
   readonly matrix: THREE.Matrix4;
-  readonly mesh: THREE.InstancedMesh;
-  readonly shares: THREE.InstancedBufferAttribute;
+  readonly grove: Grove;
   readonly slot: number;
+  readonly farVariant: number;
   detail: number | undefined;
   share: number;
 }
@@ -196,10 +495,12 @@ function thinned(plan: Plan, share: number): Plan {
 /** Shrinks an instance to nothing. */
 const NOWHERE = new THREE.Matrix4().makeScale(0, 0, 0);
 
-/** Each tree's own green. */
+/** Natural June variation between individual trees without pushing into lime or blue-green. */
 function tone([x, y]: Placement): THREE.Color {
-  const own = (((x * 0.618 + y * 0.387) % 1) + 1) % 1;
-  return new THREE.Color(0.74 + 0.36 * own, 0.88 + 0.14 * own, 0.66 + 0.14 * own);
+  const a = (((x * 0.618 + y * 0.387) % 1) + 1) % 1;
+  const b = (((x * 0.293 + y * 0.719) % 1) + 1) % 1;
+  const bright = 0.86 + 0.24 * a;
+  return new THREE.Color(bright * (0.94 + 0.12 * b), bright * (0.97 + 0.06 * b), bright * (0.96 - 0.10 * b));
 }
 
 function placement([x, y, z, height, width]: Placement): THREE.Matrix4 {
