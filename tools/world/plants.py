@@ -47,6 +47,8 @@ def tuft(batch, sprite, at, z, wide, tall, rng, tint=(.74, .74, .70), cards=1, t
         card(batch, sprite, [at[0], at[1], z - .02], bearing(a), lean, wide * rng.uniform(.8, 1.2), tall * rng.uniform(.75, 1.2), UP, tint, rng.random() < .5)
 
 
+# What hedges are of: box or hawthorn, dark yew and laurel, yellower privet, beech, and copper beech.
+HEDGES = (((1, 1, .95), .34), ((.72, .84, .74), .26), ((1.14, 1.12, .72), .20), ((.96, 1.08, .80), .16), ((1.10, .62, .56), .04))
 ROUNDED = .75                 # Metres over which a hedge rounds off at each end.
 
 
@@ -108,14 +110,14 @@ def hedge(batch, points, ground, tall, rng, deep=.36, sprite="hedge", tone=1.0):
     face = np.cross(flat[index[:, 1]] - flat[index[:, 0]], flat[index[:, 2]] - flat[index[:, 0]])
     wrong = (face * normal[index[:, 0]]).sum(1) < 0
     index[wrong] = index[wrong][:, [0, 2, 1]]
-    shade = tone * rng.uniform(.85, 1.1)
-    batch.add("hedge", flat, normal, uv, index, (shade, shade, shade * .95))
+    shade, leaf = tone * rng.uniform(.85, 1.1), np.array(rng.choices([c for c, _ in HEDGES], [w for _, w in HEDGES])[0])
+    batch.add("hedge", flat, normal, uv, index, shade * leaf)
     for end, sign in ((0, -1), (len(points) - 1, 1)):
         fan = np.array([[0, k, k + 1] for k in range(1, m - 1)])
         cap = rows[end]
         if np.cross(cap[fan[0, 1]] - cap[0], cap[fan[0, 2]] - cap[0]) @ np.array([*(d[end] * sign), 0]) < 0:
             fan = fan[:, [0, 2, 1]]
-        batch.add("hedge", cap, [[*(d[end] * sign), 0]] * m, np.array(outline) * [deep, tall], fan, (shade, shade, shade))
+        batch.add("hedge", cap, [[*(d[end] * sign), 0]] * m, np.array(outline) * [deep, tall], fan, shade * leaf)
     for i in range(len(points) - 1):
         length = along[i + 1] - along[i]
         for _ in range(round(length * 2.0 + rng.random() * .5)):
@@ -126,7 +128,7 @@ def hedge(batch, points, ground, tall, rng, deep=.36, sprite="hedge", tone=1.0):
             p = points[i] * (1 - t) + points[i + 1] * t + (n[i] * u * deep * full)
             z = ground[i] * (1 - t) + ground[i + 1] * t + v * tall * (.55 + .45 * full)
             out = np.array([*(n[i] * (u * .5 if top else side)), 1.0 if top else .3])
-            leafy(batch, sprite, [*p, z], out, rng.uniform(.26, .42), rng, (shade * 1.05,) * 3)
+            leafy(batch, sprite, [*p, z], out, rng.uniform(.26, .42), rng, shade * 1.05 * leaf)
 
 
 def bramble(batch, at, z, wide, tall, rng):

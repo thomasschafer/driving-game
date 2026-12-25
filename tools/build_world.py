@@ -15,6 +15,7 @@ import pickle
 import sys
 import time
 import traceback
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,7 +23,7 @@ sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools" / "world")]
 import plan
 
 WORLD = ROOT / "public" / "assets" / "world"
-DRAFT, FINAL = 16, 100        # Rays from each point.
+DRAFT, FINAL = 16, 144        # Rays from each point.
 # Code that no tile depends on.
 APART = ("people.py", "traffic_data.py", "plan.py", "far.py", "shared.py", "map_data.py", "check.py")
 
@@ -68,7 +69,9 @@ def chosen(whole, args):
         if not lines:
             raise SystemExit(f"no street is called {args.near}")
         return [t for t in whole.tiles if any(plan.tile_box(*t).buffer(60).intersects(line) for line in lines)]
-    return whole.tiles
+    # The busiest first, so that a build stopped part way has done the most good.
+    homes = Counter((int(b["poly"][0][0] // plan.TILE), int(b["poly"][0][1] // plan.TILE)) for b in whole.world["buildings"])
+    return sorted(whole.tiles, key=lambda t: (not plan.tile_box(*t).intersects(whole.layout.driven), -homes[t], t))
 
 
 def main():

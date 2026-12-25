@@ -21,5 +21,5 @@ def write(whole, out):
     (out / "world.json").write_text(json.dumps(dict(cars=looks[:60], tile=TILE, tiles=built, heights=dict(cell=CELL, scale=.001), kerb=dict(cell=.5, height=KERB), spawn=spawn, routes=routes), separators=(",", ":")))
     (out / "trees.json").write_text(json.dumps(whole.trees, separators=(",", ":")))
     (out / "map.json").write_text(json.dumps(map_data.build(whole.world, unary_union([tile_box(*t) for t in built]).buffer(-9)), separators=(",", ":")))
-    records = {t: json.loads((OUT / f"{t[0]}_{t[1]}.json").read_text())["looks"] for t in built}
+    records = {t: json.loads((OUT / f"{t[0]}_{t[1]}.json").read_text())["looks"] for t in built if (OUT / f"{t[0]}_{t[1]}.json").exists()}
     far.build(whole, records, out, ROOT)

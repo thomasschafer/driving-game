@@ -9,6 +9,7 @@ import shapely
 from scipy import ndimage
 from shapely.geometry import Polygon
 
+import college
 import glb
 from bake import BAKE_SCALE, WEATHER_HEIGHT
 from ground import TILE
@@ -87,6 +88,7 @@ def block(batch, home, ground, looks):
                 face(batch, [[*p, eaves], [*q, eaves], [*middle, (eaves + ridge) / 2]], roof)
     for p, q in zip(c, np.roll(c, -1, 0)):
         face(batch, [[*p, ground - 1], [*q, ground - 1], [*q, eaves], [*p, eaves]], wall)
+    college.far_outline(batch, home, ground, looks)
 
 
 def face(batch, corners, colour):
