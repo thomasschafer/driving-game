@@ -445,7 +445,7 @@ def _classify_edges(ctx, bid, poly, pts):
 
     def edge_faces(idx, target_line):
         p, q, w, mid, out = edges[idx]
-        if party[idx] or w < 1.8:
+        if party[idx] or w < 1.8 or target_line.is_empty:
             return -1.0, 999.0, False
         foot = np.array(target_line.interpolate(target_line.project(Point(mid))).coords[0])
         vec = foot - mid

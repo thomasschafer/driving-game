@@ -30,6 +30,8 @@ def road_width(road):
     kind, tags = road["tags"]["highway"], road["tags"]
     if "width" in road:
         return road["width"]
+    if tags.get("service") == "parking_aisle":
+        return 5.4
     width = LANES.get(tags.get("name"), WIDTHS[kind])
     return width * (.72 if tags.get("oneway") == "yes" and kind != "service" else 1)
 

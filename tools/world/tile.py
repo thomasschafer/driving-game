@@ -14,9 +14,11 @@ import shapely
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
+import carparks
 import glb
 import houses
 import pedestrians
+import pitches
 import plots
 import railway
 import roads
@@ -92,6 +94,7 @@ def build(window, atlases, signs, out, rays):
     cars, bays = park(batch, layout.town, height)
     gives = roads.junctions(world, layout)
     cars += suburb.parked(batch, world, layout, height, roads.keep_clear(world, layout, gives))
+    cars += carparks.fill(batch, world, layout, height)
     cars += suburb.on_drives(batch, layout, window["plots"], height)
     posts = furnish(batch, layout.town, layout.lanes, layout.walk, layout.solid, height, KERB, unary_union(bays))
     posts += suburb.lights(batch, layout, height, KERB)
@@ -99,6 +102,7 @@ def build(window, atlases, signs, out, rays):
     roads.surface(batch, world, layout, height, gives)
     posts += signage.erect(batch, world, layout, height, gives, posts, cars)
     rails += railway.build(batch, layout, height)
+    rails += pitches.lay_out(batch, layout, height)
     rails += signage.closures(batch, height, window["ends"])
     rails += plots.dress(batch, layout, height, window["plots"], window["empty"])
     plots.riverside(batch, layout, height)

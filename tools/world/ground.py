@@ -495,6 +495,8 @@ class Layout:
         self.rough = tagged(natural=("scrub", "grassland", "heath"), landuse=("meadow",))
         aisles = [LineString(r["pts"]).buffer(8.5, cap_style="flat") for r in world["roads"] if r["tags"].get("service") == "parking_aisle"]
         self.trade = unary_union([*aisles, tagged(landuse=("retail", "industrial", "commercial"))]).difference(self.greens)
+        self.pitches = [(shape(a), a["tags"].get("sport", "")) for a in world["areas"] if a["tags"].get("leisure") == "pitch" and area.contains(shape(a))]
+        self.courts = unary_union([p for p, sport in self.pitches if sport in ("tennis", "basketball", "netball", "hockey", "field_hockey")])
         self.ramps, self.drives, self.flyovers = [], [], terrain.flyovers
         # Roundabouts, and the islands that divide the traffic.
         self.islands = unary_union([Polygon(r) for g in polygons(lanes) for r in g.interiors if Polygon(r).area < ISLAND])
@@ -507,12 +509,13 @@ class Layout:
         out.lines, out.town, out.driven = self.lines, self.town, self.driven
         out.streets = [s for s in self.streets if s.line.intersects(region)]
         out.everything = MultiLineString([s.line for s in out.streets]).intersection(region) if out.streets else MultiLineString()
-        for name in ("solid", "decks", "lanes", "walk", "water", "ballast", "greens", "woods", "crops", "rough", "trade", "islands"):
+        for name in ("solid", "decks", "lanes", "walk", "water", "ballast", "greens", "woods", "crops", "rough", "trade", "courts", "islands"):
             setattr(out, name, unary_union(polygons(cut(getattr(self, name)))))
         out.rails = [part for r in self.rails for part in getattr(cut(r), "geoms", [cut(r)]) if part.length > .5]
         x0, y0, x1, y1 = bounds
         out.ramps = [r for r in self.ramps if x0 - 5 < r[0][0] < x1 + 5 and y0 - 5 < r[0][1] < y1 + 5]
         out.drives = [d for d in self.drives if d[0].intersects(region)]
+        out.pitches = [p for p in self.pitches if p[0].intersects(region)]
         out.flyovers = [f for f in self.flyovers if f.path.intersects(region)]
         rest = region.difference(unary_union([out.lanes, out.walk, out.decks, out.ballast])).difference(out.solid.buffer(-.4))
         # Strips of ground beside a pavement that are too narrow for grass are paved.
