@@ -36,6 +36,11 @@ LOOKS = {
     "deep_red": ("solid", (.10, .002, .004), 1, .14, 0),
     "glow_red": ("solid", (.50, .016, .016), 1, .2, 0),
     "amber": ("solid", (.62, .16, .012), 1, .2, 0),
+    "marker_amber": ("solid", (.58, .20, .015), 1, .16, 0),
+    "dest_amber": ("solid", (.75, .36, .02), 1, .16, 0),
+    "livery_cream": ("solid", (.64, .61, .52), 1, .16, 0),
+    "livery_gold": ("solid", (.50, .33, .03), 1, .18, .18),
+    "livery_roof": ("solid", (.50, .51, .50), 1, .34, 0),
     "plate": ("plate", (1, 1, 1), 1, .4, 0),
     "glass": ("glass", (.010, .013, .013), .50, .03, 0),
     "privacy": ("glass", (.006, .007, .008), .84, .03, 0),
@@ -46,6 +51,9 @@ LOOKS = {
     "cloth": ("cabin", (.036, .037, .040), 1, .9, 0),
     "cloth_light": ("cabin", (.085, .083, .080), 1, .9, 0),
     "dash": ("cabin", (.020, .020, .021), 1, .7, 0),
+    "bus_seat": ("cabin", (.020, .062, .075), 1, .88, 0),
+    "bus_pole": ("cabin", (.58, .40, .018), 1, .34, 0),
+    "bus_floor": ("cabin", (.036, .038, .042), 1, .86, 0),
 }
 PAINT = ("paint",)
 
@@ -199,13 +207,17 @@ def refine(s, outline, size):
     """
     for _ in range(8):
         edges = np.concatenate([s.t[:, [0, 1]], s.t[:, [1, 2]], s.t[:, [2, 0]]])
-        key, inverse = np.unique(np.sort(edges, 1), axis=0, return_inverse=True)
-        a, b = s.v[key[:, 0]], s.v[key[:, 1]]
+        nv = len(s.v)
+        lo = np.minimum(edges[:, 0], edges[:, 1]).astype(np.int64)
+        hi = np.maximum(edges[:, 0], edges[:, 1]).astype(np.int64)
+        packed, inverse = np.unique(lo * nv + hi, return_inverse=True)
+        k0, k1 = packed // nv, packed % nv
+        a, b = s.v[k0], s.v[k1]
         length = np.linalg.norm(a - b, axis=1)
         split = (length > size) & (np.abs(outline((a + b) / 2)) < length * .75)
         if not split.any():
             return
-        number = np.where(split, np.cumsum(split) - 1 + len(s.v), -1)
+        number = np.where(split, np.cumsum(split) - 1 + nv, -1)
         s.v = np.concatenate([s.v, ((a + b) / 2)[split]])
         m = number[inverse.ravel()].reshape(3, -1).T
         count, t = (m >= 0).sum(1), s.t
@@ -224,43 +236,58 @@ def refine(s, outline, size):
 class Car:
     """Collects a car's shell, with its cut details, and the parts that stand on it. `far` leaves out what can't be seen from a distance."""
 
-    def __init__(self, shape, cell, far=False):
-        self.shape, self.far, self.extras, self.cabin = shape, far, [], []
+    def __init__(self, shape, cell, far=False, asymmetric=False, lining_front=None):
+        self.shape, self.far, self.asymmetric, self.extras, self.cabin = shape, far, asymmetric, [], []
+        self.lining_front = shape.base - .12 if lining_front is None else lining_front
         s = shape
-        self.shell = Surface(s.f, (s.x0 - .06, 0, .12), (s.x1 + .06, s.half + .08, s.height + .08), cell, "paint")
+        y0 = -(s.half + .08) if asymmetric else 0
+        self.shell = Surface(s.f, (s.x0 - .06, y0, .12), (s.x1 + .06, s.half + .08, s.height + .08), cell, "paint")
         self.fine = cell * .55
         self.shell.paint(lambda p: p[:, 2] - s.floor - .03, "under", 0, PAINT)
 
     def arches(self):
         """Cuts the wheel arches, through anything already painted there, and hollows out the wells behind them."""
         s, shell = self.shape, self.shell
-        shell.paint(lambda p: np.maximum(s.wheels(p[:, 0], p[:, 2]) - s.arch, s.half * .5 - p[:, 1]), "under", .24)
+        side = np.abs if self.asymmetric else (lambda q: q)
+        shell.paint(lambda p: np.maximum(s.wheels(p[:, 0], p[:, 2]) - s.arch, s.half * .5 - side(p[:, 1])), "under", .24)
         v = shell.v[shell.t]
         up = np.cross(v[:, 1] - v[:, 0], v[:, 2] - v[:, 0])
         kept = ~((shell.depth == .24) & (up[:, 2] < -.6 * np.linalg.norm(up, axis=1)))
         shell.t, shell.label, shell.depth = shell.t[kept], shell.label[kept], shell.depth[kept]
 
     # Outlines, each a signed distance over points on the shell.
-    def side(self, outline, inner=.45):
-        return lambda p: np.maximum(outline(p[:, [0, 2]]), self.shape.half * inner - p[:, 1])
+    def side(self, outline, inner=.45, which="both"):
+        if not self.asymmetric or which == "left":
+            return lambda p: np.maximum(outline(p[:, [0, 2]]), self.shape.half * inner - p[:, 1])
+        if which == "right":
+            return lambda p: np.maximum(outline(p[:, [0, 2]]), self.shape.half * inner + p[:, 1])
+        return lambda p: np.maximum(outline(p[:, [0, 2]]), self.shape.half * inner - np.abs(p[:, 1]))
 
-    def back(self, outline, depth=.75):
+    def back(self, outline, depth=.75, signed=False):
+        if self.asymmetric and not signed:
+            return lambda p: np.maximum(outline(np.stack([np.abs(p[:, 1]), p[:, 2]], 1)), p[:, 0] - self.shape.x0 - depth)
         return lambda p: np.maximum(outline(p[:, [1, 2]]), p[:, 0] - self.shape.x0 - depth)
 
-    def front(self, outline, depth=.75):
+    def front(self, outline, depth=.75, signed=False):
+        if self.asymmetric and not signed:
+            return lambda p: np.maximum(outline(np.stack([np.abs(p[:, 1]), p[:, 2]], 1)), self.shape.x1 - depth - p[:, 0])
         return lambda p: np.maximum(outline(p[:, [1, 2]]), self.shape.x1 - depth - p[:, 0])
 
-    def top(self, outline, above):
+    def top(self, outline, above, signed=False):
+        if self.asymmetric and not signed:
+            return lambda p: np.maximum(outline(np.stack([p[:, 0], np.abs(p[:, 1])], 1)), above - p[:, 2])
         return lambda p: np.maximum(outline(p[:, [0, 1]]), above - p[:, 2])
 
     def round_front(self, outline, start, k=.8, depth=1.0):
         """Outlines in (y + how far round the corner, z), for lamps that wrap from the nose on to the wing."""
         x = self.shape.x1 - start
-        return lambda p: np.maximum(outline(np.stack([p[:, 1] + k * np.maximum(x - p[:, 0], 0), p[:, 2]], 1)), self.shape.x1 - depth - p[:, 0])
+        side = np.abs if self.asymmetric else (lambda q: q)
+        return lambda p: np.maximum(outline(np.stack([side(p[:, 1]) + k * np.maximum(x - p[:, 0], 0), p[:, 2]], 1)), self.shape.x1 - depth - p[:, 0])
 
     def round_back(self, outline, start, k=.8, depth=1.0):
         x = self.shape.x0 + start
-        return lambda p: np.maximum(outline(np.stack([p[:, 1] + k * np.maximum(p[:, 0] - x, 0), p[:, 2]], 1)), p[:, 0] - self.shape.x0 - depth)
+        side = np.abs if self.asymmetric else (lambda q: q)
+        return lambda p: np.maximum(outline(np.stack([side(p[:, 1]) + k * np.maximum(p[:, 0] - x, 0), p[:, 2]], 1)), p[:, 0] - self.shape.x0 - depth)
 
     def area(self, outline, label, depth=0.0, on=PAINT, detail=False, fine=False):
         if detail and self.far:
@@ -283,7 +310,7 @@ class Car:
             raise ValueError("no sunken lamp under this lens")
         used, index = np.unique(s.t[kept], return_inverse=True)
         n = s.normals(s.v[used])
-        self.add(label, (s.v[used] - n * .001, n, index.reshape(-1, 3)), True)
+        self.add(label, (s.v[used] - n * .001, n, index.reshape(-1, 3)), not self.asymmetric)
 
     def add(self, label, part, mirror=False):
         """Something standing on the outside."""
@@ -335,22 +362,28 @@ class Car:
             facing = (np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]]) * np.concatenate([n, n])).sum(1) < 0
             t[facing] = t[facing][:, [0, 2, 1]]
             out.append((key[0], (v, np.concatenate([smooth, smooth]), t)))
+        if self.asymmetric:
+            return out
         return out + [(label, P.moved(part, np.diag([1, -1, 1, 1]))) for label, part in out]
 
     def lining(self):
         """The inside of the shell, seen through the glass."""
         s = self.shell
         middle = s.v[s.t].mean(1)
-        kept = ~np.isin(s.label.astype(str), ["glass", "privacy", "under"]) & (middle[:, 2] > .42) & (middle[:, 0] < self.shape.base - .12)
+        kept = ~np.isin(s.label.astype(str), ["glass", "privacy", "under"]) & (middle[:, 2] > .42) & (middle[:, 0] < self.lining_front)
         used, index = np.unique(s.t[kept], return_inverse=True)
         n, part = s.normals(s.v[used]), index.reshape(-1, 3)[:, [0, 2, 1]]
         v = s.v[used] - n * .035
         high = v[part].mean(1)[:, 2] > self.shape.height - .14
         out = []
         for label, mine in (("headlining", high), ("lining", ~high)):
+            if not mine.any():
+                continue
             keep, index = np.unique(part[mine], return_inverse=True)
             half = (v[keep], -n[keep], index.reshape(-1, 3))
-            out += [(label, half), (label, P.moved(half, np.diag([1, -1, 1, 1])))]
+            out.append((label, half))
+            if not self.asymmetric:
+                out.append((label, P.moved(half, np.diag([1, -1, 1, 1]))))
         return out
 
 

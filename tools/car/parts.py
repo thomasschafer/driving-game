@@ -111,6 +111,18 @@ def text_shape(text, height, font="Helvetica Neue", weight="bold", spacing=0.0):
     return scale(translate(joined, -(x0 + x1) / 2, -(y0 + y1) / 2), k, k, origin=(0, 0))
 
 
+def text_face(text, height, font="Helvetica Neue", weight="bold", spacing=0.0):
+    """Flat front-facing lettering in the xy plane, facing +z, for plaques and destination displays."""
+    mesh = extrude(text_shape(text, height, font, weight, spacing), .004)
+    keep = mesh.face_normals[:, 2] > .5
+    faces = mesh.faces[keep]
+    used, index = np.unique(faces, return_inverse=True)
+    v = mesh.vertices[used].copy()
+    v[:, 2] = 0.0
+    n = np.tile([0.0, 0.0, 1.0], (len(v), 1))
+    return v, n, index.reshape(-1, 3)
+
+
 def box(centre, size, r):
     """A rounded box."""
     c, h = np.array(centre), np.array(size) / 2 - r

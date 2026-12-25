@@ -59,7 +59,7 @@ def draw(text, scale=4):
 
 
 def atlas(path):
-    if COLUMNS * ROWS != PLATES:
+    if COLUMNS * ROWS < PLATES:
         raise ValueError("the sheet doesn't hold as many plates as parking.py gives out")
     sheet = Image.new("L", (COLUMNS * CELL[0], ROWS * CELL[1]), 0)
     for i, text in enumerate(numbers(COLUMNS * ROWS, OLD_PLATES)):

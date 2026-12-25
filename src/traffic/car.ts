@@ -1,15 +1,29 @@
 import type { Box, MovingObstacle } from '../car/obstacle';
 import { type Crossing, type Path, type Point, type Turn, wrap } from './roads';
 
-/** A type of car, measured from its rear axle, in metres. */
+export type VehicleKind = 'car' | 'van' | 'bus';
+
+/** A type of vehicle, measured from its rear axle, in metres. */
 export interface CarShape {
   readonly name: string;
+  readonly kind?: VehicleKind;
   readonly front: number;
   readonly back: number;
   readonly half: number;
   readonly wheelbase: number;
   readonly mass: number;
 }
+
+/** Modern UK single-decker town midibus (7.6 m x 2.2 m, 3.9 m wheelbase), driven on bus-safe main roads. */
+export const BUS_SHAPE: CarShape = {
+  name: 'bus',
+  kind: 'bus',
+  front: 5.7,
+  back: 1.9,
+  half: 1.1,
+  wheelbase: 3.9,
+  mass: 7400,
+};
 
 /** A sideways move away from the lane: a quintic in the share of the way from `from` to `to`, both on the car's own odometer. */
 interface Shift {
@@ -93,6 +107,10 @@ export class TrafficCar implements MovingObstacle {
     this.halfLength = (shape.front + shape.back) / 2;
     this.halfWidth = shape.half;
     this.settle();
+  }
+
+  get isBus(): boolean {
+    return this.shape.kind === 'bus';
   }
 
   get path(): Path {

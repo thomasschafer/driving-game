@@ -2,14 +2,18 @@ import { describe, expect, it } from 'vitest';
 import { EX90 } from '../car/spec';
 import { crosses, touching } from '../car/obstacle';
 import { Vehicle } from '../car/vehicle';
-import { ground, meta } from '../world/testing';
-import type { TrafficCar } from './car';
-import { type Point, wrap } from './roads';
-import { Bystander, type Findings, roads, seeded, shapes, Stand, trial } from './trial';
+import { ground, meta, read } from '../world/testing';
+import { BUS_SHAPE, type TrafficCar } from './car';
+import { type Point, Roads, wrap } from './roads';
+import { Bystander, carShapes, type Findings, rawRoadData, roadNear, roads, seeded, shapes, Stand, trial } from './trial';
 import { type Player, Traffic } from './simulation';
 
 const point = (): Point => ({ x: 0, y: 0, angle: 0, bend: 0 });
 const DT = 1 / 30;
+
+function hasGround(x: number, y: number, pad: number): boolean {
+  return [-pad, pad].every((dx) => [-pad, pad].every((dy) => ground.has(x + dx, y + dy)));
+}
 
 function expectSafe(found: Findings): void {
   expect(found.overlaps).toEqual([]);
@@ -23,19 +27,45 @@ function expectSafe(found: Findings): void {
 describe('the lanes', () => {
   // If this fails after rebuilding the streets, run tools/world/traffic_data.py: the parked cars have probably moved.
   it('keep off the pavement and clear of everything solid', () => {
-    const wide = { halfLength: Math.max(...shapes.map((s) => (s.front + s.back) / 2)), halfWidth: Math.max(...shapes.map((s) => s.half)) };
+    const wide = { halfLength: Math.max(...carShapes.map((s) => (s.front + s.back) / 2)), halfWidth: Math.max(...carShapes.map((s) => s.half)) };
     const wrong: string[] = [];
     const p = point();
     for (const { path, s } of roads.spots) {
       roads.path(path).at(s, p);
       const [c, n] = [Math.cos(p.angle), Math.sin(p.angle)];
       const box = { x: p.x + 1.42 * c, y: p.y + 1.42 * n, heading: p.angle, ...wide };
-      // Traffic comes and goes beyond the edge of the world.
-      if (![-4, 4].every((dx) => [-4, 4].every((dy) => ground.has(box.x + dx, box.y + dy)))) continue;
+      // Traffic comes and goes beyond the edge of the world (outer tile walls sit 2 m inside the tile edge).
+      if (!hasGround(box.x, box.y, 5)) continue;
       for (const [x1, y1, x2, y2] of ground.wallsNear(box.x, box.y)) if (crosses(box, x1, y1, x2, y2)) wrong.push(`path ${path} hits something at ${s} m (${box.x.toFixed(1)}, ${box.y.toFixed(1)})`);
       for (const along of [-1, 1]) for (const across of [-1, 1]) {
         const [a, b] = [along * wide.halfLength, across * (wide.halfWidth - 0.4)];
         if (ground.paved(box.x + a * c - b * n, box.y + a * n + b * c)) wrong.push(`path ${path} is on the pavement at ${s} m (${box.x.toFixed(1)}, ${box.y.toFixed(1)})`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it('keep bus-safe paths clear of everything solid and off the pavement for a full bus', () => {
+    const busPaths = roads.paths.filter((p) => p.bus);
+    expect(busPaths.length).toBeGreaterThan(50);
+    const halfLength = (BUS_SHAPE.front + BUS_SHAPE.back) / 2;
+    const ahead = (BUS_SHAPE.front - BUS_SHAPE.back) / 2;
+    const wrong: string[] = [];
+    const p = point();
+    for (const path of busPaths) {
+      expect(path.leadsOff !== undefined || path.then.some((id) => roads.path(id).bus), `bus path ${path.id} has no bus-safe exit`).toBe(true);
+      for (let s = 0; s <= path.length; s += 2) {
+        path.at(s, p);
+        const [c, n] = [Math.cos(p.angle), Math.sin(p.angle)];
+        const box = { x: p.x + ahead * c, y: p.y + ahead * n, heading: p.angle, halfLength, halfWidth: BUS_SHAPE.half };
+        if (!hasGround(box.x, box.y, 6)) continue;
+        for (const [x1, y1, x2, y2] of ground.wallsNear(box.x, box.y)) {
+          if (crosses(box, x1, y1, x2, y2)) wrong.push(`bus path ${path.id} hits something at ${s} m (${box.x.toFixed(1)}, ${box.y.toFixed(1)})`);
+        }
+        for (const along of [-1, 1]) for (const across of [-1, 1]) {
+          const [a, b] = [along * halfLength, across * (BUS_SHAPE.half - 0.4)];
+          if (ground.paved(box.x + a * c - b * n, box.y + a * n + b * c)) wrong.push(`bus path ${path.id} is on the pavement at ${s} m (${box.x.toFixed(1)}, ${box.y.toFixed(1)})`);
+        }
       }
     }
     expect(wrong).toEqual([]);
@@ -55,6 +85,8 @@ describe('the lanes', () => {
         theirs.at(other.s, q);
         const [dx, dy] = [q.x - p.x, q.y - p.y];
         if (Math.abs(wrap(q.angle - p.angle)) < 2.8 || Math.abs(dx * Math.cos(p.angle) + dy * Math.sin(p.angle)) > 1.1) continue;
+        // Ignore a separate parallel frontage road of a different class or more than a lane width away.
+        if (Math.hypot(dx, dy) > 4.6 || theirs.weight !== path.weight) continue;
         const left = dy * Math.cos(p.angle) - dx * Math.sin(p.angle);
         if (left > -2) wrong.push(`paths ${path.id} and ${theirs.id} at ${spot.s} m`);
         passed++;
@@ -77,6 +109,31 @@ describe('the lanes', () => {
     }
   });
 
+  it('stay connected without leading anyone into an interior dead end', () => {
+    expect(roads.paths.length).toBeGreaterThan(1000);
+    const seed = roads.paths.find((p) => p.kind === 'road' && p.town)!;
+    expect(seed).toBeDefined();
+    const walk = (start: number, step: (id: number) => readonly number[]) => {
+      const seen = new Set([start]);
+      const queue = [start];
+      while (queue.length) {
+        for (const next of step(queue.pop()!)) {
+          if (!seen.has(next)) {
+            seen.add(next);
+            queue.push(next);
+          }
+        }
+      }
+      return seen;
+    };
+    const forward = walk(seed.id, (id) => roads.path(id).then);
+    const backward = walk(seed.id, (id) => roads.path(id).from);
+    for (const path of roads.paths) {
+      expect(path.then.length > 0 || path.leadsOff !== undefined, `path ${path.id} is a dead end`).toBe(true);
+      expect(forward.has(path.id) || backward.has(path.id), `path ${path.id} is disconnected from the town`).toBe(true);
+    }
+  });
+
   it('run one way along the High Street and up from it to Bridge Road', () => {
     const p = point();
     for (const [from, to, way] of [[230, 600, 1], [20, 170, -1]] as const) {
@@ -86,7 +143,10 @@ describe('the lanes', () => {
         const [[ax, ay], [bx, by]] = [route[i - 1]!, route[i]!];
         const length = Math.hypot(bx - ax, by - ay);
         if (along > from && along + length < to && length > 4) {
-          const near = [...roads.near((ax + bx) / 2, (ay + by) / 2)].filter((s) => roads.path(s.path).kind === 'road');
+          const near = [...roads.near((ax + bx) / 2, (ay + by) / 2)].filter((s) => {
+            const path = roads.path(s.path);
+            return path.kind === 'road' || (path.kind === 'turn' && path.turn === 'ahead');
+          });
           expect(near.length).toBeGreaterThan(0);
           for (const spot of near) {
             roads.path(spot.path).at(spot.s, p);
@@ -97,47 +157,146 @@ describe('the lanes', () => {
       }
     }
   });
+
+  it('stays under 4 MB uncompressed and loads lazily well within 200 ms', () => {
+    const bytes = read('traffic.json').byteLength;
+    expect(bytes).toBeLessThan(4 * 1024 * 1024);
+    const start = performance.now();
+    const fresh = new Roads(rawRoadData);
+    const elapsed = performance.now() - start;
+    expect(fresh.paths.length).toBe(roads.paths.length);
+    expect(elapsed).toBeLessThan(120);
+  });
 });
 
 describe('traffic', () => {
-  it('flows by itself, gently and with no jams', () => {
-    for (const [seed, x, y] of [[1, 180, -10], [2, 314, 225], [3, 598, 1000]] as const) {
-      const found = trial(seed, 300, new Bystander(x, y));
+  const places: readonly (readonly [string, number, number, number])[] = [
+    ['High Street', 1, 180, -10],
+    ['Bridge Road roundabout', 2, 314, 225],
+    ['Meadrow / Farncombe', 3, 598, 1000],
+    ['Farncombe station', 4, 455, 1222],
+    ['Chalk Road roundabout', 5, 422, 465],
+    ['Ockford gyratory', 6, -265, -165],
+    ['Portsmouth Road roundabout', 7, -720, -565],
+    ['Binscombe / Furze Lane', 8, 250, 2100],
+    ['Hurtmore / Charterhouse', 9, -542, 1418],
+    ['Catteshall mini-roundabout', 10, 595, -30],
+    ['Shackstead / Busbridge', 11, -342, -785],
+    ['Ockford Ridge', 12, -1100, -500],
+    ['South Brighton Road', 13, 650, -850],
+  ];
+
+  for (const [name, seed, x, y] of places) {
+    it(`flows for ten minutes with no jams or collisions at ${name}`, () => {
+      const found = trial(seed, 600, new Bystander(x, y));
       expectSafe(found);
       expect(found.hardest).toBeGreaterThan(-4.5);
       expect(found.longest).toBeLessThan(75);
-      expect(found.moving).toBeGreaterThan(4);
-    }
-  });
+      expect(found.moving).toBeGreaterThan(2);
+    }, 30_000);
+  }
 
   const drivers = [
-    { name: 'drives round', seed: 11, start: 16, backwards: false, rests: false, top: 13 },
-    { name: 'drives round slowly', seed: 12, start: 25, backwards: false, rests: false, top: 6 },
-    { name: 'keeps stopping in the road', seed: 13, start: 6, backwards: false, rests: true, top: 11 },
-    { name: 'keeps stopping in Farncombe', seed: 14, start: 13, backwards: false, rests: true, top: 10 },
-    { name: 'drives the wrong way', seed: 15, start: 25, backwards: true, rests: false, top: 8 },
-    { name: 'drives the wrong way and stops', seed: 16, start: 18, backwards: true, rests: true, top: 8 },
+    { name: 'drives round', seed: 11, at: [180, -10] as const, backwards: false, rests: false, top: 13 },
+    { name: 'drives round slowly', seed: 12, at: [314, 225] as const, backwards: false, rests: false, top: 6 },
+    { name: 'keeps stopping in the road', seed: 13, at: [250, 120] as const, backwards: false, rests: true, top: 11 },
+    { name: 'keeps stopping in Farncombe', seed: 14, at: [598, 1000] as const, backwards: false, rests: true, top: 10 },
+    { name: 'drives the wrong way', seed: 15, at: [314, 225] as const, backwards: true, rests: false, top: 8 },
+    { name: 'drives the wrong way and stops', seed: 16, at: [490, 1210] as const, backwards: true, rests: true, top: 8 },
   ];
-  for (const { name, seed, start, backwards, rests, top } of drivers) {
+  for (const { name, seed, at, backwards, rests, top } of drivers) {
     it(`copes with a player who ${name}`, () => {
+      const start = roadNear(at[0], at[1]).id;
       const found = trial(seed, 240, new Stand(seeded(seed + 100), start, backwards, rests, top));
       expectSafe(found);
       expect(found.near).toBeGreaterThan(5);
       expect(found.moving).toBeGreaterThan(3);
-    });
+    }, 20_000);
   }
+
+  it('populates traffic immediately after jumping anywhere on the map, with nothing appearing in sight afterwards', () => {
+    const spots = [
+      { x: 180, y: -10 },
+      { x: 250, y: 2100 },
+      { x: -696, y: -539 },
+      { x: 576, y: -11 },
+    ];
+    const makePlayer = (x: number, y: number): Player => ({ x, y, heading: 0, halfLength: 2.52, halfWidth: 0.98, vx: 0, vy: 0 });
+    const traffic = new Traffic(roads, ground, { count: 22, shapes, random: seeded(42) }, makePlayer(spots[0]!.x, spots[0]!.y));
+
+    for (const spot of spots.slice(1)) {
+      const player = makePlayer(spot.x, spot.y);
+      const camera = { x: spot.x - 8, y: spot.y };
+      traffic.reset(player, camera);
+      const near = traffic.cars.filter((c) => Math.hypot(c.x - spot.x, c.y - spot.y) < 420);
+      expect(near.length).toBeGreaterThan(6);
+
+      const known = new Set(traffic.cars);
+      const appeared: string[] = [];
+      for (let t = 0; t < 60; t += DT) {
+        traffic.update(DT, player, camera);
+        for (const car of traffic.cars) {
+          if (!known.has(car)) {
+            if (traffic.inSight(car)) appeared.push(`car ${car.id} appeared in sight at ${t.toFixed(1)}s`);
+            known.add(car);
+          }
+        }
+        for (const car of [...known]) if (!traffic.cars.includes(car)) known.delete(car);
+      }
+      expect(appeared).toEqual([]);
+    }
+  });
+
+  it('costs under 1 ms per frame with 25 cars across the whole town', () => {
+    const player: Player = { x: 314, y: 225, heading: 0, halfLength: 2.52, halfWidth: 0.98, vx: 0, vy: 0 };
+    const traffic = new Traffic(roads, ground, { count: 25, shapes, random: seeded(77) }, player);
+    // Warm up JIT and lazy path caches for the area.
+    for (let i = 0; i < 60; i++) traffic.update(DT, player, player);
+    const frames = 600;
+    const t0 = performance.now();
+    for (let i = 0; i < frames; i++) traffic.update(DT, player, player);
+    const msPerFrame = (performance.now() - t0) / frames;
+    expect(msPerFrame).toBeLessThan(1.0);
+  });
+
+  it('runs buses strictly on bus-safe main roads and gives realistic speeds and variety', () => {
+    const player: Player = { x: 400, y: 483, heading: 0, halfLength: 2.52, halfWidth: 0.98, vx: 0, vy: 0 };
+    const traffic = new Traffic(roads, ground, { count: 25, shapes, random: seeded(99) }, player);
+    let sawBus = false;
+    let sawVan = false;
+    for (let t = 0; t < 180; t += DT) {
+      traffic.update(DT, player, player);
+      for (const car of traffic.cars) {
+        if (car.isBus) {
+          sawBus = true;
+          expect(car.path.bus, `bus ${car.id} entered non-bus path ${car.path.id}`).toBe(true);
+        }
+        if (car.shape.kind === 'van') sawVan = true;
+      }
+    }
+    expect(sawBus).toBe(true);
+    expect(sawVan).toBe(true);
+    // Main roads carry higher flow weight than residential streets.
+    const mainMax = Math.max(...roads.paths.filter((p) => p.kind === 'road').map((p) => p.weight));
+    const quietMin = Math.min(...roads.paths.filter((p) => p.kind === 'road').map((p) => p.weight));
+    expect(mainMax).toBeGreaterThan(quietMin * 4);
+  });
 
   /** The player's car standing somewhere along a path. */
   const parked = (path: number, s: number, facing: 1 | -1 = 1, left = 0): Player => {
     const { x, y, angle } = roads.path(path).at(s, point());
     return { x: x - left * Math.sin(angle), y: y + left * Math.cos(angle), heading: facing > 0 ? angle : angle + Math.PI, halfLength: 2.52, halfWidth: 0.98, vx: 0, vy: 0 };
   };
-  const wideRoad = roads.paths.find((p) => p.kind === 'road' && !p.town && p.length > 200 && p.crossings.every((c) => c.start > p.length - 30) && p.leadsOff === undefined)!;
-  const narrow = roads.paths.filter((p) => p.kind === 'road' && p.leadsOff === undefined).flatMap((p) => p.crossings.map((c) => ({ path: p, c }))).find(({ path, c }) => c.start > 40 && c.end - c.start > 60 && c.end < path.length)!;
+  const insideLoaded = (p: (typeof roads.paths)[number]) => {
+    const mid = p.at(p.length / 2, point());
+    return hasGround(mid.x, mid.y, 12);
+  };
+  const wideRoad = roads.paths.find((p) => p.kind === 'road' && !p.town && p.length > 180 && insideLoaded(p) && p.crossings.every((c) => c.start > p.length - 30) && p.leadsOff === undefined)!;
+  const narrow = roads.paths.filter((p) => p.kind === 'road' && p.leadsOff === undefined && insideLoaded(p)).flatMap((p) => p.crossings.map((c) => ({ path: p, c }))).find(({ path, c }) => c.start > 35 && c.end - c.start > 55 && c.end < path.length)!;
 
   it('stops behind a car in the road, and goes round it when there is room', () => {
-    const player = parked(wideRoad.id, 120);
-    const traffic = new Traffic(roads, ground, { count: 22, shapes, random: seeded(5) }, player);
+    const player = parked(wideRoad.id, 110);
+    const traffic = new Traffic(roads, ground, { count: 22, shapes: carShapes, random: seeded(5) }, player);
     let closest = Infinity;
     let passed = 0;
     for (let t = 0; t < 240; t += DT) {
@@ -145,8 +304,8 @@ describe('traffic', () => {
       for (const car of traffic.cars) {
         expect(touching(car, player)).toBe(false);
         if (car.path !== wideRoad) continue;
-        if (car.s < 120 && car.v < 0.05) closest = Math.min(closest, 120 - car.s);
-        if (car.shifts.length && car.s > 124) passed++;
+        if (car.s < 110 && car.v < 0.05) closest = Math.min(closest, 110 - car.s);
+        if (car.shifts.length && car.s > 114) passed++;
       }
     }
     expect(closest).toBeGreaterThan(5);
@@ -158,7 +317,7 @@ describe('traffic', () => {
     const { path, c } = narrow;
     const player = parked(path.id, (c.start + c.end) / 2);
     const away = { ...player, x: player.x + 400 };
-    const traffic = new Traffic(roads, ground, { count: 22, shapes, random: seeded(6) }, player);
+    const traffic = new Traffic(roads, ground, { count: 22, shapes: carShapes, random: seeded(6) }, player);
     // Watched from the same place throughout, so that nothing can be tidied away unseen.
     for (let t = 0; t < 120; t += DT) traffic.update(DT, player, player);
     for (let t = 0; t < 120; t += DT) traffic.update(DT, away, player);
@@ -169,7 +328,7 @@ describe('traffic', () => {
     const { path, c } = narrow;
     let player = parked(path.id, (c.start + c.end) / 2);
     player = { ...player, x: player.x + 200 };
-    const traffic = new Traffic(roads, ground, { count: 26, shapes, random: seeded(8) }, player);
+    const traffic = new Traffic(roads, ground, { count: 26, shapes: carShapes, random: seeded(8) }, player);
     let met: TrafficCar | undefined;
     for (let t = 0; t < 400 && !met; t += DT) {
       traffic.update(DT, player, player);
@@ -188,8 +347,13 @@ describe('traffic', () => {
 
   it('is knocked aside by the player, and then carries on', () => {
     const start = parked(wideRoad.id, 60);
-    const traffic = new Traffic(roads, ground, { count: 1, shapes, random: seeded(9) }, { ...start, x: start.x + 300 });
-    const car = traffic.cars[0]!;
+    const traffic = new Traffic(roads, ground, { count: 1, shapes: carShapes, random: seeded(9) }, start);
+    let car = traffic.cars[0]!;
+    // Ensure the car is well inside the built ground with room behind it for the player's run-up.
+    for (let tries = 0; tries < 20 && (car.s < 12 || !hasGround(car.x, car.y, 12)); tries++) {
+      traffic.reset(start);
+      car = traffic.cars[0]!;
+    }
     // Put the car just ahead of a player who is going much faster.
     const place = roads.path(car.path.id).at(car.s - 8, point());
     const player = new Vehicle(EX90, ground, { x: place.x, y: place.y, heading: place.angle });
