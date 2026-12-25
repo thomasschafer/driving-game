@@ -20,7 +20,7 @@ CONCRETE_LIGHT = (.72, .71, .67)
 CONCRETE_MID = (.52, .51, .48)
 ROOF_MEMBRANE = (.32, .33, .35)
 METAL_ROOF = (.48, .51, .55)
-TIMBER_CLAD = (.34, .21, .11)
+TIMBER_CLAD = (.115, .076, .048)
 STONE_TRIM = (.76, .72, .62)
 WAITROSE_GREEN = (.012, .13, .052)
 HOMEBASE_GREEN = (.012, .10, .034)
@@ -231,16 +231,28 @@ def _roller_shutter(f, u0, u1, v0, v1, col=MID_METAL):
         f.rect("metal", u0 + 0.06, u1 - 0.06, sv - 0.02, sv, 0.025, slat)
 
 
+def _boarding(f, u0, u1, v0, v1, w, col=TIMBER_CLAD):
+    """Horizontal cedar boards, weathered unevenly, with the shadow line under each."""
+    rows = max(2, round((v1 - v0) / 0.34))
+    step = (v1 - v0) / rows
+    f.box("wood", u0, u1, v0, v1, 0.0, w, tuple(c * 0.42 for c in col), "flrtb")
+    for r in range(rows):
+        tone = 0.86 + 0.34 * ((r * 7 + int(u0 * 3)) % 5) / 4
+        f.rect("wood", u0, u1, v0 + r * step + 0.035, v0 + (r + 1) * step, w + 0.012, tuple(c * tone for c in col))
+
+
 def _undercroft_carpark(f, u0, u1, v_top, rng, pier_step=5.4):
     """Open-sided concrete-pillared undercroft car park deck beneath a supermarket or flat block."""
     w = u1 - u0
     if w < 4.5 or v_top < 2.2:
         return
     depth = 3.2
-    # Dark interior backing + lit ceiling slab + tarmac floor.
-    f.rect("inside", u0, u1, 0.0, v_top, -depth, (.07, .075, .082))
-    f.quad("inside", [(u0, 0.0, 0.0), (u1, 0.0, 0.0), (u1, 0.0, -depth), (u0, 0.0, -depth)], (.12, .12, .125))
-    f.quad("inside", [(u0, v_top, -depth), (u1, v_top, -depth), (u1, v_top, 0.0), (u0, v_top, 0.0)], (.36, .36, .35))
+    # A back wall, ceiling, ends and floor, in a surface that's still drawn far away, so that nobody can see through.
+    f.rect("plain", u0, u1, -0.6, v_top, -depth, (.10, .10, .105))
+    f.quad("plain", [(u0, 0.0, 0.0), (u1, 0.0, 0.0), (u1, 0.0, -depth), (u0, 0.0, -depth)], (.12, .12, .125))
+    f.quad("plain", [(u0, v_top, -depth), (u1, v_top, -depth), (u1, v_top, 0.0), (u0, v_top, 0.0)], (.36, .36, .35))
+    f.quad("plain", [(u0, -0.6, 0.0), (u0, -0.6, -depth), (u0, v_top, -depth), (u0, v_top, 0.0)], (.16, .16, .16))
+    f.quad("plain", [(u1, -0.6, -depth), (u1, -0.6, 0.0), (u1, v_top, 0.0), (u1, v_top, -depth)], (.16, .16, .16))
     # Subtle strip luminaires inside the undercroft ceiling.
     n_bays = max(2, round(w / pier_step))
     bw = w / n_bays
@@ -262,8 +274,11 @@ def _undercroft_carpark(f, u0, u1, v_top, rng, pier_step=5.4):
         b = u0 + (i + 1) * bw - 0.26
         if i == n_bays // 2 and n_bays >= 3:
             continue  # Leave central vehicle entry opening clear!
-        f.box("concrete", a, b, -0.6, 0.85, -0.08, 0.06, CONCRETE_MID, "ft")
-        f.box("metal", a, b, 0.85, 0.95, -0.05, 0.05, DARK_METAL, "ftb")
+        f.box("brick_old", a, b, -0.6, 0.95, -0.10, 0.06, (.88, .78, .68), "f")
+        f.box("concrete", a, b, 0.95, 1.03, -0.12, 0.09, CONCRETE_MID, "ftb")
+        # Galvanised louvres above the wall, which is all that shows of the car park from the pavement.
+        for v in np.arange(1.12, v_top - 0.42, 0.24):
+            f.quad("metal", [(a, v, 0.02), (b, v, 0.02), (b, v + 0.17, -0.09), (a, v + 0.17, -0.09)], (.045, .05, .055))
 
 
 def build_supermarket(batch, bid, poly, pts, info, tags, ground, eaves, ridge, angle):
@@ -293,7 +308,7 @@ def build_supermarket(batch, bid, poly, pts, info, tags, ground, eaves, ridge, a
         parapet_mat, parapet_tint = "metal", HOMEBASE_GREEN
     elif is_trade:
         wall_h = float(np.clip(eaves - ground, 5.2, 7.6))
-        fascia_col = (.02, .05, .14) if "Jewson" in name else SLATE_CLAD
+        fascia_col = (.02, .05, .14) if "Jewson" in name else (.045, .060, .080)
         parapet_mat, parapet_tint = "metal", fascia_col
     else:
         wall_h = float(np.clip(eaves - ground, 4.4, 6.8))
@@ -338,7 +353,7 @@ def build_supermarket(batch, bid, poly, pts, info, tags, ground, eaves, ridge, a
                 for bi in range(n_bays):
                     ba, bb = bi * bw + 0.45, (bi + 1) * bw - 0.45
                     if bi % 2 == 0:
-                        f.box("wood", ba, bb, deck_h + 0.35, wall_h - 1.25, 0.0, 0.06, TIMBER_CLAD, "flrtb")
+                        _boarding(f, ba, bb, deck_h + 0.35, wall_h - 1.25, 0.06)
                     else:
                         _curtain_wall_band(f, ba, bb, deck_h + 0.85, wall_h - 1.35, rng, mullion_step=1.5)
                 # Crisp deep Waitrose-green upper fascia band + cantilevered metal eaves canopy.
@@ -348,7 +363,7 @@ def build_supermarket(batch, bid, poly, pts, info, tags, ground, eaves, ridge, a
                     _draw_sign_quad(f, sign, w * 0.5, wall_h - 0.58, 0.15, min(w * 0.48, 8.0), 0.78, WHITE)
             else:
                 f.rect("brick_old", 0.0, w, -0.6, 2.85, 0.0, (.92, .80, .70))
-                f.rect("wood", 0.0, w, 2.85, wall_h - 1.15, 0.0, TIMBER_CLAD)
+                _boarding(f, 0.0, w, 2.85, wall_h - 1.15, 0.03)
                 f.box("paint", 0.0, w, wall_h - 1.15, wall_h, 0.0, 0.12, WAITROSE_GREEN, "flrtb")
                 f.box("metal", 0.0, w, wall_h - 0.12, wall_h + 0.05, 0.0, 0.55, DARK_METAL, "flrtb")
         elif is_homebase or is_trade:

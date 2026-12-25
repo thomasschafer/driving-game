@@ -282,7 +282,7 @@ def dress(batch, world, layout, height, plots, empty, rng):
     """Build every boundary, gate, bed and bin. Returns lines that cars can't cross."""
     ground = height.bare
     fence = Fence(batch, layout, ground, rng)
-    hard = unary_union([d[0] for d in layout.drives]).buffer(.12)
+    hard = unary_union([*(d[0] for d in layout.drives), layout.beds()[1]]).buffer(.12)
     shapely.prepare(hard)
     gardens = layout.gardens.difference(hard).buffer(-.12)
     shapely.prepare(gardens)

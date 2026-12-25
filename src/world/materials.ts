@@ -31,8 +31,8 @@ class ReflectionNode extends THREE.EnvironmentNode {
 const MASONRY = ['brick_old', 'brick_red', 'brick_dark', 'stone', 'ashlar', 'render', 'tiles', 'slate', 'concrete', 'hedge'];
 const WALLS = 6;
 
-/** How deep and warm brick and clay tile print; tunable as `game.brick`. */
-export const BRICK = { depth: uniform(1.15), tint: uniform(new THREE.Color(1.1, 1.06, 0.95)), bump: uniform(1.6) };
+/** How deep brick and clay tile print, and their colour; tunable as `game.brick`. */
+export const BRICK = { depth: uniform(1.15), tint: uniform(new THREE.Color(0.94, 1.05, 1.08)), bump: uniform(1.6) };
 
 type Surfaces = Record<string, { source: string; size: [number, number] }>;
 

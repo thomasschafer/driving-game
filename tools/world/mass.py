@@ -139,7 +139,7 @@ def _try_hipped(poly, axis, across, eaves, rise, overhang):
 
 
 def _window_recessed(f, u, v, ww, wh, trim, sill_col, lintel_col, rng):
-    """Background window with 6 cm shadowed frame reveal, projecting sill and header lintel (26 tris)."""
+    """Background window with 6 cm shadowed frame reveal, projecting sill and header lintel (22 tris)."""
     hw = ww / 2
     u0, u1, v0, v1 = u - hw, u + hw, v, v + wh
     # Glass set at w=0.014 inside a projecting frame & lintel surround so it reads with genuine depth.
@@ -148,7 +148,7 @@ def _window_recessed(f, u, v, ww, wh, trim, sill_col, lintel_col, rng):
     # Projecting stone/painted sill casting shadow below.
     f.box("plain", u0 - .055, u1 + .055, v0 - .085, v0 + .01, 0, .095, sill_col, "ftb")
     # Projecting lintel header casting shadow across the top of the glass.
-    f.box("plain", u0 - .05, u1 + .05, v1 - .01, v1 + .15, 0, .072, lintel_col, "fb")
+    f.box("plain", u0 - .05, u1 + .05, v1 - .01, v1 + .15, 0, .072, lintel_col, "f")
     # Deep side jambs (front face + shadowed inner reveal facing the glass).
     jamb = .052
     f.rect("plain", u0, u0 + jamb, v0, v1, .064, trim)
@@ -157,7 +157,7 @@ def _window_recessed(f, u, v, ww, wh, trim, sill_col, lintel_col, rng):
     f.quad("plain", [(u1 - jamb, v0, .014), (u1 - jamb, v0, .064), (u1 - jamb, v1, .064), (u1 - jamb, v1, .014)], tuple(c * .78 for c in trim))
     # Sash meeting rail + central vertical bar.
     mid = v0 + wh * .50
-    f.box("plain", u0 + jamb, u1 - jamb, mid - .022, mid + .022, .016, .042, trim, "fb")
+    f.box("plain", u0 + jamb, u1 - jamb, mid - .022, mid + .022, .016, .042, trim, "f")
     f.rect("plain", u - .016, u + .016, v0 + .03, v1 - .03, .024, trim)
 
 

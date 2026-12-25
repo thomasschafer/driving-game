@@ -29,7 +29,7 @@ const SLAPS = 40;
 
 /** The player's electric car, synthesised as motor whine, tyre roar, wind, tyre squeal and bumps, with the cars that go past and the birds about. */
 export class CarAudio {
-  private context: AudioContext | undefined;
+  private readonly context = new AudioContext();
   private motor!: { osc: OscillatorNode; gain: GainNode; ratio: number }[];
   private road!: GainNode;
   private roadTone!: BiquadFilterNode;
@@ -43,30 +43,31 @@ export class CarAudio {
   private silenced = false;
 
   constructor() {
-    // Browsers only allow sound after the player does something.
+    // Opening the sound device holds everything up for a moment, so it's done while the game loads.
+    this.build();
+    // Browsers only allow sound after the player does something, and phones suspend it whenever the page is in the background.
     const begin = () => {
-      if (!this.context) this.build();
-      // Phones suspend it when the page goes into the background, and it needs waking by hand.
-      else if (this.context.state !== 'running' && !this.silenced) void this.context.resume();
+      if (this.context.state !== 'running' && !this.silenced) void this.context.resume();
     };
     addEventListener('keydown', begin);
     addEventListener('pointerdown', begin);
     addEventListener('gamepadconnected', begin);
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) void this.context?.suspend();
-      else if (!this.silenced) void this.context?.resume();
+      if (document.hidden) void this.context.suspend();
+      else if (!this.silenced && navigator.userActivation.hasBeenActive) void this.context.resume();
     });
   }
 
   /** For good, when the game has stopped. */
   silence(): void {
     this.silenced = true;
-    void this.context?.suspend();
+    void this.context.suspend();
   }
 
   update(vehicle: Vehicle, throttle: number, others: readonly PassingCar[]): void {
     const { context } = this;
-    if (!context) return;
+    // Its clock stands still until then, so changes would only pile up.
+    if (context.state !== 'running') return;
     const now = context.currentTime;
     const v = Math.abs(vehicle.forward);
     const set = (param: AudioParam, value: number) => param.setTargetAtTime(value, now, 0.06);
@@ -124,8 +125,7 @@ export class CarAudio {
   }
 
   private build(): void {
-    const context = new AudioContext();
-    this.context = context;
+    const { context } = this;
     const master = context.createDynamicsCompressor();
     master.connect(context.destination);
     this.master = master;
@@ -194,7 +194,7 @@ export class CarAudio {
 
   /** One bird somewhere about: a sparrow's few flat chirps, or a phrase of a blackbird's whistle. */
   private sing(now: number, level: number): void {
-    const context = this.context!;
+    const { context } = this;
     const pan = context.createStereoPanner();
     pan.pan.value = Math.random() * 1.6 - 0.8;
     pan.connect(this.master);
@@ -246,7 +246,7 @@ export class CarAudio {
   }
 
   private thump(strength: number): void {
-    const context = this.context!;
+    const { context } = this;
     const source = context.createBufferSource();
     const filter = context.createBiquadFilter();
     const gain = context.createGain();

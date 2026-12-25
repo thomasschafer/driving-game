@@ -24,6 +24,7 @@ import glb
 import houses
 import plots
 import roads
+import sidewalls
 import signage
 import sprites
 import suburb
@@ -33,7 +34,7 @@ from facade import front
 from frontage import frontages, load
 from furniture import furnish
 from ground import FAR, KERB, SETTS_FROM, SETTS_REACH, Layout, Terrain, add_bridges, lay, waters
-from kit import Batch, Frame
+from kit import BLOCK, Batch, Frame, block_of
 from landmarks import LANDMARKS
 from mass import flank_window, mass
 from parking import blockers, outline, park
@@ -45,6 +46,7 @@ ASSETS = ROOT / "public" / "assets"
 ORIGIN = (497050.0, 143850.0)
 HEIGHT_CELL, KERB_CELL = 2.0, .5
 WALLS_WITHIN = 60.0
+SUNK = .12                    # How far the pavement may rise above a shop's floor at the uphill end.
 # Too small or too plain to need extra vertices for the baked light.
 PLAIN = ("plain", "inside", "lamp", "sign", "glass", "shopglass", "metal", "paint", "marking", "lantern", "under", "field", "water", "hedge", "cutout", "decal")
 
@@ -112,16 +114,15 @@ def join_masonry(parts):
     parts["masonry"] = {k: np.concatenate([p[k] for p in joined]) for k in joined[0]}
 
 
-def blocks(part, ways, size=96.0):
+def blocks(part, ways):
     """
     Split a surface into square blocks, so that the game can skip what's out of view, and sort them into sections by the
     nearest driven road. Everything far away is one block of the "backdrop".
     """
-    centre = part["position"][part["index"]].mean(1)[:, :2]
-    cell = np.floor(centre / size).astype(int)
-    names, middle = list(ways), shapely.points((cell + .5) * size)
+    cell = block_of(part["position"][part["index"]].mean(1))
+    names, middle = list(ways), shapely.points((cell + .5) * BLOCK)
     gaps = np.stack([shapely.distance(middle, ways[n]) for n in names])
-    section, far = gaps.argmin(0), gaps.min(0) > FAR + size
+    section, far = gaps.argmin(0), gaps.min(0) > FAR + BLOCK
     cell[far], section[far] = 10_000, len(names)
     for key in np.unique(np.column_stack([section, cell]), axis=0):
         used, index = np.unique(part["index"][(section == key[0]) & (cell == key[1:]).all(1)], return_inverse=True)
@@ -147,12 +148,17 @@ def shops(batch, world, height):
     roofs = Roofs()
     fronts = [f for f in frontages(world) if f["tags"].get("building") != "roof" and f["tags"].get("amenity") != "shelter"]
     for f in fronts:
-        base = float(min(height(np.array([f["a"], f["b"]])))) + KERB
-        f["ground"] = base
+        ends = height(np.array([f["a"], f["b"]])) + KERB
+        # On a slope the floor is level with the pavement near its high end, so that the front isn't buried there.
+        base = float(max(ends.min(), ends.max() - SUNK))
+        f["ground"], f["foot"], f["uphill"] = base, float(base - ends.min()), int(ends.argmax())
         f["eaves"], f["ridge"], f["deep"] = roofs.profile(f["a"], f["b"], base)
         f["eaves"] = max(f["eaves"], 3.6)
         f["ridge"] = max(f["ridge"], f["eaves"] + .3)
         f["style"] = choose(f)
+        if f["style"].shop and f["foot"] > .2:
+            # The door is where there's no step up to it.
+            f["style"].shop = f["style"].shop | {"door": float(f["uphill"])}
     names = {f["id"]: (f["tags"]["name"], f["id"] // 7) for f in fronts if f["tags"].get("name")}
     signs = atlas(names, ASSETS / "textures" / "signs.webp")
     slabs, named = {}, set()
@@ -168,7 +174,7 @@ def shops(batch, world, height):
         sign = signs.get(f["id"]) if f["edge"] == chosen and f["id"] not in named else None
         if f["width"] >= 2.4 and f["edge"] == chosen:
             named.add(f["id"])
-        front(batch, a, b, f["ground"], f["eaves"], f["ridge"], f["deep"], s, sign, f["id"] + i)
+        front(batch, a, b, f["ground"], f["eaves"], f["ridge"], f["deep"], s, sign, f["id"] + i, foot=f["foot"] + .1 if f["foot"] > .02 else 0)
         u = (b - a) / np.linalg.norm(b - a)
         back = np.array([-u[1], u[0]]) * f["deep"] * 2
         slabs.setdefault(f["id"], []).append(Polygon([a, b, b + back, a + back]))
@@ -263,6 +269,7 @@ def main():
     trunks = trees.build(world, driven, height.bare, ROOT, layout.lanes, unary_union([layout.lanes.buffer(.6), layout.solid, layout.decks.buffer(5), layout.ballast.buffer(1), layout.water.buffer(-1), *(d[0] for d in layout.drives)]), layout.water, layout.town.buffer(22))
     drivable(world, layout, height, posts + trunks, cars, rails)
 
+    sidewalls.dress(batch, world, height, driven)
     parts = batch.parts()
 
     def detail(centres):

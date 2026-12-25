@@ -1032,8 +1032,11 @@ def _pediment_block(f, u0, u1, eaves, rise, style, open_bed=False, crest=False, 
         _royal_crest(f, mc, eaves + rise * .62, span)
 
 
-def front(batch, a, b, ground, eaves, ridge, deep, style, sign, seed, ends=(True, True)):
-    """One building's street front, from ground corner a to b (anticlockwise round the building), with its roof."""
+def front(batch, a, b, ground, eaves, ridge, deep, style, sign, seed, ends=(True, True), foot=0.0):
+    """
+    One building's street front, from ground corner a to b (anticlockwise round the building), with its roof. On a slope the
+    pavement falls away below the floor by up to `foot` metres.
+    """
     if style.window not in VALID_WINDOWS:
         raise ValueError(f"Unknown window style: {style.window}")
     if style.lintel not in VALID_LINTELS:
@@ -1071,9 +1074,12 @@ def front(batch, a, b, ground, eaves, ridge, deep, style, sign, seed, ends=(True
     storey = (eaves - first) / max(storeys, 1) if storeys > 0 else 0
 
     # Flank and back walls, seen where the neighbours are lower or missing.
-    f.shifted(0, 0, 0).turned(-1).rect(style.wall, -2 * deep, 0, 0, eaves, 0, style.tint)
-    f.shifted(width, 0, 0).turned(1).rect(style.wall, 0, 2 * deep, 0, eaves, 0, style.tint)
-    f.quad(style.wall, [(width, 0, -2 * deep), (0, 0, -2 * deep), (0, eaves, -2 * deep), (width, eaves, -2 * deep)], style.tint)
+    f.shifted(0, 0, 0).turned(-1).rect(style.wall, -2 * deep, 0, -foot, eaves, 0, style.tint)
+    f.shifted(width, 0, 0).turned(1).rect(style.wall, 0, 2 * deep, -foot, eaves, 0, style.tint)
+    if foot:
+        shopped = has_full_shop and "paint" in style.shop
+        f.box("paint" if shopped else style.wall, 0, width, -foot, .02, -.3, .13 if shopped else .03, style.shop.get("stall_colour", style.shop["paint"]) if shopped else style.tint, "flrt")
+    f.quad(style.wall, [(width, -foot, -2 * deep), (0, -foot, -2 * deep), (0, eaves, -2 * deep), (width, eaves, -2 * deep)], style.tint)
 
     # Regular upper (and ground, if non-shop) window openings.
     holes = []

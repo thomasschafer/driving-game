@@ -3,6 +3,14 @@ import numpy as np
 import mapbox_earcut as earcut
 from shapely.geometry import Polygon
 
+# The world is drawn in square blocks this many metres across.
+BLOCK = 96.0
+
+
+def block_of(points):
+    """Which block each point is in."""
+    return np.floor(np.asarray(points)[..., :2] / BLOCK).astype(int)
+
 
 class Batch:
     """Collects quads and triangles per material."""

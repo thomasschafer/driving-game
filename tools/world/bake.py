@@ -17,6 +17,7 @@ BAKE_SCALE = 5.0
 SUN_BEARING, SUN_BOOST = np.radians(142), 1.45   # As in src/render/sky.ts.
 RAYS, BOUNCES = 16 if "--draft" in sys.argv else 144, 2
 WEATHER_HEIGHT = 12.0
+GRAIN = .5 if "--draft" in sys.argv else .28            # How much neighbouring samples differ by chance, as a ratio.
 ALBEDO = {"brick_old": (.30, .17, .12), "brick_red": (.36, .17, .11), "brick_dark": (.20, .11, .09), "stone": (.33, .27, .19), "render": (.72, .71, .69), "tiles": (.24, .11, .07),
           "slate": (.12, .13, .14), "setts": (.10, .095, .09), "pavers": (.17, .10, .08), "paving": (.36, .33, .29), "asphalt": (.10, .10, .10), "asphalt_old": (.12, .12, .12),
           "grass": (.09, .13, .04), "ashlar": (.52, .47, .38), "concrete": (.40, .39, .36), "clay": (.30, .13, .08), "lead": (.2, .21, .22), "glass": (.03, .03, .03), "under": (.1, .1, .1), "field": (.07, .11, .04), "water": (.03, .04, .035), "hedge": (.05, .085, .025)}
@@ -120,6 +121,19 @@ def _trace(job):
     return np.column_stack([np.pi * light.reshape(n, RAYS, 3).mean(1), buried])
 
 
+def calmed(light, where, reach=1.1, others=12):
+    """
+    Take the grain out of the traced light, which shows as blotches on big pale walls, by averaging each sample with those beside
+    it that face the same way. Neighbours that differ by a lot are left out, so that contact shadows stay sharp.
+    """
+    gap, near = cKDTree(where).query(where, others, distance_upper_bound=reach * 2.2, workers=-1)
+    near = np.where(np.isfinite(gap), near, np.arange(len(where))[:, None])
+    tone = np.log(light @ [.2126, .7152, .0722] + .02)
+    weight = np.exp(-np.minimum(gap, 99) ** 2 / (2 * reach ** 2)) * np.exp(-(tone[near] - tone[:, None]) ** 2 / (2 * GRAIN ** 2))
+    weight[:, 0] = 1
+    return np.einsum("ij,ijk->ik", weight, light[near]) / weight.sum(1, keepdims=True)
+
+
 def bake(parts, height, blockers=None):
     """
     Adds a `light` array (n, 4) to every part: baked light, then height above the ground as a share of WEATHER_HEIGHT, for
@@ -158,9 +172,10 @@ def bake(parts, height, blockers=None):
         light = np.concatenate(pool.map(_trace, jobs, chunksize=2))
     # Samples that mostly see the backs of surfaces start inside something solid, so borrow from the nearest good neighbour.
     bad, light = light[:, 3] > .2, light[:, :3]
-    where = np.column_stack([points, normals * .5])
+    where = np.column_stack([points, normals * 3])
     light[bad] = light[~bad][cKDTree(where[~bad]).query(where[bad], workers=-1)[1]]
     print("replaced", f"{bad.mean():.1%}", "of samples")
+    light = calmed(light, where)
     for k, (start, inverse) in spans.items():
         e = light[start + inverse]
         parts[k]["light"] = np.column_stack([np.sqrt(np.clip(e / BAKE_SCALE, 0, 1)), np.clip((parts[k]["position"][:, 2] - height(parts[k]["position"][:, :2])) / WEATHER_HEIGHT, 0, 1)]).astype("f4")
