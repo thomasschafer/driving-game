@@ -1307,6 +1307,8 @@ def waitrose_godalming(batch, b, ground, height=None):
                     _draw_sign(f, "landmark:waitrose", w * .65, eaves_v - .46, .165, 6.8, .68, WHITE)
 
 
+from landmarks_area import AREA_LANDMARKS, AREA_SIGNS
+
 LANDMARK_SIGNS = {
     "landmark:united_church": ("Godalming\nUnited Church", 1),
     "landmark:st_john": ("ST JOHN THE\nEVANGELIST", 4),
@@ -1315,6 +1317,7 @@ LANDMARK_SIGNS = {
     "landmark:waitrose": ("Waitrose", 4),
     "landmark:fire_station": ("GODALMING FIRE STATION", 2),
     **ROUTE_SIGNS,
+    **AREA_SIGNS,
 }
 
 LANDMARKS = {
@@ -1327,4 +1330,5 @@ LANDMARKS = {
     373757622: borough_hall_and_council,
     301054186: waitrose_godalming,
     **ROUTE_LANDMARKS,
+    **AREA_LANDMARKS,
 }
