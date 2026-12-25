@@ -1,6 +1,6 @@
 """Fixed views of the car in the running game: compare.py OUTDIR [photos|chase|close] [place]. Needs `npm run dev`, with PORT if it isn't 5173.
 
-`photos` puts the game's render from each solved camera beside its photo, `chase` shows the car as the player sees it, and
+`photos` puts the game's render from each solved camera beside its photo, `chase` shows the car as the player sees it, as sharp as on a laptop's screen, and
 `close` looks at its details. Sheets are written as OUTDIR/photos.jpg and so on.
 """
 import subprocess
@@ -32,7 +32,8 @@ def chase(place, bearing=0., back=8.6, lens=34, up=2.95, ahead=6):
     return view(place, (-back * np.cos(a), back * np.sin(a), up), (ahead * np.cos(a), -ahead * np.sin(a), 1.), lens)
 
 
-CHASE = [chase(HIGH_STREET), chase(HIGH_STREET, 38), chase(HIGH_STREET, -38), chase(HIGH_STREET, 14), chase(SHADE), chase(OPEN), chase(OPEN, 38), chase(TREES), chase(TREES, -38)]
+# In sun, in the shade of buildings, under trees, on setts, in corners both ways, uphill, by a wall, and with the sun ahead.
+CHASE = [chase(OPEN), chase(SHADE), chase(TREES), chase(HIGH_STREET), chase(OPEN, 25), chase(SHADE, -25), chase("nightingale:120"), chase("farncombe:60"), chase("wey:-120")]
 CLOSE = [("-4.2,1.6,1.5", "-2.2,.5,.9", 34), ("-3.6,-2.6,1.0", "-1.5,-.9,.5", 34), ("-2.5,3.4,.9", "-1.4,.95,.45", 30), ("0,4.2,1.35", "0,.9,.85", 44), ("-4.5,-.6,2.3", "-1.6,0,1.5", 34), ("4.4,2.6,1.2", "2,.6,.75", 34)]
 
 
@@ -67,8 +68,11 @@ def beside(out, place):
     sheet.save(out / "photos.jpg", quality=88)
 
 
-def tiled(out, name, views, columns):
-    shots = shoot(out / name, views, (1280, 720))
+def tiled(out, name, views, columns, size=(1280, 720), crop=None):
+    shots = shoot(out / name, views, size)
+    if crop:
+        for shot in shots:
+            Image.open(shot).crop(crop).save(shot)
     subprocess.run([sys.executable, ROOT / "tools" / "contact.py", out / f"{name}.jpg", str(columns), "760", *shots], check=True)
 
 
@@ -79,7 +83,7 @@ def main():
         if kind == "photos":
             beside(out, place)
         elif kind == "chase":
-            tiled(out, kind, CHASE, 3)
+            tiled(out, kind, CHASE, 3, (2560, 1440), (800, 700, 1760, 1440))
         elif kind == "close":
             tiled(out, kind, ["/".join((place, eye, target, str(lens))) for eye, target, lens in CLOSE], 2)
         else:

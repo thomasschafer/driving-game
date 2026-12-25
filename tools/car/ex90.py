@@ -95,10 +95,9 @@ def cabin(x, y, z):
     f = smax(f, front, .03)
     f = smax(f, rear, .02)
     under = crown - .055
-    # The spoiler sinks into the roof towards its front, so that no edge shows where they join.
-    t = np.clip((x + 2.22) / .27, 0, 1)
-    spoiler = smax(smax(z - crown + .02 * t * t * (3 - 2 * t), under - z, .014), smax(-2.40 + .07 * (a / .60) ** 2.5 - x, smax(x + 1.95, a - (cabin_side(1.64) + cabin_plan(x) + .002), .02), .018), .014)
-    return smin(f, spoiler, .008)
+    spoiler = smax(smax(z - crown, under - z, .014), smax(-2.40 + .07 * (a / .60) ** 2.5 - x, smax(x + 1.95, a - (cabin_side(1.64) + cabin_plan(x) + .002), .02), .018), .014)
+    # The top of the spoiler and the roof are one surface. Filleting them there would make it bulge, so only the underside is.
+    return smin(f, spoiler, .008 * np.clip((crown - .015 - z) / .02, 0, 1))
 
 
 def body(x, y, z):
@@ -319,8 +318,6 @@ def build(cell, fine=.006, flap=False):
     s.groove(rear(poly(TAILGATE, .045)), .0062, "gap", .014, ("paint", "lamp_dark"), lambda p: p[:, 0] + 2.11)
     s.groove(bonnet_field, .0045, "gap", .014, PAINT)
     s.groove(above(poly(both(GLASS_ROOF), .02), 1.5), .004, "gap", .006, ("paint", "gloss"))
-    # The tailgate's edge across the roof.
-    s.groove(lambda p: p[:, 0] + 2.100 + .10 * (np.abs(p[:, 1]) / .60) ** 3, .0045, "gap", .012, PAINT, lambda p: 1.60 - p[:, 2])
     # Door handles, standing just proud of the doors, and the charging flap on the left.
     for x in (-1.195, -.065):
         handle = side(poly([(x - .108, 1.052), (x + .108, 1.052), (x + .108, 1.092), (x - .108, 1.092)], .012))

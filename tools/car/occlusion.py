@@ -1,4 +1,7 @@
-"""How much of the sky and street each point of the car can see past the rest of it, and how much dust the wheels throw there."""
+"""
+How much of the sky and street each point of the car can see past the rest of it, how much dust the wheels throw there, and where
+the car mirrors itself.
+"""
 import numpy as np
 from embreex import rtcore_scene
 from embreex.mesh_construction import TriangleMesh
@@ -14,6 +17,11 @@ THROUGH = {"glass": .75, "glass_dark": .30, "lens": 1.}
 SPACING, TURN = .007, .02
 # The road that the car itself keeps dark, in metres from the middle.
 SHADED_ROAD = (2.25, .80)
+
+# Where the player's camera is, in metres back and up from the car, and how many degrees it swings round to one side: when it's
+# more or less behind, and in corners.
+CHASE = (8.6, 2.95)
+BEHIND, SWUNG = np.linspace(-14, 14, 12), np.linspace(16, 44, 12)
 
 
 def scene(triangles):
@@ -34,15 +42,15 @@ def around(n, count):
     return local[None, :, :1] * t[:, None] + local[None, :, 1:2] * b[:, None] + local[None, :, 2:] * n[:, None]
 
 
-def visible(v, n, solid, panes):
-    """The share of the light reaching each point that isn't blocked, from samples a little way apart."""
+def spread(v, n, measure):
+    """Whatever `measure` finds at points and normals a little way apart, blended between them."""
     where = np.concatenate([v, n * TURN], 1)
     _, first = np.unique(np.round(where / SPACING).astype("i4"), axis=0, return_index=True)
-    light = sampled(v[first], n[first], solid, panes)
+    found = measure(v[first], n[first])
     gap, near = cKDTree(where[first]).query(where, min(6, len(first)), workers=-1)
     gap, near = gap.reshape(len(v), -1), near.reshape(len(v), -1)
     weight = np.exp(-(gap / SPACING) ** 2) + 1e-9
-    return (light[near] * weight).sum(1) / weight.sum(1)
+    return (found[near] * weight).sum(1) / weight.sum(1)
 
 
 def sampled(v, n, solid, panes, lift=.0025):
@@ -60,6 +68,23 @@ def sampled(v, n, solid, panes, lift=.0025):
     return out
 
 
+def mirrored(v, n, solid, bearings, lift=.004):
+    """
+    The share of `bearings` from which the chase camera sees the car reflected in itself here, and not its surroundings. The
+    camera swings towards whichever side of the car the point is on.
+    """
+    hits = np.zeros(len(v))
+    side = np.where(v[:, 1] < 0, -1., 1.)
+    for a in np.radians(bearings):
+        eye = np.stack([np.full(len(v), -CHASE[0] * np.cos(a)), CHASE[0] * np.sin(a) * side, np.full(len(v), CHASE[1])], 1)
+        d = v - eye
+        d /= np.linalg.norm(d, axis=1, keepdims=True)
+        facing = (d * n).sum(1)
+        ray = d - 2 * facing[:, None] * n
+        hits += (solid.run((v + n * lift).astype("f4"), ray.astype("f4"), query="OCCLUDED") >= 0) & (facing < 0)
+    return hits / len(bearings)
+
+
 def dust(v):
     """Road film, from 0 to 1: along the sills, thickest behind each wheel, and thinly over the back, where the air swirls."""
     x, _, z = v.T
@@ -73,13 +98,18 @@ def dust(v):
 
 
 def add(groups, track):
-    """Append (visible light, dust, 0, 1) to every part of the body, the wheels and what's behind them."""
+    """
+    Append four numbers from 0 to 1 to every part of the body, the wheels and what's behind them: visible light, dust, and how
+    much the car mirrors itself for a camera behind it and for one that has swung round to that side.
+    """
     body, wheel = groups["body"], groups["wheel"]
     flat = lambda part: part[0][part[2]]
     road = np.array([[-SHADED_ROAD[0], -SHADED_ROAD[1], 0], [SHADED_ROAD[0], -SHADED_ROAD[1], 0], [SHADED_ROAD[0], SHADED_ROAD[1], 0], [-SHADED_ROAD[0], SHADED_ROAD[1], 0]])[[[0, 1, 2], [0, 2, 3]]]
     turning = [wheel[k] for k in ("tyre", "rim_black", "blade")]
     places = [P.frame((s, 0, 0), (0, s, 0), (x, s * track / 2, WHEEL_Z)) for s in (1, -1) for x in (AXLE, -AXLE)]
-    whole = scene(np.concatenate([road, *(flat(p) for k, p in body.items() if k not in THROUGH), *(flat(P.moved(p, m)) for m in places for p in turning)]))
+    opaque = [*(flat(p) for k, p in body.items() if k not in THROUGH), *(flat(P.moved(p, m)) for m in places for p in turning)]
+    whole = scene(np.concatenate([road, *opaque]))
+    shell = scene(np.concatenate([*opaque, *(flat(body[k]) for k in THROUGH if k in body and k != "lens")]))
     panes = [(scene(flat(body[k])), share) for k, share in THROUGH.items() if k in body and share < 1]
     alone = scene(np.concatenate([flat(p) for k, p in wheel.items()]))
     out = {}
@@ -89,11 +119,13 @@ def add(groups, track):
             if name == "shadow":
                 out[name][label] = (v, n, t, None)
                 continue
+            own = np.zeros((len(v), 2))
             if name == "body":
-                light = visible(v, n, whole, panes)
+                light = spread(v, n, lambda p, m: sampled(p, m, whole, panes))
+                own = np.stack([spread(v, n, lambda p, m, b=b: mirrored(p, m, shell, b)) for b in (BEHIND, SWUNG)], 1)
             elif name == "hub":
-                light = visible(v + [AXLE, track / 2, WHEEL_Z], n, whole, panes)
+                light = spread(v + [AXLE, track / 2, WHEEL_Z], n, lambda p, m: sampled(p, m, whole, panes))
             else:
-                light = visible(v, n, alone, [])
-            out[name][label] = (v, n, t, np.column_stack([light, dust(v) if name == "body" else np.zeros(len(v)), np.zeros(len(v)), np.ones(len(v))]))
+                light = spread(v, n, lambda p, m: sampled(p, m, alone, []))
+            out[name][label] = (v, n, t, np.column_stack([light, dust(v) if name == "body" else np.zeros(len(v)), own]))
     return out
