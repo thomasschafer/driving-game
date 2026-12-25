@@ -3,6 +3,7 @@ import { attribute, cameraPosition, cameraViewMatrix, Fn, fract, mix, mx_noise_f
 import type { Assets } from '../assets';
 import type { Quality } from '../quality';
 import { leafNormal } from '../render/geometry';
+import { clearOfCamera } from './trees';
 
 /** As in tools/world/bake.py. */
 const BAKE_SCALE = 5;
@@ -62,11 +63,11 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   };
 
   /** Dirt splashed up from the pavement, rain streaks running down, and damp green patches low in the shade. */
-  const weathered = Fn(([clean]: [THREE.Node<'vec3'>]) => {
+  const weathered = Fn(([clean, streaky]: [THREE.Node<'vec3'>, THREE.Node<'float'>]) => {
     const patchy = mx_noise_float(positionWorld.mul(0.9)).mul(0.5).add(0.5);
     const splash = above.mul(-2.6).exp().mul(patchy.mul(0.6).add(0.4)).mul(0.55);
     const along = positionWorld.x.add(positionWorld.z);
-    const streaks = mx_noise_float(vec3(along.mul(4.5), positionWorld.y.mul(0.28), 3)).smoothstep(0.12, 0.75).mul(0.30);
+    const streaks = mx_noise_float(vec3(along.mul(4.5), positionWorld.y.mul(0.28), 3)).smoothstep(0.12, 0.75).mul(streaky);
     const damp = baked.g.smoothstep(0.25, 0.9).oneMinus().mul(above.mul(-0.9).exp()).mul(mx_noise_float(positionWorld.mul(2.3)).smoothstep(-0.1, 0.6)).mul(0.4);
     const dirty = mix(clean, clean.mul(vec3(0.42, 0.38, 0.33)), splash.add(streaks).clamp(0, 0.75));
     return mix(dirty, clean.dot(vec3(0.33)).mul(vec3(0.42, 0.52, 0.26)), damp);
@@ -169,8 +170,10 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   // Brick is the first three layers, and clay tile the seventh.
   const index = tint.a.mul(15);
   const fired = step(index, 2.5).add(step(index.sub(MASONRY.indexOf('tiles')).abs(), 0.5));
+  // Smooth, pale render shows every streak, so it gets fainter ones.
+  const isRender = step(index.sub(MASONRY.indexOf('render')).abs(), 0.5);
   const bare = mix(photo, photo.pow(vec3(BRICK.depth)).mul(BRICK.tint), fired).mul(tint.rgb).mul(drift);
-  masonry.colorNode = mix(bare, weathered(bare), isWall);
+  masonry.colorNode = mix(bare, weathered(bare, mix(0.30, 0.11, isRender)), isWall);
   masonry.normalNode = normalMap(texture(stackNormal, uv()).depth(layer), vec2(BRICK.bump));
   const arm = texture(stackSurface, uv()).depth(layer);
   masonry.roughnessNode = arm.g.clamp(0.05, 1);
@@ -200,7 +203,7 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   const cutout = new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide, alphaTest: 0.42 });
   const sprite = texture(cutouts, uv());
   cutout.colorNode = sprite.rgb.mul(tint.rgb);
-  cutout.opacityNode = sprite.a;
+  cutout.opacityNode = sprite.a.mul(mix(1, clearOfCamera, tint.a));
   cutout.normalNode = leafNormal;
   cutout.roughnessNode = mix(0.4, 0.75, tint.a);
   const backlit = positionWorld.sub(cameraPosition).normalize().dot(vec3(0.41, 0.74, 0.53)).max(0).pow(2);
