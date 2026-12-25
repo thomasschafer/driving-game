@@ -210,6 +210,8 @@ def kerbs(batch, layout, height):
 def edging(batch, layout, height):
     """The outer edges of the pavement, where it stands above a verge or a garden."""
     walk = layout.walk
+    if walk.is_empty:
+        return
     prepare(walk)
     edge = walk.boundary.difference(unary_union([layout.lanes.buffer(.03), layout.solid.buffer(.45), layout.decks, layout.region.boundary.buffer(.05)]))
     for path in polylines(shapely.line_merge(edge)):
