@@ -84,7 +84,7 @@ function tread<M extends THREE.MeshPhysicalNodeMaterial>(m: M): M {
   const sipe = angle.mul(72 / (2 * Math.PI)).add(across.mul(9)).fract().sub(0.5).abs().smoothstep(0.34, 0.44).mul(across.smoothstep(0.034, 0.042));
   const letters = mx_noise_float(vec3(angle.mul(38), radius.mul(30), at.z.sign())).smoothstep(0.05, 0.12)
     .mul(radius.sub(0.326).abs().smoothstep(0.008, 0.011).oneMinus()).mul(angle.mul(1).sin().abs().smoothstep(0.75, 0.8));
-  m.colorNode = mix(vec3(0.0085), vec3(0.0012), sipe.mul(crown)).add(vec3(0.006).mul(letters.mul(crown.oneMinus()))).add(crown.mul(0.004));
+  m.colorNode = mix(vec3(0.021, 0.0205, 0.0195), vec3(0.002), sipe.mul(crown)).add(vec3(0.008).mul(letters.mul(crown.oneMinus()))).add(crown.mul(0.012));
   return m;
 }
 
@@ -226,7 +226,7 @@ function materials(surroundings: Reflections, walk: boolean, ahead: THREE.Node<'
   return {
     paint, gloss, glass: glass(0.36), glass_dark: glass(rearWindow()), lens: glass(0.1, 0x020202),
     chrome: plain(0xd4d6da, 0.13, 1), trim: rubber, wiper: rubber, gap, shadow: gap, mirror: mirrorGlass(plain(0xffffff, 0.02, 1)),
-    lining: plain(0x2b2b2c, 0.95), cloth: inside(plain(0xa3a5a0, 0.8)), lamp_dark: housing, satin: plain(0x0c0c0d, 0.34),
+    lining: plain(0x2b2b2c, 0.95), cloth: inside(plain(0xa3a5a0, 0.8)), lamp_dark: housing, satin: make({ color: 0x0c0c0d, roughness: 0.34, specularIntensity: 0.5 }),
     tail_glow: lamp(0x2a0205, [1, 0.018, 0.05], lamps.tail), brake_glow: brakes,
     indicator: lamp(0x3a3836, [1, 0.3, 0.012], side.mul(5)), reverse: lamp(0x55575a, [1, 0.98, 0.93], lamps.reverse.mul(5)),
     head_glow: lamp(0x9a9c9e, [1, 0.97, 0.92], 2.6), reflector: make({ color: 0x5c0406, roughness: 0.15, clearcoat: 1 }),
