@@ -27,6 +27,7 @@ SETTS_FROM = 205.0            # Block paving starts where the High Street does.
 BRICKS_FROM = 72.0            # Brick covers everything from here to the shopfronts. Before it, the pavement keeps to the kerb, with lawns behind.
 SETTS_REACH = 9.0             # It covers the road this far either side of the centre line.
 HOLD, BANK = 1.6, 6.0         # A bridge's height carries on this far past its sides, and then gives way to the ground's by here.
+CIRCLE, PASSING = 6.2, 75.0    # The radius of a turning circle, and how often narrow lanes have a passing place.
 ISLAND = 420.0                # Square metres below which ground with road all round it is a traffic island.
 GREEN_USES = ("grass", "recreation_ground", "village_green", "cemetery", "meadow", "churchyard")
 # How far the ground's triangles may stray from the survey, by metres from the middle of the nearest road.
@@ -288,7 +289,7 @@ def rounded(lanes):
     Islands and the gaps between roads stay as they are.
     """
     islands = unary_union([Polygon(r) for g in polygons(lanes) for r in g.interiors if Polygon(r).area < ISLAND]).buffer(-.05)
-    for radius, most in ((4.5, 55.0), (18.0, 7.0)):
+    for radius, most in ((6.0, 70.0), (18.0, 7.0)):
         corners = polygons(lanes.buffer(radius).buffer(-radius).difference(lanes))
         lanes = unary_union([lanes, *(c.buffer(.01) for c in corners if c.area < most and not c.intersects(islands))])
     return lanes
@@ -377,6 +378,61 @@ def paved_beside(street):
     return out
 
 
+def dead_ends(world, streets, area):
+    """The ends of streets that lead nowhere else, as (street, point, direction it ends in)."""
+    meets = {}
+    for r in world["roads"]:
+        if r["tags"]["highway"] in WIDTHS:
+            for k, p in enumerate(r["pts"]):
+                meets[tuple(p)] = meets.get(tuple(p), 0) + (1 if k in (0, len(r["pts"]) - 1) else 2)
+    inside = area.buffer(-12)
+    for street in streets:
+        for end, before in ((0, 1), (-1, -2)):
+            p, q = street.line.coords[end], street.line.coords[before]
+            if meets.get(tuple(p), 0) == 1 and street.rank <= 3 and inside.contains(Point(p)):
+                d = np.subtract(p, q)
+                yield street, np.array(p), d / max(np.linalg.norm(d), 1e-6)
+
+
+def turning_places(world, streets, homes, area):
+    """
+    Somewhere to turn round: a circle where OpenStreetMap has one, and at the end of every other close whichever of a circle and
+    a hammerhead there's room for.
+    """
+    known = [Point(p["p"]) for p in world["points"] if p["tags"].get("highway") in ("turning_circle", "turning_loop")]
+    out = [p.buffer(CIRCLE) for p in known]
+    near = STRtree(known)
+    room = lambda shape: not len(homes.query(shape.buffer(1.1), predicate="intersects"))
+    for street, p, d in dead_ends(world, streets, area):
+        if len(near.query(Point(p), predicate="dwithin", distance=12)) or street.line.length < 35:
+            continue
+        n = np.array([-d[1], d[0]])
+        half = max(street.width, 4.6) / 2
+        tries = [Point(p + d * back + n * side).buffer(CIRCLE) for back in (0, -4, -8) for side in (0, 2.5, -2.5)]
+        # Hammerheads: a bar across the end, or to one side of it.
+        tries += [LineString([p + d * back + n * a, p + d * back + n * b]).buffer(half, cap_style="flat") for back in (-half, -half - 4) for a, b in ((-8, 8), (-half, 11), (half, -11))]
+        fits = next((shape for shape in tries if room(shape)), None)
+        if fits is not None:
+            out.append(fits)
+    return out
+
+
+def passing_places(streets, homes):
+    """Where narrow lanes widen enough for two cars to pass."""
+    out = []
+    for street in streets:
+        if street.width >= 4.5 or street.oneway or street.line.length < PASSING * 1.2:
+            continue
+        for s in np.arange(PASSING * .6, street.line.length - 20, PASSING):
+            for shift, side in ((0, 1), (0, -1), (12, 1), (12, -1), (-12, 1), (-12, -1)):
+                part = substring(street.line, max(s + shift - 12, 0), min(s + shift + 12, street.line.length))
+                shape = side_of(part, side * (6.4 - street.width / 2)) if part.length > 20 else None
+                if shape is not None and shape.is_valid and not len(homes.query(shape.buffer(1.0), predicate="intersects")):
+                    out.append(shape)
+                    break
+    return out
+
+
 class Layout:
     """
     Which ground is what. The whole map's roads, pavements and drives are here; `window` works out the rest for one part of it.
@@ -398,10 +454,12 @@ class Layout:
         named = {id(r) for r in ways if public(r) and r["tags"]["highway"] != "service"}
         flown = unary_union([f.path for f in terrain.flyovers]).buffer(.5)
         roads += [path.difference(flown).buffer(w / 2) for path, w, r in zip(paths, widths, ways) if id(r) not in named and path.intersects(area)]
+        blocks = STRtree([p for p in homes if p.is_valid and p.area > 12])
+        roads += turning_places(world, streets, blocks, area) + passing_places(streets, blocks)
         lanes = rounded(unary_union(roads)).buffer(1.2).buffer(-1.2).difference(self.solid.buffer(.9)).buffer(-.9).buffer(1.8).buffer(-.9)
         self.lanes = lanes = flowing(lanes).difference(self.solid.buffer(.6)).buffer(-1).buffer(1.8).buffer(-.8).simplify(.02).intersection(area)
         beside = unary_union([p for s in streets for p in paved_beside(s)])
-        walk = unary_union([lanes.buffer(PAVEMENT).intersection(beside), self.town.buffer(4.6), self.shops(14)]).difference(lanes).difference(self.solid.buffer(-.4)).intersection(area)
+        walk = unary_union([lanes.buffer(PAVEMENT).intersection(beside), self.town.buffer(4.6), self.shops(14), self.decks]).difference(lanes).difference(self.solid.buffer(-.4)).intersection(area)
         # Scraps left by a corner aren't worth a kerb.
         self.walk = unary_union([p for p in polygons(walk) if p.area > 6])
         self.water = unary_union(terrain.waters)

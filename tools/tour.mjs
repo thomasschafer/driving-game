@@ -1,7 +1,7 @@
 // Many views in one sitting, a second or so each: node tools/tour.mjs OUTDIR VIEW,VIEW... [WIDTHxHEIGHT]
 // A view is a place, as for shot.mjs (300, wey:120, farncombe:-40), or a place and a camera to look from, as for look.mjs:
-// 'town:75/back,side,up/ahead,side,up/lens', with views then separated by spaces. Files are numbered in order: 00.png, 01.png...
-// A place can also be any street on the map ('Busbridge Lane:200', in metres from one end), or a point and a bearing (@-120;340;90,
+// 'town:75/back,side,up/ahead,side,up/lens', with views then separated by spaces, and _ for spaces in names. Files are numbered in order: 00.png, 01.png...
+// A place can also be any street on the map ('Busbridge Lane:200', in metres from one end, or 'Busbridge Lane:50%'), or a point and a bearing (@-120;340;90,
 // in degrees anticlockwise from east).
 // Needs `npm run dev`, or another server with PORT set.
 import { mkdirSync } from 'node:fs';
@@ -14,7 +14,7 @@ const views = list.trim().split(list.includes('/') ? /\s+/ : ',').map((text) => 
   const [place, eye, target, lens = '40'] = text.split('/');
   const [road, at] = place.startsWith('@') ? [place, 0] : place.includes(':') ? place.split(':') : ['town', place];
   const triple = (s) => s?.split(',').map(Number);
-  return { road, at: Number(at), eye: triple(eye), target: triple(target), lens: Number(lens) };
+  return { road: road.replaceAll('_', ' '), at: at.endsWith?.('%') ? at : Number(at), eye: triple(eye), target: triple(target), lens: Number(lens) };
 });
 mkdirSync(out, { recursive: true });
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
@@ -57,9 +57,10 @@ for (const [i, view] of views.entries()) {
     }
     const route = window.routes[road];
     if (!route) throw new Error(`No road called ${road}`);
+    const length = (j) => Math.hypot(route[j][0] - route[j - 1][0], route[j][1] - route[j - 1][1]);
+    if (typeof at === 'string') at = (parseFloat(at) / 100) * route.slice(1).reduce((sum, _, j) => sum + length(j + 1), 0);
     let left = Math.abs(at);
     let k = 1;
-    const length = (j) => Math.hypot(route[j][0] - route[j - 1][0], route[j][1] - route[j - 1][1]);
     while (left > length(k)) {
       left -= length(k++);
       if (k === route.length) throw new Error(`${road}:${at} is past the end of the road`);
