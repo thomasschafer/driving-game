@@ -98,6 +98,7 @@ def build(window, atlases, signs, out, rays):
     roads.surface(batch, world, layout, height, gives)
     posts += signage.erect(batch, world, layout, height, gives, posts, cars)
     rails += railway.build(batch, layout, height)
+    rails += signage.closures(batch, height, window["ends"])
     rails += plots.dress(batch, layout, height, window["plots"], window["empty"])
     plots.riverside(batch, layout, height)
     trunks = window["trunks"]

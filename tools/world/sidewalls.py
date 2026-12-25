@@ -464,7 +464,11 @@ def spare_draws(batch, before):
         if not items:
             continue
         had = {tuple(block_of(p[t].mean(1).mean(0))) for p, *_, t in items[:before.get(name, 0)]}
-        batch.data[name] = items[:before.get(name, 0)] + [i for i in items[before.get(name, 0):] if tuple(block_of(i[0].mean(0))) in had]
+        kept = items[:before.get(name, 0)] + [i for i in items[before.get(name, 0):] if tuple(block_of(i[0].mean(0))) in had]
+        if kept:
+            batch.data[name] = kept
+        else:
+            del batch.data[name]
 
 
 def dress(batch, world, height, driven):
@@ -488,7 +492,8 @@ def dress(batch, world, height, driven):
         behind = wall.f.at((wall.u0 + wall.u1) / 2, 0, -.6)[:2]
         hit = next(((footprints[i][1], footprints[i][2]) for i in tree.query(Point(behind), predicate="intersects")), ({}, None))
         owner, owner_id = hit
-        if owner_id in LANDMARKS:
+        # Bridges and garden walls have no owner, and landmarks are finished already.
+        if owner_id is None or owner_id in LANDMARKS:
             continue
         # Whatever's added stays with its wall.
         batch.owned = True

@@ -9,8 +9,10 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import split
 
 import details
+from eras import era_of
 from facade import BLACK, CREAM, GOLD, WHITE, Style, _hanging_sign, _draw_sign_quad, front as build_front
 from kit import Frame
+from streets import seeded
 import modern
 import signs as sign_atlas
 import styles as street_styles
@@ -70,6 +72,11 @@ VALID_ARCHETYPES = (
     "edwardian_semi",
     "interwar_1930s",
     "postwar_infill",
+    "council",
+    "estate_1970s",
+    "estate_modern",
+    "villa",
+    "cottage",
     "modern_townhouse",
     "bungalow",
     "flats",
@@ -260,6 +267,33 @@ def _nearest_street(ctx, poly):
     return best_line, best_name, best_d
 
 
+def _era(ctx, poly, street):
+    """When a house was built, away from the drives round the town, whose houses are chosen street by street."""
+    if poly.distance(ctx["driven"]) < 40:
+        return None
+    kind = next((k for _, name, k in ctx["drivable_roads"] if name == street), "residential")
+    return era_of(street, kind)
+
+
+def _dwelling(era, homes, area, eaves, ridge, rng):
+    """The kind of house for an era, a size, and how many are joined together."""
+    if era == "victorian":
+        if homes >= 3 or area < 62:
+            return "victorian_terrace"
+        return "villa" if homes == 1 and area > 135 else "edwardian_semi"
+    if era == "villa":
+        return ("villa" if area > 95 else "cottage") if homes == 1 else "edwardian_semi" if homes == 2 else "victorian_terrace"
+    if era == "cottage":
+        return "villa" if area > 125 and homes == 1 else "cottage"
+    if era == "interwar":
+        return "interwar_1930s" if homes < 3 else "council"
+    if era == "council":
+        return "council"
+    if era == "modern":
+        return "estate_modern"
+    return "estate_1970s"
+
+
 def _classify_archetype(ctx, bid, poly, b, tags, street_name, cluster):
     """Determine the real Godalming/Farncombe building archetype from OSM tags, cluster and street."""
     btype = tags.get("building", "yes")
@@ -311,6 +345,10 @@ def _classify_archetype(ctx, bid, poly, b, tags, street_name, cluster):
     # Residential archetypes: pick consistently for the entire cluster (terrace or semi pair).
     crng = random.Random(cluster["id"] * 31 + 7)
     st = street_name or ""
+
+    era = _era(ctx, poly, st)
+    if era is not None:
+        return _dwelling(era, n_dwell, area, ev_h, rg_h, crng)
 
     if n_dwell >= 3:
         # Llanaway Close / Little Thatch are late-20th-century townhouses; Farncombe/Nightingale/Flambard rows are Victorian terraces.
@@ -1088,6 +1126,8 @@ def _build_residential(batch, bid, poly, pts, info, cluster, ground, eaves, ridg
     levels = 1 if (archetype == "bungalow" or rel_eaves < 4.0) else (3 if rel_eaves >= 7.6 else 2)
 
     # Cluster-shared materials & architectural style (so terrace & semi neighbours match!).
+    # Whole estates were built of the same bricks and tiles, whatever the houses do among themselves.
+    erng = seeded("estate", info["street_name"], archetype)
     if archetype == "victorian_terrace":
         use_stock = crng.random() < 0.38
         wall_mat = "brick_old" if use_stock else "brick_red"
@@ -1153,6 +1193,86 @@ def _build_residential(batch, bid, poly, pts, info, cluster, ground, eaves, ridg
         has_string = False
         front_gable = False
         gable_finish = "brick"
+    elif archetype == "council":
+        rendered = erng.random() < 0.38
+        wall_mat = "render" if rendered else erng.choice(("brick_red", "brick_old", "brick_old"))
+        wall_tint = erng.choice(RENDER_TINTS) if rendered else erng.choice(((.78, .62, .54), (.90, .78, .66), (.84, .70, .58)))
+        upper_mat, upper_tint = (wall_mat, wall_tint) if rendered or erng.random() < 0.6 else ("render", RENDER_TINTS[0])
+        roof_mat = "tiles"
+        lintel_kind = "none" if rendered else "soldier"
+        bay_kind = "none"
+        two_storey_bay = False
+        porch_kind = "modern"
+        win_kind = "casement_1930s" if hrng.random() < 0.35 else "wide_casement"
+        roof_kind = "full_hip" if erng.random() < 0.55 else "gable"
+        has_string = False
+        front_gable = False
+        gable_finish = "brick"
+    elif archetype == "estate_1970s":
+        wall_mat = erng.choice(("brick_old", "brick_old", "brick_dark", "brick_red"))
+        wall_tint = {"brick_old": erng.choice(((.88, .76, .60), (.80, .68, .56), (.96, .84, .66))), "brick_dark": (1.25, 1.05, .90), "brick_red": (.82, .68, .60)}[wall_mat]
+        upper_style = erng.choices(("tile_hung", "weatherboard", "brick", "render"), (.40, .28, .20, .12))[0]
+        if upper_style == "tile_hung":
+            upper_mat, upper_tint = "tiles", erng.choice(((.66, .50, .42), (.80, .60, .48), (.52, .44, .42)))
+        elif upper_style == "weatherboard":
+            upper_mat, upper_tint = "plain", erng.choice(((.84, .83, .78), (.84, .83, .78), (.12, .09, .07), (.42, .47, .46)))
+        else:
+            upper_mat, upper_tint = (wall_mat, wall_tint) if upper_style == "brick" else ("render", RENDER_TINTS[0])
+        roof_mat = "tiles"
+        lintel_kind = "none"
+        bay_kind = "none"
+        two_storey_bay = False
+        porch_kind = "modern"
+        win_kind = "wide_casement"
+        roof_kind = "gable"
+        has_string = False
+        front_gable = False
+        gable_finish = "tile_hung" if upper_style == "tile_hung" else "brick"
+    elif archetype == "estate_modern":
+        wall_mat = erng.choice(("brick_red", "brick_red", "brick_old"))
+        wall_tint = erng.choice(((1.02, .82, .70), (.92, .72, .60))) if wall_mat == "brick_red" else erng.choice(((1.06, .95, .74), (.98, .84, .68)))
+        upper_style = crng.choices(("brick", "render", "tile_hung"), (.60, .20, .20))[0]
+        upper_mat, upper_tint = {"brick": (wall_mat, wall_tint), "render": ("render", RENDER_TINTS[1]), "tile_hung": ("tiles", (.78, .58, .48))}[upper_style]
+        roof_mat = "tiles" if erng.random() < 0.72 else "slate"
+        lintel_kind = "arch_keystone" if erng.random() < 0.4 else "soldier"
+        bay_kind = "canted" if crng.random() < 0.3 else "none"
+        two_storey_bay = False
+        porch_kind = "edwardian"
+        win_kind = "casement_1930s"
+        roof_kind = "gable"
+        has_string = upper_mat == wall_mat and erng.random() < 0.5
+        front_gable = levels >= 2 and crng.random() < 0.45
+        gable_finish = "timber" if upper_style == "render" and erng.random() < 0.5 else "brick"
+    elif archetype == "villa":
+        # The big houses of the 1890s to 1920s, many by followers of Lutyens: Bargate stone or soft brick, tile-hung above.
+        wall_mat = crng.choices(("stone", "brick_red", "brick_old"), (.40, .38, .22))[0]
+        wall_tint = BARGATE_COL if wall_mat == "stone" else crng.choice(RED_BRICK_TINTS) if wall_mat == "brick_red" else crng.choice(STOCK_BRICK_TINTS)
+        upper_style = crng.choices(("tile_hung", "render", "same"), (.55, .20, .25))[0]
+        upper_mat, upper_tint = {"tile_hung": ("tiles", crng.choice(((.86, .62, .50), (.74, .54, .44)))), "render": ("render", RENDER_TINTS[1]), "same": (wall_mat, wall_tint)}[upper_style]
+        roof_mat = "tiles" if crng.random() < 0.85 else "slate"
+        lintel_kind = "stone" if upper_style == "same" and wall_mat != "stone" else "none"
+        bay_kind = "canted" if crng.random() < 0.6 else "none"
+        two_storey_bay = levels >= 2 and crng.random() < 0.4
+        porch_kind = "edwardian"
+        win_kind = crng.choice(("casement_1930s", "sash_plain", "casement_1930s"))
+        roof_kind = "gable" if crng.random() < 0.7 else "full_hip"
+        has_string = False
+        front_gable = levels >= 2 and crng.random() < 0.75
+        gable_finish = {"tile_hung": "tile_hung", "render": "timber", "same": "brick"}[upper_style]
+    elif archetype == "cottage":
+        wall_mat = crng.choices(("stone", "brick_old", "render"), (.50, .28, .22))[0]
+        wall_tint = {"stone": BARGATE_COL, "brick_old": (.98, .84, .72), "render": RENDER_TINTS[0]}[wall_mat]
+        upper_mat, upper_tint = ("tiles", (.80, .58, .46)) if levels >= 2 and crng.random() < 0.4 else (wall_mat, wall_tint)
+        roof_mat = "tiles"
+        lintel_kind = "none" if wall_mat != "brick_old" else "arch_keystone"
+        bay_kind = "none"
+        two_storey_bay = False
+        porch_kind = "edwardian" if crng.random() < 0.5 else "modern"
+        win_kind = "casement_1930s"
+        roof_kind = "gable"
+        has_string = False
+        front_gable = False
+        gable_finish = "tile_hung" if upper_mat == "tiles" else "brick"
     else:  # postwar_infill
         wall_mat = crng.choices(("brick_old", "brick_red", "render"), (.45, .40, .15))[0]
         wall_tint = crng.choice(RENDER_TINTS) if wall_mat == "render" else crng.choice(MODERN_BRICK_TINTS)
@@ -1180,7 +1300,12 @@ def _build_residential(batch, bid, poly, pts, info, cluster, ground, eaves, ridg
     if upper_mat == wall_mat:
         upper_tint = wall_tint
     rk = crng.uniform(0.82, 1.04)
-    roof_tint = (rk, rk * 0.96, rk * 0.92) if roof_mat == "tiles" else (rk * 0.94, rk * 0.96, rk * 1.02)
+    if archetype in ("council", "estate_1970s", "estate_modern", "interwar_1930s") and roof_mat == "tiles":
+        # Concrete tiles, which have gone brown or grey, all alike down the road. Clay stays redder.
+        rk = erng.uniform(0.62, 0.92) * crng.uniform(0.95, 1.05)
+        roof_tint = tuple(rk * c for c in erng.choice(((1.0, 0.90, 0.84), (0.86, 0.90, 0.92), (1.0, 0.80, 0.70), (0.80, 0.82, 0.84))))
+    else:
+        roof_tint = (rk, rk * 0.96, rk * 0.92) if roof_mat == "tiles" else (rk * 0.94, rk * 0.96, rk * 1.02)
     base_trim = crng.choice(TRIMS[:2])
     trim = base_trim if hrng.random() < 0.72 else hrng.choice(TRIMS)
     door_col = hrng.choice(DOOR_COLOURS)
@@ -1198,7 +1323,7 @@ def _build_residential(batch, bid, poly, pts, info, cluster, ground, eaves, ridg
         else:
             chimney_mode = "none"
     else:
-        chimney_mode = "standard" if archetype != "postwar_infill" or crng.random() < 0.45 else "none"
+        chimney_mode = "standard" if archetype not in ("postwar_infill", "estate_1970s", "estate_modern") or crng.random() < 0.45 else "none"
 
     z_fn, axis, across, middle, half, rise, hip_data = _build_roof_and_shells(
         batch, poly, pts, info, ground, eaves, ridge, angle, wall_mat, wall_tint,
@@ -1295,7 +1420,7 @@ def _build_residential(batch, bid, poly, pts, info, cluster, ground, eaves, ridg
         if is_primary and w >= 3.5:
             # Decide porch position & bay/garage span based on width and handedness.
             porch_w = min(1.22, max(0.96, w * 0.22))
-            has_garage = (archetype in ("postwar_infill", "bungalow") and w >= 6.8 and crng.random() < 0.72)
+            has_garage = (archetype in ("postwar_infill", "bungalow", "estate_1970s", "estate_modern") and w >= 6.8 and crng.random() < 0.72)
 
             if has_garage:
                 gw = 2.38
@@ -1487,7 +1612,7 @@ def _build_residential(batch, bid, poly, pts, info, cluster, ground, eaves, ridg
                 pipe_u = w - 0.08
             else:
                 pipe_u = 0.14 if door_on_right else w - 0.14
-            details.party_drainpipe(f, pipe_u, 0.0, eave_min - 0.08, hopper=(archetype in ("victorian_terrace", "edwardian_semi")))
+            details.party_drainpipe(f, pipe_u, 0.0, eave_min - 0.08, hopper=(archetype in ("victorian_terrace", "edwardian_semi", "villa")))
         if close and levels >= 2 and eave_min > 4.2 and hrng.random() < 0.42:
             au = (0.38 if door_on_right else w - 0.38)
             av = eave_min - 0.58

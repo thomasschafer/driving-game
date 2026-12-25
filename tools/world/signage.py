@@ -529,6 +529,22 @@ def station(street, world, lines):
     street.take(at + left(d) * .8, .06), street.take(at - left(d) * .8, .06)
 
 
+def closures(batch, height, ends):
+    """Barriers where roads run off the edge of the map: red and white planks on trestles. Returns the lines they stand on."""
+    lines = []
+    for p, out, wide in ends:
+        half = wide / 2 + 1.2
+        for way in (out, -out):
+            f = face(batch, p, way, float(height([p])[0]))
+            for v in (.42, .92):
+                for k, u in enumerate(np.arange(-half, half - .01, .5)):
+                    f.box("paint", u, min(u + .5, half), v, v + .24, 0, .03, (.62, .02, .02) if k % 2 else (.80, .80, .78), "ftb")
+            for u in (-half + .3, 0, half - .3):
+                f.box("metal", u - .04, u + .04, -.1, 1.2, -.03, 0, (.30, .31, .32), "flrt"), f.box("metal", u - .05, u + .05, 0, .06, 0, .45, (.30, .31, .32), "flrt")
+        lines.append(LineString([p - left(out) * half, p + left(out) * half]))
+    return lines
+
+
 def erect(batch, world, layout, height, gives, taken, cars):
     """Put up everything. Returns new collision circles as (x, y, radius)."""
     street = Street(batch, layout, height, KERB, taken, cars)

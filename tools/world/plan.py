@@ -26,11 +26,12 @@ import sprites
 import town
 import trees
 from frontage import load as load_world
-from ground import CELL, TILE, Layout, Surface, Terrain, add_bridges, waters
+from ground import CELL, TILE, Layout, Surface, Terrain, add_bridges, polylines, waters
 from kit import Batch
 from landmarks import LANDMARKS
+from roads import along
 from routes import lines
-from streets import public, streets
+from streets import Street, public, road_width, streets
 
 ASSETS = ROOT / "public" / "assets"
 OUT = ROOT / "out" / "world"
@@ -40,7 +41,7 @@ MARGIN = 64.0                 # Metres round a tile that are built with it.
 HERE = Path(__file__).resolve().parent
 # What decides the plan, and what only matters once a tile is built.
 LYING = ("streets", "ground", "tin", "kit")
-PLANNING = ("plan", "streets", "ground", "tin", "plots", "houses", "modern", "town", "styles", "signs", "sprites", "mass", "kit", "trees")
+PLANNING = ("plan", "streets", "ground", "tin", "plots", "eras", "houses", "modern", "town", "styles", "signs", "sprites", "mass", "kit", "trees")
 
 
 MAPS = ROOT / "data" / "world.json", ROOT / "data" / "terrain.npz"
@@ -58,13 +59,27 @@ def tile_box(i, j):
     return box(i * TILE, j * TILE, (i + 1) * TILE, (j + 1) * TILE)
 
 
+def road_ends(streets, land):
+    """Where streets run off the edge of the map, a little inside it: (point, the way out, the road's width)."""
+    out = []
+    for street in streets:
+        for part in polylines(street.line.intersection(land)):
+            for start, end in ((0, 1), (-1, -2)):
+                p = Point(part.coords[start])
+                if part.length > 20 and land.boundary.distance(p) < .01:
+                    back = part.length - 7 if start else 7
+                    q, d = along(part, back)
+                    out.append((q, d if start else -d, street.width))
+    return out
+
+
 class Plan:
     """The whole map's roads, ground and plots."""
 
     def __init__(self, world, streets, surface, layout, context, fronts, atlases, signs, tiles):
         self.world, self.streets, self.surface, self.layout, self.context, self.fronts = world, streets, surface, layout, context, fronts
         self.atlases, self.signs, self.tiles = atlases, signs, tiles
-        self.plots, self.empty, self.trees, self.trunks, self.found = [], [], {}, [], None
+        self.plots, self.empty, self.trees, self.trunks, self.found, self.ends = [], [], {}, [], None, None
 
     def window(self, i, j):
         """Everything that building one tile needs."""
@@ -82,7 +97,9 @@ class Plan:
         k = int(TILE / CELL)
         corners = self.surface.tin.triangles((j - MAP[1]) * k, (i - MAP[0]) * k)
         triangles = np.stack([self.surface.x0 + corners[..., 1] * CELL, self.surface.y0 + corners[..., 0] * CELL], -1)
-        return dict(tile=(i, j), world=world, surface=self.surface.window(wide.bounds), layout=self.layout.window(area.bounds), triangles=triangles, context=houses.cut(self.context, area.bounds),
+        if self.ends is None:
+            self.ends = road_ends(self.layout.streets, unary_union([tile_box(*t) for t in self.tiles]))
+        return dict(ends=[e for e in self.ends if tile.contains(Point(e[0]))], tile=(i, j), world=world, surface=self.surface.window(wide.bounds), layout=self.layout.window(area.bounds), triangles=triangles, context=houses.cut(self.context, area.bounds),
                     fronts=[f for f in self.fronts if f["id"] in ids], plots=pick(0, self.plots, area), empty=pick(4, self.empty, area), trunks=pick(5, self.trunks, tile.buffer(1.5)))
 
 
@@ -107,7 +124,8 @@ def lie(world, area):
     ways, roads = lines(world), streets(world, area)
     say(f"{len(roads)} streets, {sum(s.line.intersection(area).length for s in roads) / 1000:.0f} km")
     terrain = Terrain(roads)
-    terrain.level_across(roads, [LineString(r["pts"]) for r in world["roads"] if r["tags"].get("bridge") == "yes" and r["tags"]["highway"] not in ("footway", "path", "steps")])
+    lesser = [Street(r["id"], LineString(r["pts"]), "", "service", road_width(r), False) for r in world["roads"] if r["tags"]["highway"] == "service" and LineString(r["pts"]).length > 12]
+    terrain.level_across([*roads, *lesser], [LineString(r["pts"]) for r in world["roads"] if r["tags"].get("bridge") == "yes" and r["tags"]["highway"] not in ("footway", "path", "steps")])
     terrain.carve(*waters(world, area))
     terrain.flyovers = add_bridges(world, roads, terrain)
     terrain.crown_roads(world)
