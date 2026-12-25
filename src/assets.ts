@@ -3,7 +3,8 @@ import { type GLTF, GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { describe, report } from './report';
 
-declare const __ASSET_SIZES__: Record<string, number>;
+/** Every file's size and a fingerprint of its contents, from vite.config.ts. */
+declare const __ASSETS__: Record<string, readonly [size: number, version: string]>;
 
 /** Parts of the street that load once the player is driving, in this order. */
 export const LATER = ['flambard', 'link', 'wey', 'nightingale', 'farncombe'] as const;
@@ -26,7 +27,7 @@ export class Assets {
    * @param onProgress called with the share downloaded, 0 to 1
    */
   constructor(private readonly base: string, private readonly small: boolean, carModel: string, private readonly onProgress: (share: number) => void) {
-    for (const [file, size] of Object.entries(__ASSET_SIZES__)) {
+    for (const [file, [size]] of Object.entries(__ASSETS__)) {
       const later = LATER.some((section) => file === `street-${section}.glb`);
       const otherCar = /^ex90.*\.glb$/.test(file) && file !== carModel;
       const isSmall = file.startsWith('textures/small/');
@@ -132,7 +133,10 @@ export class Assets {
       timer = window.setTimeout(() => stalled.abort(new Error('the connection stalled')), STALLED_AFTER);
     };
     wait();
-    const response = await fetch(`${this.base}/${file}`, { signal: stalled.signal });
+    const known = __ASSETS__[file];
+    if (!known) throw new Error('no such file in this build');
+    const response = await fetch(`${this.base}/${file}?version=${known[1]}`, { signal: stalled.signal });
+    if (response.status === 410) throw new Error('the game has been updated since this page loaded');
     if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
     if (!response.body) throw new Error('empty response');
     const chunks: Uint8Array<ArrayBuffer>[] = [];
