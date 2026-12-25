@@ -14,10 +14,10 @@ interface Asked {
 const MIRROR = 0.2;
 /** How many times a guess at where a ray lands is corrected. */
 const GUESSES = 2;
-/** Walking a ray: how many strides, how long the first is in metres, and how much each grows, which reaches about 200 m. */
-const STRIDES = 13;
+/** Walking a ray: how many strides, how long the first is in metres, and how much each grows, which reaches about 190 m. */
+const STRIDES = 11;
 const FIRST_STRIDE = 0.3;
-const STRIDE = 1.55;
+const STRIDE = 1.75;
 const HALVINGS = 5;
 /** Rays towards the road are followed at most this far to begin with, in metres. */
 const REACH = 60;

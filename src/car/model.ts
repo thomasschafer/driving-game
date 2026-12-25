@@ -83,8 +83,9 @@ function tread<M extends THREE.MeshPhysicalNodeMaterial>(m: M): M {
 /** From build_car.py: the share of outside light that reaches each point past the rest of the car, then how dusty it gets. */
 const baked = attribute<'vec4'>('color', 'vec4');
 
-/** Road film, thicker in some places than others. */
-const film = (): Float => {
+/** Road film, thicker in some places than others if it's `patchy`. */
+const film = (patchy: boolean): Float => {
+  if (!patchy) return baked.y.mul(0.62 * FILM);
   const patches = mx_noise_float(positionGeometry.mul(vec3(2.3, 5, 2.3))).mul(0.5).add(mx_noise_float(positionGeometry.mul(vec3(11, 17, 11))).mul(0.3)).add(0.62);
   return baked.y.mul(patches).clamp(0, 1).mul(FILM);
 };
@@ -144,14 +145,14 @@ function materials(surroundings: Reflections, walk: boolean, ahead: THREE.Node<'
   };
   const plain = (colour: number, rough: number, metal = 0) => make({ color: colour, roughness: rough, metalness: metal });
 
-  const dirt = film();
+  const dirt = film(detailed);
   const paint = make({ clearcoat: 1 });
   const facing = normalView.dot(positionViewDirection).abs();
   // Metal flakes lie flat in the paint, so it's bright face-on and deepens as it turns away.
-  const metal = mix(vec3(0.003, 0.0055, 0.014), vec3(0.021, 0.038, 0.082), facing.pow(1.7));
+  const metal = mix(vec3(0.003, 0.0055, 0.014), vec3(0.0165, 0.031, 0.071), facing.pow(1.7));
   paint.colorNode = mix(detailed ? metal.mul(sparkle()) : metal, DUST, dirt);
   paint.metalnessNode = dirt.oneMinus().mul(0.72);
-  paint.roughnessNode = mix(float(0.40), float(0.85), dirt);
+  paint.roughnessNode = mix(float(0.36), float(0.85), dirt);
   paint.clearcoatNode = dirt.mul(0.9).oneMinus();
   paint.clearcoatRoughnessNode = dirt.mul(0.12).add(0.02);
 
@@ -162,8 +163,8 @@ function materials(surroundings: Reflections, walk: boolean, ahead: THREE.Node<'
   const atBack = surroundings.near(walk, underSpoiler(ahead));
   const gloss = make({ specularIntensity: 0.3, clearcoat: 1 });
   gloss.envNode = atBack;
-  gloss.colorNode = mix(vec3(0.0016), DUST, dirt.mul(0.35));
-  gloss.roughnessNode = mix(float(0.3), float(0.85), dirt);
+  gloss.colorNode = mix(vec3(0.0016), DUST, dirt.mul(0.18));
+  gloss.roughnessNode = float(0.3);
   gloss.clearcoatNode = dirt.mul(0.5).oneMinus();
   gloss.clearcoatRoughnessNode = dirt.mul(0.12).add(0.015);
   /** Clear or tinted, with reflections that stay at full strength however clear it is. */
@@ -322,7 +323,7 @@ export class CarModel {
    * towards the sun: on that side, sunlight on the road drowns this out.
    */
   private static underside(spec: CarSpec, sunwards: THREE.Node<'vec2'>, resting: ReturnType<typeof uniformArray<'float'>>): THREE.Mesh {
-    const reach = 1.5;
+    const reach = 1.1;
     const [length, width] = [spec.length + reach * 2, spec.width + reach * 2];
     const middle = spec.cgToFront - spec.wheelbase / 2 - 0.1;
     const material = new THREE.MeshBasicNodeMaterial({ color: 0x000000, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
@@ -333,7 +334,7 @@ export class CarModel {
     const share = (d: Float, height: number) => d.div(d.mul(d).add(height * height).sqrt()).oneMinus().mul(0.5);
     const lee = at.normalize().dot(sunwards).smoothstep(-0.4, 0.5).oneMinus().mul(0.75).add(0.25);
     const edge = at.abs().div(vec2(length / 2, width / 2));
-    const beside = share(distance.max(0), 0.75).mul(edge.x.max(edge.y).smoothstep(0.7, 1).oneMinus());
+    const beside = share(distance.max(0), 0.75).mul(edge.x.max(edge.y).smoothstep(0.75, 1).oneMinus());
     const beneath = share(distance.negate().max(0), 0.17).oneMinus();
     const body = distance.lessThan(0).select(beneath.mul(mix(lee, float(1), distance.negate().smoothstep(0, 0.3))), beside.mul(lee));
     let clear: Float = body.mul(resting.element(0).add(resting.element(1)).add(resting.element(2)).add(resting.element(3)).mul(0.25)).oneMinus();

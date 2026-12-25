@@ -18,6 +18,8 @@ AHEAD = .0075
 SIZE = (1280, 1020)
 # The High Street in sun and in shade, open road, and under trees.
 HIGH_STREET, SHADE, OPEN, TREES = "town:215", "town:300", "wey:120", "nightingale:300"
+# Photos whose camera would be behind a wall anywhere else.
+ELSEWHERE = {"rear34": "farncombe:100"}
 
 
 def view(place, eye, target, lens):
@@ -45,7 +47,7 @@ def beside(out, place):
         c = Camera(name)
         k = SIZE[0] / c.size[0]
         eye = c.eye + [AHEAD, 0, 0]
-        views.append(view(place, eye, eye + c.r[2] * 5, np.degrees(2 * np.arctan(SIZE[1] / 2 / (c.f * k)))))
+        views.append(view(ELSEWHERE.get(name, place), eye, eye + c.r[2] * 5, np.degrees(2 * np.arctan(SIZE[1] / 2 / (c.f * k)))))
         photos.append(Image.open(c.path).convert("RGB").resize((SIZE[0], round(c.size[1] * k)), 3))
     pairs = []
     for photo, shot in zip(photos, shoot(out / "photos", views, SIZE)):
