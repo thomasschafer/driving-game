@@ -22,11 +22,13 @@ from parking import SIZES, WHEELS
 
 DRAWN = ("paint", "solid", "cabin", "glass", "plate")
 # Most triangles, and most error in metres, for each piece of a car.
-LIMITS = {"shell": (17000, .0022), "extras": (3000, .0024), "cabin": (2100, .012), "far": (1750, .05), "wheel": (1700, .030)}
+LIMITS = {"shell": (16000, .0025), "extras": (3500, .0026), "cabin": (2500, .018), "far": (1750, .05), "wheel": (1700, .030)}
+# Larger vehicles use a coarser base voxel cell; refine() still sharpens cut details to half that.
+CELLS = {"bus": (.032, .065)}
 
 
 # Lamps that can light up are marked in the colour's alpha, which is otherwise 1 on solid parts. src/world/cars.ts has the same list.
-LAMPS = {"brake": .85, "running": .70, "indicator": .55}
+LAMPS = {"brake": .85, "running": .70, "indicator": .55, "display": .40}
 
 
 def lamp(label, part):
@@ -39,6 +41,8 @@ def lamp(label, part):
         return np.where((part[0][:, 2] > .65) & ~front, LAMPS["brake"], 1)
     if label == "amber":
         return np.full(len(front), LAMPS["indicator"])
+    if label == "dest_amber":
+        return np.full(len(front), LAMPS["display"])
     if label == "lamp_silver":
         return np.where(high & ~front, LAMPS["indicator"], 1)
     if label == "lamp_white":
@@ -73,6 +77,8 @@ def placed(group, s,):
 def far_look(label, part):
     """From a distance everything is opaque: windows are dark, and alpha is 1 on what takes the car's own colour, a lamp's mark, or 0."""
     kind, tint, opacity, *_ = LOOKS[label]
+    if label == "dest_amber":
+        return (*np.sqrt(tint), LAMPS["display"])
     if label in ("deep_red", "red") and part[0][:, 2].mean() > .55:
         return (*np.sqrt(tint), LAMPS["brake"])
     if label in ("lamp_black", "lamp_silver") and part[0][:, 0].mean() > 1 and part[0][:, 2].mean() > .55:
@@ -87,7 +93,8 @@ def far_look(label, part):
 
 
 def build(name):
-    car, far = CARS[name](False, .0135), CARS[name](True, .040)
+    cell, far_cell = CELLS.get(name, (.0135, .040))
+    car, far = CARS[name](False, cell), CARS[name](True, far_cell)
     car.arches(), far.arches()
     s = car.shape
     nodes = [("shell", car.shell_parts()), ("extras", car.extras), ("cabin", car.cabin + car.lining())]
@@ -104,9 +111,9 @@ def build(name):
     whole["uv1"][:] = 0
     nodes.append(dict(name=f"{name}:far", parts={"x": whole}))
     real = (s.x1 - s.x0, 2 * s.half, s.height)
-    if not np.allclose(real, SIZES[name], atol=.006):
+    if name in SIZES and not np.allclose(real, SIZES[name], atol=.006):
         raise ValueError(f"parking.py has {name} as {SIZES[name]}, but it's {np.round(real, 3)}")
-    seat = (round(car.seat[0] - (s.x0 + s.x1) / 2, 3), round(car.seat[1], 3))
+    seat = (round(car.seat[0] - (s.x0 + s.x1) / 2, 3), round(car.seat[1], 3), *([round(car.seat[2], 3)] if len(car.seat) > 2 else []))
     size = dict(seat=seat, length=round(s.x1 - s.x0, 3), width=round(2 * s.half, 3), height=s.height, radius=s.radius, rear=round(-(s.x0 + s.x1) / 2, 4), base=s.base, hub=round(hub(s), 4))
     return nodes, size
 
@@ -121,8 +128,8 @@ def main():
     unknown = set(names) - set(CARS)
     if unknown:
         raise SystemExit(f"no such car: {unknown}")
-    if set(SIZES) != set(CARS) or {w for mix in WHEELS.values() for w in mix} != set(wheels.WHEELS):
-        raise SystemExit("parking.py doesn't list the same cars and wheels")
+    if not set(SIZES).issubset(CARS) or not {w for mix in WHEELS.values() for w in mix}.issubset(wheels.WHEELS):
+        raise SystemExit("parking.py lists cars or wheels that traffic.py doesn't build")
     (ROOT / "out").mkdir(exist_ok=True)
     with Pool(min(4, len(names))) as pool:
         built = pool.map(build, names, 1)
