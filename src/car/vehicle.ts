@@ -51,6 +51,8 @@ export class Vehicle {
   accel = 0;
   /** Set to the speed of the last impact, for sound. */
   impact = 0;
+  /** Whether it is driving on setts. */
+  cobbled = false;
   /** Other cars near enough to run into. */
   obstacles: readonly MovingObstacle[] = [];
   readonly wheels: WheelState[] = WHEELS.map(() => ({ travel: 0, velocity: 0, load: 0, spin: 0, slip: 0 }));
@@ -73,6 +75,7 @@ export class Vehicle {
   }
 
   update(dt: number, controls: Controls): void {
+    this.cobbled = this.ground.cobbled(this.x, this.y);
     this.remainder = Math.min(this.remainder + dt, 0.1);
     while (this.remainder >= STEP) {
       this.step(controls);
@@ -206,7 +209,7 @@ export class Vehicle {
       const along = front ? s.cgToFront : s.cgToFront - s.wheelbase;
       const across = (side * s.track) / 2;
       const p = this.wheelPosition(i);
-      const travel = this.ground.height(p.x, p.y) - (this.z + along * this.pitch + across * this.roll);
+      const travel = this.ground.height(p.x, p.y) + unevenness(p.x, p.y, this.cobbled) - (this.z + along * this.pitch + across * this.roll);
       return { front, along, across, travel };
     });
     let force = -s.mass * G;
@@ -293,6 +296,13 @@ export class Vehicle {
     else this.forward *= Math.max(0, 1 + 0.12 * approach * STEP * 60);
     this.impact = Math.max(this.impact, -approach);
   }
+}
+
+/** The dips and ripples too small for the map, in metres, as a tyre smooths them out. Setts have settled more than tarmac. */
+function unevenness(x: number, y: number, cobbled: boolean): number {
+  const waves = 0.0016 * (Math.sin(x * 1.31 + y * 0.57) + Math.sin(y * 1.73 - x * 0.41 + 1.3));
+  if (!cobbled) return waves;
+  return waves + 0.0022 * (Math.sin(x * 4.3 + y * 2.9) + Math.sin(y * 5.1 - x * 3.1 + 0.7) + Math.sin(x * 7.7 + y * 6.1 + 2.1));
 }
 
 /** Corners of other cars are rounded this much. */

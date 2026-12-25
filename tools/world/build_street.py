@@ -16,7 +16,7 @@ from PIL import Image
 from rasterio.features import rasterize
 from scipy import ndimage
 from shapely.geometry import LineString, Polygon
-from shapely.ops import unary_union
+from shapely.ops import substring, unary_union
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools" / "world")]
@@ -31,7 +31,7 @@ from bake import bake, subdivide
 from facade import front
 from frontage import frontages, load
 from furniture import furnish
-from ground import FAR, KERB, Layout, Terrain, add_bridges, lay, waters
+from ground import FAR, KERB, SETTS_FROM, SETTS_REACH, Layout, Terrain, add_bridges, lay, waters
 from kit import Batch
 from landmarks import LANDMARKS
 from mass import mass
@@ -212,8 +212,9 @@ def drivable(world, layout, height, posts, cars, rails):
     near = layout.everything.buffer(200)
     others = [LineString(r["pts"]).simplify(1) for r in world["roads"] if r["tags"]["highway"] in ("primary", "tertiary", "unclassified", "residential")]
     everywhere = [[[round(x, 1), round(y, 1)] for x, y in road.coords] for road in others if road.intersects(near)]
+    setts = dict(line=[[round(x, 2), round(y, 2)] for x, y in substring(layout.town, SETTS_FROM, layout.town.length).coords], reach=SETTS_REACH)
     (ASSETS / "ground.json").write_text(json.dumps(dict(x0=x0, y0=y0, cell=HEIGHT_CELL, cols=cols, rows=rows, zMin=low, zScale=scale, kerb=dict(height=KERB, cell=KERB_CELL, cols=wide, rows=tall),
-                                                        walls=solid, spawn=spawn, routes=routes, map=everywhere), separators=(",", ":")))
+                                                        walls=solid, spawn=spawn, routes=routes, map=everywhere, setts=setts), separators=(",", ":")))
 
 
 def main():
