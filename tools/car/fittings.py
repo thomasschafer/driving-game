@@ -289,15 +289,30 @@ def plates():
 
 
 def wiper():
-    """An arm in a housing at the foot of the window, curving out to a slim blade that rests on the glass."""
-    def glass_at(y, z, lift):
-        return surface_point(0, (y, z), -1.9, -2.9)[0] - [lift, 0, 0]
+    """An arm that runs right from the foot of the window: a long tapered cover that hides all but the edge of its blade."""
+    def frame(y, z, lift):
+        p = surface_point(0, (y, z), -1.9, -2.9)[0]
+        n = normals([p])[0]
+        return p + n * lift, n, np.cross([0, 1., 0], n)
 
-    arm = [glass_at(-y, 1.276 + .030 * y, .020 + .014 * np.sin(min(y / .30, 1) * np.pi)) for y in np.linspace(-.02, .36, 14)]
-    blade = [glass_at(-y, 1.284 + .014 * y, .009) for y in np.linspace(.02, .45, 16)]
-    parts = [P.tube(blade, .0050, 6), P.tube(arm, .0115, 10)]
-    parts.append(P.moved(P.box((0, 0, 0), (.044, .080, .046), .014), P.frame((1, 0, .5), (0, 1, 0), glass_at(0, 1.274, .010))))
-    return {"wiper": parts}
+    rows = []
+    for t in np.linspace(0, 1, 26):
+        # How far along it is from either end, for rounding them off.
+        end = np.sqrt(np.clip(min(t / .02, (1 - t) / .05), .1, 1))
+        p, n, up = frame(.018 - .425 * t, 1.300 - .010 * t, .006)
+        wide, tall = (.0285 - .0125 * t) * end, (.030 - .014 * t ** .7) * (.35 + .65 * end)
+        rows.append([p + up * (wide * a) + n * (tall * h) for a, h in ((-1, 0), (-1, .45), (-.70, .92), (-.45, 1), (.30, .86), (.86, .42), (1, 0))])
+    ring = np.array(rows)
+    k, i, j = ring.shape[1], *(q.ravel() for q in np.meshgrid(np.arange(len(ring) - 1), np.arange(ring.shape[1] - 1), indexing="ij"))
+    q = i * k + j
+    t = np.concatenate([np.stack([q, q + k, q + 1], -1), np.stack([q + 1, q + k, q + k + 1], -1)])
+    last = (len(ring) - 1) * k
+    t = np.concatenate([t, [[0, a, a + 1] for a in range(1, k - 1)], [[last, last + a + 1, last + a] for a in range(1, k - 1)]])
+    mesh = trimesh.Trimesh(ring.reshape(-1, 3), t, process=False)
+    if (mesh.face_normals * (mesh.triangles_center - ring.mean((0, 1)))).sum() < 0:
+        mesh.invert()
+    blade = [frame(.012 - .435 * s, 1.2745 - .008 * s, .005)[0] for s in np.linspace(0, 1, 16)]
+    return {"wiper": [P.flat(mesh), P.tube(blade, .0045, 6)]}
 
 
 def roof_fittings():
@@ -305,7 +320,7 @@ def roof_fittings():
     out = {"gloss": []}
     x = np.linspace(.30, -2.10, 70)
     for sign in (1, -1):
-        rise = np.clip(np.minimum(.30 - x, x + 2.10) / .16, 0, 1)
+        rise = np.clip(np.minimum((.30 - x) / .16, (x + 2.10) / .06), 0, 1)
         rise = rise * rise * (3 - 2 * rise)
         y = .612 + ex90.cabin_plan(x) - .010 * np.clip((x + .1) / .4, 0, 1)
         base = surface_point(2, (x, y), 1.3, 2.0)
@@ -329,7 +344,7 @@ def roof_fittings():
         np.add.at(n, t.reshape(-1), np.repeat(np.where(bad[:, None], -face, face), 3, 0))
         n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
         out["gloss"].append((part[0], n, t) if sign > 0 else P.moved((part[0], n, t), np.diag([1, -1, 1, 1])))
-    return {"satin": out["gloss"]}
+    return out
 
 
 def mirrors():

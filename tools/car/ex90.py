@@ -91,7 +91,9 @@ def cabin(x, y, z):
     front = (x - (screen(z) - .20 * (a / .75) ** 2.2)) * .62
     # The window's slope carries on down to a ledge above the tailgate, but not above the tail lamps.
     rear = ((back_glass(blend(z, np.maximum(z, 1.25), (a - .640) / .05)) + .10 * (a / .70) ** 2.4) - x) * .84
-    f = smax(side, z - crown, .045)
+    # The roof itself dips away under the spoiler, because a blend of two surfaces in the same place bulges.
+    dip = .03 * np.clip((-2.20 - x) / .12, 0, 1) ** 2 * np.clip((.56 - a) / .08, 0, 1)
+    f = smax(side, z - crown + dip, .045)
     f = smax(f, front, .03)
     f = smax(f, rear, .02)
     under = crown - .055
@@ -319,8 +321,6 @@ def build(cell, fine=.006, flap=False):
     s.groove(rear(poly(TAILGATE, .045)), .0062, "gap", .014, ("paint", "lamp_dark"), lambda p: p[:, 0] + 2.11)
     s.groove(bonnet_field, .0045, "gap", .014, PAINT)
     s.groove(above(poly(both(GLASS_ROOF), .02), 1.5), .004, "gap", .006, ("paint", "gloss"))
-    # The tailgate's edge across the roof.
-    s.groove(lambda p: p[:, 0] + 2.100 + .10 * (np.abs(p[:, 1]) / .60) ** 3, .0045, "gap", .012, PAINT, lambda p: 1.60 - p[:, 2])
     # Door handles, standing just proud of the doors, and the charging flap on the left.
     for x in (-1.195, -.065):
         handle = side(poly([(x - .108, 1.052), (x + .108, 1.052), (x + .108, 1.092), (x - .108, 1.092)], .012))
