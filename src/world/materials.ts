@@ -72,15 +72,34 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
     return mix(dirty, clean.dot(vec3(0.33)).mul(vec3(0.42, 0.52, 0.26)), damp);
   });
 
+  /** Grass isn't one green: lush and thin patches metres across, tufts, and dry ends where it's thinnest. */
+  const lawn = Fn(([photo]: [THREE.Node<'vec3'>]) => {
+    const at = positionWorld.xz;
+    const patch = mx_noise_float(at.mul(0.16)).mul(0.6).add(mx_noise_float(at.mul(0.7)).mul(0.4));
+    const tufts = mx_noise_float(at.mul(3.1)).mul(0.5).add(0.5);
+    const lush = photo.mul(vec3(0.19, 0.40, 0.12));
+    const dry = photo.mul(vec3(0.42, 0.56, 0.22));
+    return mix(lush, dry, patch.smoothstep(-0.35, 0.5).mul(0.75).add(tufts.smoothstep(0.45, 1).mul(0.25))).mul(tufts.mul(0.35).add(0.8));
+  });
+
+  /** Footway tarmac: faded grey, with newer, darker trenches and stains. */
+  const footway = Fn(([photo]: [THREE.Node<'vec3'>]) => {
+    const at = positionWorld.xz;
+    const stained = mx_noise_float(at.mul(0.45)).smoothstep(0.1, 0.55).mul(0.3);
+    const speckle = mx_noise_float(at.mul(5.5)).mul(0.09);
+    return photo.mul(vec3(0.90, 0.99, 1.08)).mul(speckle.sub(stained).add(1));
+  });
+
   /** A photographed surface at its real size, with slow brightness drift so repeats don't show. */
-  const scanned = async (name: string, options: { bump?: number; rough?: number; drift?: number; gain?: number; tint?: [number, number, number] } = {}) => {
+  const scanned = async (name: string, options: { bump?: number; rough?: number; drift?: number; gain?: number; finish?: (photo: THREE.Node<'vec3'>) => THREE.Node<'vec3'> } = {}) => {
     const surface = surfaces[name];
     if (!surface) throw new Error(`No texture called "${name}"`);
     const [colour, normal, surfaceMap] = await Promise.all([load(`${name}_c`, true), load(`${name}_n`, false), load(`${name}_r`, false)]);
     const m = new THREE.MeshStandardNodeMaterial();
     const at = uv().div(vec2(...surface.size));
     const drift = mx_noise_float(positionWorld.mul(0.35)).mul(0.6).add(mx_noise_float(positionWorld.mul(1.7)).mul(0.4)).mul(options.drift ?? 0.14).add(options.gain ?? 1);
-    m.colorNode = texture(colour, at).rgb.mul(vec3(...(options.tint ?? [1, 1, 1]))).mul(tint.rgb).mul(drift);
+    const photo = texture(colour, at).rgb;
+    m.colorNode = (options.finish?.(photo) ?? photo).mul(tint.rgb).mul(drift);
     m.normalMap = normal;
     normal.repeat.set(1 / surface.size[0], 1 / surface.size[1]);
     m.normalScale.setScalar(options.bump ?? 1);
@@ -159,8 +178,8 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
 
   const names = ['setts', 'pavers', 'paving', 'asphalt', 'asphalt_old', 'grass'];
   const options: Record<string, Parameters<typeof scanned>[1]> = {
-    asphalt: { drift: 0.22, gain: 0.4 }, asphalt_old: { drift: 0.2, gain: 0.9 }, paving: { drift: 0.18, gain: 0.72 }, setts: { drift: 0.2, gain: 1.5, bump: 1.2 },
-    pavers: { drift: 0.16, gain: 1.1 }, grass: { drift: 0.36, gain: 0.86, tint: [0.40, 0.66, 0.22] },
+    asphalt: { drift: 0.22, gain: 0.4 }, asphalt_old: { drift: 0.2, gain: 1.45, finish: footway }, paving: { drift: 0.18, gain: 0.72 }, setts: { drift: 0.2, gain: 1.5, bump: 1.2 },
+    pavers: { drift: 0.16, gain: 1.1 }, grass: { drift: 0.2, gain: 1, finish: lawn },
   };
   const loaded = await Promise.all(names.map(async (n) => [n, await scanned(n, options[n])] as const));
   const marking = plain(0.7);
