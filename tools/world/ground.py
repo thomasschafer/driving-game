@@ -107,10 +107,12 @@ class Terrain:
             r, c = (v.ravel() for v in np.meshgrid(rows, cols, indexing="ij"))
             points = shapely.points(self.x0 + c + .5, self.y1 - r - .5)
             gap = shapely.distance(points, line)
-            near = (gap < back) & (shapely.distance(points, bridges) > 14)
+            # Ends underneath the approach to a bridge, which covers the change.
+            ashore = np.clip((shapely.distance(points, bridges) - 4) / 8, 0, 1)
+            near = (gap < back) & (ashore > 0)
             r, c, points = r[near], c[near], points[near]
             t = np.clip((back - gap[near]) / (back - flat), 0, 1)
-            w = t * t * (3 - 2 * t)
+            w = t * t * (3 - 2 * t) * ashore[near]
             total[r, c] += w * np.interp(shapely.line_locate_point(line, points), stops, profile)
             weight[r, c] += w
             most[r, c] = np.maximum(most[r, c], w)
