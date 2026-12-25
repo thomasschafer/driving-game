@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { attribute, cameraPosition, float, mix, mx_noise_float, positionGeometry, positionLocal, positionWorld, sin, texture, time, uv, vec2, vec3 } from 'three/tsl';
+import { attribute, cameraPosition, float, fract, mix, mx_noise_float, positionGeometry, positionLocal, positionWorld, screenCoordinate, sin, step, texture, time, uv, vec2, vec3 } from 'three/tsl';
 import { dequantised, leafNormal } from '../render/geometry';
 import type { Assets } from '../assets';
 import type { Quality } from '../quality';
@@ -22,6 +22,14 @@ const ALL_ROUND = 30;
 const SLACK = 6;
 /** Sizes of the blocks that simple trees are culled in, near the route and beyond it. */
 const [NEAR_BLOCK, FAR_BLOCK] = [240, 400];
+
+/**
+ * 1 or 0 for each pixel, with fewer 1s the closer a leaf is to the camera and none within CLEAR metres, so that a crown the
+ * camera ends up in thins out instead of filling the screen. Multiply it into an opacity that has an alpha test.
+ */
+const [CLEAR, WHOLE] = [1.5, 4.5];
+const speckle = fract(fract(screenCoordinate.xy.dot(vec2(0.06711056, 0.00583715))).mul(52.9829189));
+export const clearOfCamera = step(speckle.add(0.001), positionWorld.distance(cameraPosition).smoothstep(CLEAR, WHOLE).mul(1.002));
 
 export interface Trees {
   readonly root: THREE.Group;
@@ -56,7 +64,7 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
   material.colorNode = mix(green, trunk, isBark);
   // Leaves shade each other from most of the sky.
   material.aoNode = mix(openness.mul(0.45).add(0.28), float(0.6), isBark);
-  material.opacityNode = mix(leaf.a, 1, isBark);
+  material.opacityNode = mix(leaf.a.mul(clearOfCamera), 1, isBark);
   // Leaves are lit as part of the whole crown, whichever way each card faces.
   material.normalNode = leafNormal;
   material.roughnessNode = mix(float(0.75), float(0.95), isBark);

@@ -456,10 +456,12 @@ def kerb_side(wear, layout, paved, rng):
 
 def tactiles(wear, world, layout):
     """Blistered paving where people cross."""
+    laid = set()
     for p in world["points"]:
         at = np.array(p["p"])
         if p["tags"].get("highway") != "crossing" or p["tags"].get("tactile_paving") != "yes" or layout.everything.distance(Point(at)) > REACH:
             continue
-        for middle, d, n, half in layout.ramps:
-            if np.hypot(*(middle - at)) < 7:
+        for i, (middle, d, n, half) in enumerate(layout.ramps):
+            if np.hypot(*(middle - at)) < 7 and i not in laid:
+                laid.add(i)
                 wear.lay("tactile", middle + n * .75, d, half * 2, .8, lift=.012, up=layout.pavement)

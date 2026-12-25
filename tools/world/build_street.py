@@ -21,6 +21,7 @@ from shapely.ops import unary_union
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools" / "world")]
 import glb
+import houses
 import plots
 import roads
 import signage
@@ -227,8 +228,9 @@ def main():
     sprites.cutouts(ASSETS / "textures" / "cutout.webp", signage.plates(world, driven))
     sprites.decals(ASSETS / "textures" / "decals.webp")
     rng = random.Random(9)
-    homes = plots.plan(world, layout, rng)
     height.crown_roads(world, driven)
+    buildings(batch, world, height, shops(batch, world, height), driven)
+    homes = plots.plan(world, layout, houses.DOORS, rng)
     rails = lay(batch, layout, height)
     cars, bays = park(batch, layout.town, height)
     gives = roads.junctions(world, layout)
@@ -241,9 +243,8 @@ def main():
     posts += signage.erect(batch, world, layout, height, KERB, gives, posts, cars)
     rails += plots.dress(batch, world, layout, height, *homes, rng)
     plots.riverside(batch, layout, height, rng)
-    trees.build(world, driven, height.bare, ROOT, unary_union([layout.lanes.buffer(.6), layout.solid, layout.decks.buffer(5), layout.ballast.buffer(1), layout.water.buffer(-1), *(d[0] for d in layout.drives)]), layout.water, layout.town.buffer(22))
-    buildings(batch, world, height, shops(batch, world, height), driven)
-    drivable(world, layout, height, posts, cars, rails)
+    trunks = trees.build(world, driven, height.bare, ROOT, layout.lanes, unary_union([layout.lanes.buffer(.6), layout.solid, layout.decks.buffer(5), layout.ballast.buffer(1), layout.water.buffer(-1), *(d[0] for d in layout.drives)]), layout.water, layout.town.buffer(22))
+    drivable(world, layout, height, posts + trunks, cars, rails)
 
     parts = batch.parts()
 
