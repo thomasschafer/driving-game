@@ -11,7 +11,7 @@ import type { CarSpec } from './spec';
 import type { Vehicle } from './vehicle';
 
 /** Lamp brightness when just lit, and when braking. */
-const TAIL_LEVEL = 0.55;
+const TAIL_LEVEL = 0.38;
 const BRAKE_LEVEL = 2.6;
 const FLASHES_PER_SECOND = 1.45;
 /** Seconds that the hazard lights stay on after a crash or an emergency stop. */
@@ -218,7 +218,7 @@ function materials(surroundings: Reflections, walk: boolean, ahead: THREE.Node<'
   const rubber = make({ color: 0x0b0b0c, roughness: 0.78, specularIntensity: 0.45 });
   const tyre = wheel(tread(make({ roughness: 0.9, specularIntensity: 0.28 })));
   if (detailed) tyre.positionNode = pressed();
-  const bright = plain(0xc3c6ca, 0.25, 1);
+  const bright = plain(0xe6e8ea, 0.36, 1);
   const blade = wheel(plain(0xc9ccd0, 0.27, 1));
   // Shared with the part that casts the shadow, whose colour is never seen.
   const gap = make({ color: 0x010101, roughness: 1, specularIntensity: 0 });
@@ -249,7 +249,7 @@ function rearWindow(): Float {
   const blur = across.fwidth().length().max(0.0004);
   const dots = spot.sub(size).div(blur).add(0.5).clamp().oneMinus().mul(inside.greaterThan(-0.017).select(1, 0));
   const lines = thin(up.div(0.0182).fract().sub(0.5).mul(0.0182), 0.0005).mul(inside.lessThan(-0.008).select(0.6, 0));
-  const back = mix(float(0.62), float(1), dots.max(lines));
+  const back = mix(float(0.76), float(1), dots.max(lines));
   return positionGeometry.x.lessThan(-2.1).select(back, float(0.9));
 }
 
