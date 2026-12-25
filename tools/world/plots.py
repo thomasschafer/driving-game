@@ -180,7 +180,10 @@ def plan(world, layout, doors, height):
             # Too steep to drive up. If it's a bank above the road, there's a level space dug into it.
             inner, outer = float(height([plot.at(s, SPACE + .6)])[0]), float(height([plot.at(s, -.2)])[0])
             half = min(max(half, 1.6), wide / 2 - .5, 2.7)
-            if SPACE < room and .25 < inner - outer < 2.6 and half >= 1.5 and plot.start + half < s < plot.end - half:
+            space = Polygon([plot.at(s - half - .4, .1), plot.at(s + half + .4, .1), plot.at(s + half + .4, SPACE + .4), plot.at(s - half - .4, SPACE + .4)])
+            # Its walls mustn't reach into another road, such as an alley beside the plot.
+            clear = space.is_valid and not len(lanes.query(space, predicate="intersects"))
+            if clear and SPACE < room and .25 < inner - outer < 2.6 and half >= 1.5 and plot.start + half < s < plot.end - half:
                 level = outer + .06
                 plot.dug = s, half, SPACE, level
                 cuts.append((Polygon([plot.at(s - half, -.2), plot.at(s + half, -.2), plot.at(s + half, SPACE), plot.at(s - half, SPACE)]), level))

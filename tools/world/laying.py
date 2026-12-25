@@ -153,6 +153,7 @@ def lay(batch, layout, surface, triangles, tile):
         flat_polygon(batch, "around", cell.intersection(around).difference(layout.water), surface)
     batch.owned = None
     kerbs(batch, layout, surface)
+    edging(batch, layout, surface)
     rails = []
     for bridge in surface.bridges:
         rails += bridge.build(batch, KERB, layout.lanes)
@@ -204,3 +205,24 @@ def kerbs(batch, layout, height):
             quad = [[px, py, zp + up], [qx, qy, zq + uq], [qx + ox, qy + oy, zq + uq], [px + ox, py + oy, zp + up], [qx, qy, zq - .02], [px, py, zp - .02], [px, py, zp + up], [qx, qy, zq + uq]]
             uv = [(0, 0), (size[k], 0), (size[k], .14), (0, .14)]
             batch.add("concrete", quad, [(0, 0, 1)] * 4 + [(-out[0], -out[1], 0)] * 4, uv * 2, [[0, 1, 2], [0, 2, 3], [4, 6, 5], [4, 7, 6]], (tone * .95, tone * .92, tone * .86))
+
+
+def edging(batch, layout, height):
+    """The outer edges of the pavement, where it stands above a verge or a garden."""
+    walk = layout.walk
+    prepare(walk)
+    edge = walk.boundary.difference(unary_union([layout.lanes.buffer(.03), layout.solid.buffer(.45), layout.decks, layout.region.boundary.buffer(.05)]))
+    for path in polylines(shapely.line_merge(edge)):
+        if path.length < .05:
+            continue
+        pts = shapely.get_coordinates(shapely.segmentize(path, 4.0))
+        d = np.diff(pts, axis=0)
+        size = np.maximum(np.linalg.norm(d, axis=1), 1e-6)
+        out = np.column_stack([d[:, 1], -d[:, 0]]) / size[:, None]
+        inward = shapely.contains_xy(walk, *((pts[:-1] + pts[1:]) / 2 + out * .05).T)
+        z, top = height(pts), layout.pavement(pts)
+        for k in range(len(d)):
+            i, j, n = (k, k + 1, out[k]) if not inward[k] else (k + 1, k, -out[k])
+            (px, py), (qx, qy) = pts[i], pts[j]
+            quad = [[px, py, z[i] - .04], [qx, qy, z[j] - .04], [qx, qy, z[j] + top[j]], [px, py, z[i] + top[i]]]
+            batch.add("concrete", quad, [(n[0], n[1], 0)] * 4, [(0, 0), (size[k], 0), (size[k], .12), (0, .12)], [[0, 1, 2], [0, 2, 3]], (.62, .60, .56))
