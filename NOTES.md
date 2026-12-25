@@ -62,7 +62,7 @@ World coordinates are metres east (x) and north (y) of British National Grid 497
 
 ## Serving to a phone
 
-WebGPU needs HTTPS, which Tailscale provides. `npm run serve` builds and serves on 127.0.0.1:8795, and `tailscale serve --bg --https=8445 http://127.0.0.1:8795` puts it on the tailnet. Tailscale remembers its half after a restart, but `npm run serve` has to be started again. This build also reports the browser, errors and frame rate to `out/client.log`, which is the way to debug a phone. Ordinary builds report nothing.
+WebGPU needs HTTPS, which Tailscale provides. `npm run serve` builds and serves on 127.0.0.1:8795, and `tailscale serve --bg --https=8445 http://127.0.0.1:8795` puts it on the tailnet. Tailscale remembers its half after a restart, but `npm run serve` has to be started again. This build also reports the browser, errors and frame rate to `out/client.log`, which is the way to debug a phone. Ordinary builds report nothing. `vite.config.ts` compresses the built assets, which nearly halves the download, and its preview server lets browsers keep each file until its contents change. Another host would need to serve the `.br` files itself.
 
 ## Checking work
 

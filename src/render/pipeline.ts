@@ -101,7 +101,7 @@ export function createPipeline(renderer: THREE.WebGPURenderer, scene: THREE.Scen
   steady.depthThreshold = 1;
   const history = (steady as unknown as { getTextureNode(): THREE.TextureNode }).getTextureNode();
   const moving = effects ? shutter(history, scenePass.getTextureNode('velocity')) : crisp(history);
-  const image = effects ? moving.add(bloom(steady.min(24), 0.10, 0.45, 1.6).rgb) : moving;
+  const image = effects ? moving.add(bloom(steady.min(10), 0.09, 0.15, 1.6).rgb) : moving;
 
   const exposure = uniform(EXPOSURE);
   const corner = screenUV.sub(0.5).length();
