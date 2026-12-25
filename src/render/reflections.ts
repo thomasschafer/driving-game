@@ -41,8 +41,11 @@ function keepsAlpha(material: THREE.Material): void {
   material.needsUpdate = true;
 }
 
+/** The brightest thing that reflections hold. A window that catches the sun is thousands of times brighter, and would light up the whole street once blurred. */
+const BRIGHTEST = 8;
+
 /** A surface's colour with its nearness, which is one over its distance in metres, or with its own opacity if it's see-through, as blending needs that. */
-const withNearness = Fn((_: unknown, builder: THREE.NodeBuilder) => (builder.material?.transparent ? output : vec4(output.rgb, positionView.length().reciprocal())));
+const withNearness = Fn((_: unknown, builder: THREE.NodeBuilder) => (builder.material?.transparent ? output : vec4(output.rgb.min(BRIGHTEST), positionView.length().reciprocal())));
 
 /**
  * Live reflections: a cube map of the street around the car, redrawn one face per frame. Its alpha holds how near

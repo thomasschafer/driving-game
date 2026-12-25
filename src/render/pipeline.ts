@@ -41,10 +41,12 @@ const shutter = Fn(([image, velocity]: [THREE.TextureNode, THREE.TextureNode]) =
 });
 
 /** Uniforms, so that they can be tuned while the game runs (`game.look`). */
-export const LOOK = { saturation: uniform(0.93), exposure: uniform(1) };
+export const LOOK = { saturation: uniform(0.98), exposure: uniform(0.9), fill: uniform(0.7) };
 
 /** How steep the middle of the film's curve is, how hard its shoulder is, the brightest light it can tell from white, and what mid-grey prints as. */
-const FILM = { contrast: 1.36, shoulder: 0.97, white: 9, middle: 0.18, print: 0.185 };
+const FILM = { contrast: 1.42, shoulder: 0.97, white: 9, middle: 0.18, print: 0.185 };
+/** How bright a shadow can be, on the way to the tone curve, before it's no longer lifted. */
+const SHADOW = 0.07;
 /** Channels mix a little on film and sensors alike, so bright colours pale towards white instead of turning neon. */
 const CROSSTALK = 0.05;
 
@@ -54,7 +56,10 @@ const develop = (() => {
   const [m, w, md, wd] = [middle ** a, white ** a, middle ** (a * d), white ** (a * d)];
   const b = (w * print - m) / ((wd - md) * print);
   const c = (wd * m - w * md * print) / ((wd - md) * print);
-  return Fn(([light]: [THREE.Node<'vec3'>]) => {
+  return Fn(([seen]: [THREE.Node<'vec3'>]) => {
+    // Cameras lift the shadows of a sunny picture, or half of it would be black.
+    const lift = seen.dot(vec3(0.2126, 0.7152, 0.0722)).div(-SHADOW).exp().mul(LOOK.fill).add(1);
+    const light = seen.mul(lift).toVar();
     const grey = light.dot(vec3(0.2126, 0.7152, 0.0722));
     const mixed = mix(mix(light, vec3(grey), CROSSTALK), vec3(grey), LOOK.saturation.oneMinus()).max(1e-5);
     return mixed.pow(a).div(mixed.pow(a * d).mul(b).add(c)).clamp(0, 1);

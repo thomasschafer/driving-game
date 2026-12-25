@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { attribute, cameraViewMatrix, Fn, fract, mix, mx_noise_float, normalMap, normalView, normalWorldGeometry, pmremTexture, positionViewDirection, positionWorld, specularColor, specularColorBlended, specularF90, step, texture, time, uniform, uv, vec2, vec3 } from 'three/tsl';
+import { attribute, cameraPosition, cameraViewMatrix, float, Fn, fract, mix, mx_noise_float, normalMap, normalView, normalWorldGeometry, pmremTexture, positionViewDirection, positionWorld, specularColor, specularColorBlended, specularF90, step, texture, time, uniform, uv, vec2, vec3 } from 'three/tsl';
 import type { Assets } from '../assets';
 import type { Quality } from '../quality';
 import { towardsSun } from '../render/air';
@@ -61,9 +61,9 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
    * How much a surface shines towards a low sun or sky, as a share of what a smooth one would. Rough ones are full of
    * their own shadows, and without this all of them would turn white against the sun.
    */
-  const dull = <M extends THREE.MeshStandardNodeMaterial>(m: M, glare: number): M => {
+  const dull = <M extends THREE.MeshStandardNodeMaterial>(m: M, glare: THREE.Node<'float'>): M => {
     m.setupSpecular = () => {
-      const straight = vec3(0.04 * Math.min(1, glare * 2));
+      const straight = vec3(glare.mul(2).min(1).mul(0.04));
       specularColor.assign(straight);
       specularColorBlended.assign(straight);
       specularF90.assign(glare);
@@ -98,16 +98,18 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   const lawn = Fn(([photo]: [THREE.Node<'vec3'>]) => {
     const wide = noise(ground.mul(0.13)).toVar();
     const clumps = noise(ground.mul(1.3)).toVar();
-    const blades = photo.dot(vec3(0.33)).div(0.2).pow(1.5).mul(0.75).add(0.25);
+    // The photo as a share of its own average colour, with less of that share's hue than its brightness.
+    const share = photo.div(vec3(0.122, 0.155, 0.032));
+    const blades = mix(vec3(share.g), share, 0.5).pow(vec3(1.25));
     const thin = wide.b.mul(1.2).add(clumps.r.mul(0.5)).smoothstep(-0.35, 0.55);
     const green = mix(vec3(0.046, 0.076, 0.014), vec3(0.098, 0.124, 0.030), thin);
     const dry = mix(green, vec3(0.170, 0.150, 0.070), clumps.b.add(wide.g.mul(0.8)).smoothstep(0.30, 0.80).mul(0.55));
-    const flowers = ground.mul(5.5);
+    const flowers = ground.mul(7);
     const cell = flowers.floor();
     const chance = fract(cell.dot(vec2(127.1, 311.7)).sin().mul(43758.5453));
     const off = flowers.fract().sub(vec2(chance.mul(7).fract(), chance.mul(13).fract()).mul(0.7).add(0.15)).length();
     const size = flowers.fwidth().length();
-    const daisy = off.smoothstep(0.07, size.mul(0.5).add(0.09)).oneMinus().mul(step(0.80, chance.add(wide.r.mul(0.55)))).mul(size.smoothstep(0.1, 0.45).oneMinus());
+    const daisy = off.smoothstep(0.07, size.mul(0.5).add(0.09)).oneMinus().mul(step(0.93, chance.add(wide.r.mul(0.6)).add(clumps.r.mul(0.3)))).mul(size.smoothstep(0.1, 0.45).oneMinus());
     return mix(dry.mul(blades).mul(clumps.a.mul(0.5).add(clumps.b.mul(0.35)).add(1)), vec3(0.62, 0.62, 0.54), daisy);
   });
 
@@ -119,7 +121,7 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
     const bleached = wide.b.mul(0.30).add(near.b.mul(0.16)).add(near.a.mul(0.10)).add(1);
     const oil = near.g.smoothstep(0.42, 0.62).mul(wide.r.smoothstep(-0.1, 0.5)).mul(0.35);
     const damp = enclosed.mul(near.b.mul(0.5).add(0.6)).clamp(0, 1).mul(0.30);
-    return mix(stones.mul(bleached).mul(vec3(1.03, 1.0, 0.95)), vec3(0.020, 0.020, 0.017), oil.add(damp));
+    return mix(stones.mul(bleached).mul(vec3(1.06, 1.0, 0.92)), vec3(0.020, 0.020, 0.017), oil.add(damp));
   });
 
   /** Footway tarmac: faded grey, with newer, darker trenches and stains. */
@@ -148,7 +150,7 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
     m.roughnessNode = arm.g.mul(options.rough ?? 1).clamp(0.05, 1);
     m.aoNode = arm.r;
     m.metalness = 0;
-    return dull(m, options.glare ?? 0.45);
+    return dull(m, float(options.glare ?? 0.45));
   };
   const plain = (roughness: number, metalness = 0) => {
     const m = new THREE.MeshStandardNodeMaterial({ roughness, metalness });
@@ -156,7 +158,7 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
     return m;
   };
 
-  // Upstairs windows: dark rooms, some with curtains or blinds, behind reflective and slightly wavy glass.
+  // Upstairs windows: a room behind each, seen in perspective, some with curtains or blinds, behind reflective and slightly wavy glass.
   const glass = new THREE.MeshPhysicalNodeMaterial({ roughness: 0.03, metalness: 0, ior: 1.52 });
   glass.colorNode = Fn(() => {
     const p = uv();
@@ -166,9 +168,26 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
     const blind = step(fract(random.mul(11.1)).mul(0.6).add(0.4), p.y).mul(step(0.7, fract(random.mul(5.9))));
     const folds = p.x.mul(60).sin().mul(0.12).add(0.88);
     const cloth = mix(vec3(0.42, 0.40, 0.36), vec3(0.30, 0.22, 0.17), fract(random.mul(17))).mul(folds);
-    const depth = mix(vec3(0.010, 0.011, 0.013), vec3(0.035, 0.032, 0.028), p.y);
-    return mix(depth, cloth.mul(0.55), curtain.max(blind));
+    // The ray that comes through this point of the window, across, up and into the room, whose window is about a metre by one and a quarter.
+    const face = normalWorldGeometry;
+    const look = positionWorld.sub(cameraPosition);
+    const ray = vec3(look.dot(vec3(face.z, 0, face.x.negate())), look.y, look.dot(face).negate().max(0.01)).normalize();
+    const from = vec3(p.x.sub(fract(random.mul(23)).mul(0.6).add(0.2)), p.y.mul(1.25).sub(0.45), 0);
+    const reach = vec3(1.9, 1.15, 3.6);
+    const hits = vec3(reach.x, reach.y, reach.z).sub(from.mul(ray.sign())).div(ray.abs().max(1e-3));
+    const nearest = hits.x.min(hits.y).min(hits.z);
+    const landing = from.add(ray.mul(nearest));
+    const paint = mix(vec3(0.62, 0.58, 0.50), vec3(0.42, 0.48, 0.50), fract(random.mul(29)));
+    const level = hits.y.lessThanEqual(nearest).select(ray.y.greaterThan(0).select(vec3(0.7), vec3(0.20, 0.14, 0.09)), paint);
+    // Furniture along the back wall, and light that fades away from the window.
+    const furniture = step(landing.y, fract(random.mul(31)).mul(0.9).sub(0.75)).mul(step(2.2, landing.z)).mul(step(fract(random.mul(37)).sub(0.7), landing.x)).mul(0.7).oneMinus();
+    const room = level.mul(furniture).mul(landing.z.mul(-0.75).exp().mul(0.16).add(0.010));
+    return mix(room, cloth.mul(0.55), curtain.max(blind));
   })();
+  // No two panes hang quite alike, so each reflects its own bit of the street.
+  const hang = noise(vec2(tint.a.mul(97), tint.a.mul(61)));
+  const wave = noise(upright.mul(1.7));
+  glass.normalNode = normalWorldGeometry.add(vec3(hang.r.add(wave.r.mul(0.35)), hang.g.add(wave.g.mul(0.35)), hang.b).mul(0.028)).normalize().transformDirection(cameraViewMatrix);
 
   const shopglass = new THREE.MeshPhysicalNodeMaterial({ color: 0x000000, roughness: 0.02, transparent: true, ior: 1.75, depthWrite: false });
   // Add reflections at full strength over what's behind, which dims only as the glass turns edge-on.
@@ -219,7 +238,7 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   // Smooth, pale render shows every streak, so it gets fainter ones.
   const isHedge = isLayer('hedge');
   // Clipped hedges: dense and dark low down, thin in places, with this year's paler shoots on top.
-  const shoots = normalWorldGeometry.y.smoothstep(0.1, 0.8).mul(0.7).add(uneven.g.smoothstep(-0.1, 0.5).mul(0.4));
+  const shoots = normalWorldGeometry.y.smoothstep(0.1, 0.8).mul(0.45).add(uneven.g.smoothstep(-0.1, 0.5).mul(0.4));
   const foliage = photo.mul(mix(vec3(1.25, 1.2, 1.0), vec3(1.9, 1.6, 0.9), shoots)).mul(tint.rgb).mul(uneven.b.mul(0.5).add(1)).mul(above.smoothstep(0, 0.09).mul(0.55).add(0.45));
   masonry.colorNode = mix(mix(bare, weathered(bare, mix(0.30, 0.11, isLayer('render'))), isWall), foliage, isHedge);
   masonry.normalNode = normalMap(texture(stackNormal, uv()).depth(layer), vec2(BRICK.bump));
@@ -228,11 +247,11 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   masonry.aoNode = arm.r;
   // Leaves glow where the sun is behind them.
   masonry.emissiveNode = foliage.mul(vec3(1.0, 1.1, 0.25)).mul(arm.r).mul(openness).mul(towardsSun.pow(2).mul(0.35)).mul(isHedge);
-  dull(masonry, 0.3);
+  dull(masonry, mix(float(0.3), float(0.06), isHedge));
 
   const names = ['setts', 'pavers', 'paving', 'asphalt', 'asphalt_old', 'grass'];
   const options: Record<string, Parameters<typeof scanned>[1]> = {
-    asphalt: { drift: 0.1, gain: 0.27, finish: carriageway }, asphalt_old: { drift: 0.2, gain: 1.45, finish: footway }, paving: { drift: 0.18, gain: 0.72 }, setts: { drift: 0.2, gain: 1.5, bump: 1.2 },
+    asphalt: { drift: 0.1, gain: 0.24, finish: carriageway }, asphalt_old: { drift: 0.2, gain: 1.45, finish: footway }, paving: { drift: 0.18, gain: 0.72 }, setts: { drift: 0.2, gain: 1.5, bump: 1.2 },
     pavers: { drift: 0.16, gain: 1.1 }, grass: { drift: 0.2, gain: 1, finish: lawn, glare: 0.12 },
   };
   const loaded = await Promise.all(names.map(async (n) => [n, await scanned(n, options[n])] as const));
@@ -254,12 +273,14 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   cutouts.wrapS = cutouts.wrapT = THREE.ClampToEdgeWrapping;
   const cutout = new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide, alphaTest: 0.42 });
   const sprite = texture(cutouts, uv());
-  cutout.colorNode = sprite.rgb.mul(tint.rgb);
+  // Painted plants are paler and bluer than real ones.
+  const painted = sprite.rgb.mul(tint.rgb).mul(mix(vec3(1), vec3(0.86, 0.76, 0.52), tint.a));
+  cutout.colorNode = painted;
   cutout.opacityNode = sprite.a.mul(mix(1, clearOfCamera, tint.a));
   cutout.normalNode = leafNormal;
   cutout.roughnessNode = mix(0.4, 0.75, tint.a);
   const backlit = towardsSun.pow(2);
-  cutout.emissiveNode = sprite.rgb.mul(tint.rgb).mul(backlit.mul(0.3).add(0.02)).mul(tint.a);
+  cutout.emissiveNode = painted.mul(backlit.mul(0.3).add(0.02)).mul(tint.a);
 
   // Repairs, cracks, ironwork and dirt lying on the road, with the vertex alpha as their strength.
   const marks = await load('decals', true);
@@ -271,7 +292,7 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
 
   const under = plain(0.95);
   under.colorNode = vec3(0.06, 0.058, 0.055);
-  const field = dull(plain(0.95), 0.05);
+  const field = dull(plain(0.95), float(0.05));
   field.colorNode = mix(vec3(0.050, 0.080, 0.018), vec3(0.098, 0.124, 0.032), noise(ground.mul(0.02)).b.mul(0.7).add(0.5));
   const lantern = plain(0.15);
   const all: Record<string, THREE.MeshStandardNodeMaterial> = { ...Object.fromEntries(loaded), inside, sign, solid, marking, cutout, decal, under, field, lantern, masonry };

@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
-import { attribute, cameraPosition, cameraViewMatrix, cos, float, Fn, fract, mix, mx_noise_float, normalGeometry, positionGeometry, positionPrevious, positionViewDirection, positionWorld, screenCoordinate, sin, step, texture, time, uv, varying, vec2, vec3 } from 'three/tsl';
+import { attribute, cameraPosition, cameraViewMatrix, cos, float, Fn, fract, frameId, mix, mx_noise_float, normalGeometry, positionGeometry, positionPrevious, positionViewDirection, positionWorld, screenCoordinate, sin, step, texture, time, uv, varying, vec2, vec3 } from 'three/tsl';
 import { towardsSun } from '../render/air';
+import { noise } from '../render/noise';
 import { dequantised } from '../render/geometry';
 import type { Assets } from '../assets';
 import type { Quality } from '../quality';
@@ -36,6 +37,8 @@ const RECOUNT = 20;
 const ALPHA_TEST = 0.44;
 /** Cells across each axis of leaves.webp (4 x 4 grid of power-of-two tiles). */
 const ATLAS_GRID = 4;
+/** How far leaves turn from the way that their part of the crown faces, which is what makes a crown glitter instead of looking moulded. */
+const LEAF_TILT = 1.5;
 /** The share of the sun that reaches the outermost leaves through others. */
 const FILTERED = 0.5;
 
@@ -44,7 +47,8 @@ const FILTERED = 0.5;
  * camera ends up in thins out instead of filling the screen. Multiply it into an opacity that has an alpha test.
  */
 const [CLEAR, WHOLE] = [1.5, 4.5];
-const speckle = fract(fract(screenCoordinate.xy.dot(vec2(0.06711056, 0.00583715))).mul(52.9829189));
+// It changes with every frame, so that anti-aliasing blends it into an even fade.
+const speckle = fract(fract(screenCoordinate.xy.add(float(frameId.mod(64)).mul(5.588238)).dot(vec2(0.06711056, 0.00583715))).mul(52.9829189));
 export const clearOfCamera = step(speckle.add(0.001), positionWorld.distance(cameraPosition).smoothstep(CLEAR, WHOLE).mul(1.002));
 
 export interface Trees {
@@ -352,7 +356,8 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
     const leaf = texture(leafMap, vLeafUv);
     // Dark furrowed bark, slightly mossy/weathered near the ground and deeper under the canopy.
     const footDark = vLocalY.smoothstep(0.0, 0.14).mul(0.25).add(0.75);
-    const rough = texture(barkMap, uv().mul(vec2(2, 9))).rgb.mul(0.76).mul(footDark);
+    const furrows = texture(barkMap, uv().mul(vec2(2, 9))).rgb;
+    const rough = mix(furrows, vec3(furrows.g), 0.55).mul(vec3(0.94, 0.90, 0.84)).mul(footDark);
     // Birches peel to silvery white, with dark horizontal lenticel bands and a dark fissured foot.
     const bands = mx_noise_float(vec3(positionWorld.x.mul(2), positionWorld.y.mul(9), positionWorld.z.mul(2))).smoothstep(0.12, 0.42);
     const papery = mix(vec3(0.62, 0.60, 0.55), vec3(0.06, 0.055, 0.05), bands.max(vLocalY.smoothstep(0.02, 0.11).oneMinus().mul(0.85)));
@@ -363,18 +368,19 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
     const shown = mix(step(speckle.add(0.001), share), step(share.sub(2), speckle), isSimple);
 
     // Sunlit outside, green shaded interior (light transmits and bounces between leaves instead of crushing to black).
-    const worldN = vWorldNorm.normalize();
+    const tilt = noise(vLeafUv.mul(44));
+    const worldN = vWorldNorm.normalize().add(vec3(tilt.r, tilt.g, tilt.b).mul(isBark.oneMinus().mul(LEAF_TILT))).normalize();
     const depth = vOpenness.mul(0.64).add(0.34);
     const outerWarm = mix(vec3(1.02, 0.94, 0.85), vec3(1.12, 0.96, 0.80), vOpenness);
     // Leaves face every way, so some catch the sun and others are nearly black, which a crown's smooth shape doesn't show by itself.
     const crisp = leaf.g.div(0.125).clamp(0.1, 2.4).pow(0.6);
-    const green = leaf.rgb.mul(crisp).mul(depth).mul(outerWarm);
+    const green = leaf.rgb.mul(crisp).mul(0.80).mul(depth).mul(outerWarm);
     const toned = attribute<'vec3'>('instTone', 'vec3');
     material.colorNode = mix(green, trunk, isBark).mul(varying(toned, 'vTreeTone'));
     // Sun filters through a crown, so leaves in its shade keep some, more of it further out. All or nothing would pick out single cards.
     material.receivedShadowNode = Fn(([shade]: [THREE.Node<'vec3'>]) => mix(shade, vec3(1), vOpenness.mul(FILTERED).mul(isBark.oneMinus()))) as unknown as typeof material.receivedShadowNode;
     // Light from the sky above and, greener and dimmer, from sunlit grass and other leaves below.
-    material.lightMapNode = mix(vec3(0.62, 0.78, 0.30), vec3(1.35, 1.55, 1.75), worldN.y.mul(0.5).add(0.5));
+    material.lightMapNode = mix(mix(vec3(0.62, 0.78, 0.30), vec3(0.60, 0.64, 0.52), isBark), vec3(1.35, 1.55, 1.75), worldN.y.mul(0.5).add(0.5));
     material.setupEnvironment = () => null;
     material.aoNode = mix(vOpenness.mul(0.46).add(0.30), vOpenness.mul(0.65).add(0.28), isBark);
     material.opacityNode = mix(leaf.a.mul(clearOfCamera), 1, isBark).mul(shown);
