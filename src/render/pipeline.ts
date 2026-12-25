@@ -40,12 +40,16 @@ const shutter = Fn(([image, velocity]: [THREE.TextureNode, THREE.TextureNode]) =
   return sum.rgb.div(sum.a);
 });
 
-/** Uniforms, so that they can be tuned while the game runs (`game.look`). */
-export const LOOK = { contrast: uniform(0.62), saturation: uniform(1.04), exposure: uniform(0.88) };
+/**
+ * Uniforms, so that they can be tuned while the game runs (`game.look`). `toe` is how far shadows are spared the added
+ * contrast: at 0, brick in shade prints almost black.
+ */
+export const LOOK = { contrast: uniform(0.62), toe: uniform(1), saturation: uniform(1.04), exposure: uniform(0.88) };
 
 /** AgX keeps highlights natural but prints flat, so add the contrast and colour a camera would. */
 const grade = Fn(([colour]: [THREE.Node<'vec3'>]) => {
-  const curved = mix(colour, colour.mul(colour).mul(colour.mul(-2).add(3)), LOOK.contrast);
+  const strength = LOOK.contrast.mul(mix(vec3(1), colour.smoothstep(0, 0.45), LOOK.toe));
+  const curved = mix(colour, colour.mul(colour).mul(colour.mul(-2).add(3)), strength);
   const grey = curved.dot(vec3(0.2126, 0.7152, 0.0722));
   return mix(vec3(grey), curved, LOOK.saturation).clamp(0, 1);
 });
