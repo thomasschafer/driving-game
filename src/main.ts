@@ -26,7 +26,7 @@ import { Roads } from './traffic/roads';
 import { type Player, Traffic } from './traffic/simulation';
 import { CarModels } from './world/cars';
 import { World } from './world/world';
-import { type OnRoad, type Place, RoadMap } from './world/roadmap';
+import { type Place, RoadMap } from './world/roadmap';
 import { Parked } from './world/parked';
 import { Street } from './world/street';
 import { loadTrees } from './world/trees';
@@ -97,6 +97,9 @@ async function play(): Promise<void> {
     people.reset(at);
     sun.withShadowsHeld(() => reflections.refresh(place(), [model.root]));
   };
+  const triple = (name: string) => (params.get(name) ?? '').split(',').map(Number);
+  /** A camera fixed to the car, for looking at things: where from, where to, and the lens in degrees. */
+  let pinned: readonly [eye: readonly number[], target: readonly number[], fov: number] | undefined = import.meta.env.DEV && params.has('eye') ? [triple('eye'), triple('target'), Number(params.get('fov') ?? 40)] : undefined;
   const audio = new CarAudio();
   const asked = params.get('ratio');
   let ratio = asked === null ? settings.resolution : Math.min(devicePixelRatio, Number(asked));
@@ -106,22 +109,22 @@ async function play(): Promise<void> {
     resize();
   });
   const reset = () => start(roadMap.parkingFor(EX90, ground, vehicle.x, vehicle.y, vehicle.heading));
-  /** Go to another part of the world, once enough of it has loaded. */
+  const waiting = element('waiting');
+  /** Go to another part of the world, once enough of it has loaded. The place is only chosen then, as it depends on what's there. */
   let travelling = false;
-  const travel = async (to: OnRoad) => {
+  const travel = async (near: { x: number; y: number }, name: string, choose: () => Place) => {
     travelling = true;
-    waiting.textContent = `Loading ${to.road.name ?? 'the road'}…`;
+    waiting.textContent = `Loading ${name}…`;
     waiting.hidden = false;
     try {
-      await world.arrive(to.x, to.y);
-      start(roadMap.parkingFor(EX90, ground, to.x, to.y));
+      await world.arrive(near.x, near.y);
+      start(choose());
     } finally {
       travelling = false;
     }
   };
-  const waiting = element('waiting');
-  const bigMap = new BigMap(element('atlas') as HTMLDialogElement, roadMap, () => vehicle, (to) => void travel(to).catch(fail));
-  if (import.meta.env.DEV) Object.assign(window, { game: { THREE, audio, chase, camera: chase.camera, look: LOOK, brick: BRICK, sunlight: sun.light, scene, model, sun, renderer, people, bigMap, get vehicle() { return vehicle; }, get traffic() { return others; } } });
+  const bigMap = new BigMap(element('atlas') as HTMLDialogElement, roadMap, () => vehicle, (to) => void travel(to, to.road.name ?? 'the road', () => roadMap.parkingFor(EX90, ground, to.x, to.y)).catch(fail));
+  if (import.meta.env.DEV) Object.assign(window, { game: { THREE, audio, chase, camera: chase.camera, look: LOOK, brick: BRICK, sunlight: sun.light, scene, model, sun, renderer, people, bigMap, goTo: async (at: Place) => { await travel(at, 'it', () => at); await world.complete(at.x, at.y, quality); }, pin: (view: typeof pinned) => (pinned = view), get vehicle() { return vehicle; }, get traffic() { return others; } } });
   const settingsPage = element('settings') as HTMLDialogElement;
   new SettingsPanel(settings, {
     live(chosen) {
@@ -185,8 +188,6 @@ async function play(): Promise<void> {
   setTimeout(() => (help.style.opacity = '0'), 8000);
 
   const frozen = params.has('still');
-  const triple = (name: string) => (params.get(name) ?? '').split(',').map(Number);
-  const pinned = import.meta.env.DEV && params.has('eye') ? ([triple('eye'), triple('target'), Number(params.get('fov') ?? 40)] as const) : undefined;
   let last = performance.now();
   report(`ready: ${innerWidth}x${innerHeight} at ratio ${ratio}, shaders ${Math.round(last - preparing)} ms`);
   // Frames stop while the page is out of sight, so only what's between two frames in sight counts.
