@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { attribute, cameraPosition, float, mix, mx_noise_float, positionGeometry, positionLocal, positionWorld, sin, texture, time, uv, vec2, vec3 } from 'three/tsl';
+import { attribute, cameraPosition, float, fract, mix, mx_noise_float, positionGeometry, positionLocal, positionWorld, screenCoordinate, sin, step, texture, time, uv, vec2, vec3 } from 'three/tsl';
 import { dequantised, leafNormal } from '../render/geometry';
 import type { Assets } from '../assets';
 import type { Quality } from '../quality';
@@ -20,8 +20,18 @@ const DETAILED_TO = 85;
 const ALL_ROUND = 30;
 /** How much further away a detailed tree has to go before it's simplified again, so that none flickers between the two. */
 const SLACK = 6;
+/** Over these last metres before that, each model shows through the other, so that a tree doesn't change shape all at once. */
+const BLEND = 14;
 /** Sizes of the blocks that simple trees are culled in, near the route and beyond it. */
 const [NEAR_BLOCK, FAR_BLOCK] = [240, 400];
+
+/**
+ * 1 or 0 for each pixel, with fewer 1s the closer a leaf is to the camera and none within CLEAR metres, so that a crown the
+ * camera ends up in thins out instead of filling the screen. Multiply it into an opacity that has an alpha test.
+ */
+const [CLEAR, WHOLE] = [1.5, 4.5];
+const speckle = fract(fract(screenCoordinate.xy.dot(vec2(0.06711056, 0.00583715))).mul(52.9829189));
+export const clearOfCamera = step(speckle.add(0.001), positionWorld.distance(cameraPosition).smoothstep(CLEAR, WHOLE).mul(1.002));
 
 export interface Trees {
   readonly root: THREE.Group;
@@ -56,7 +66,10 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
   material.colorNode = mix(green, trunk, isBark);
   // Leaves shade each other from most of the sky.
   material.aoNode = mix(openness.mul(0.45).add(0.28), float(0.6), isBark);
-  material.opacityNode = mix(leaf.a, 1, isBark);
+  // A detailed tree has its share of the pixels here, from 0 to 1. A simple one has 2 more than the share that it leaves to the other.
+  const share = attribute<'float'>('share', 'float');
+  const shown = mix(step(speckle.add(0.001), share), step(share.sub(2), speckle), step(1.5, share));
+  material.opacityNode = mix(leaf.a.mul(clearOfCamera), 1, isBark).mul(shown);
   // Leaves are lit as part of the whole crown, whichever way each card faces.
   material.normalNode = leafNormal;
   material.roughnessNode = mix(float(0.75), float(0.95), isBark);
@@ -78,22 +91,28 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
   const root = new THREE.Group();
   root.matrixWorldAutoUpdate = false;
   /** Room for some trees of one kind. */
-  const grove = (geometry: THREE.BufferGeometry, room: number, shadows: boolean): THREE.InstancedMesh => {
+  const grove = (model: THREE.BufferGeometry, room: number, shadows: boolean): Grove => {
+    // The model's own data is shared, but each mesh has its own shares.
+    const geometry = new THREE.BufferGeometry();
+    geometry.setIndex(model.index);
+    for (const [name, values] of Object.entries(model.attributes)) geometry.setAttribute(name, values);
+    const shares = new THREE.InstancedBufferAttribute(new Float32Array(room).fill(2), 1);
+    geometry.setAttribute('share', shares);
     const mesh = new THREE.InstancedMesh(geometry, material, room);
     mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(room * 3).fill(1), 3);
     mesh.castShadow = mesh.receiveShadow = shadows;
     root.add(mesh);
-    return mesh;
+    return { mesh, shares };
   };
   /** Simple trees, one mesh for each kind in a block. */
   const simple = (plan: Plan, size: number, shadows: boolean): Standing[] =>
     [...blocks(plan, size)].flatMap(([key, trees]) => {
-      const mesh = grove(farModels.get(key.slice(0, key.indexOf(' ')) as Kind)!, trees.length, shadows);
+      const { mesh, shares } = grove(farModels.get(key.slice(0, key.indexOf(' ')) as Kind)!, trees.length, shadows);
       const standing = trees.map(({ kind, at }, slot) => {
         const matrix = placement(at);
         mesh.setMatrixAt(slot, matrix);
         mesh.setColorAt(slot, tone(at));
-        return { kind, at, matrix, mesh, slot, detail: undefined };
+        return { kind, at, matrix, mesh, shares, slot, detail: undefined, share: 0 };
       });
       mesh.computeBoundingSphere();
       return standing;
@@ -104,10 +123,10 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
   // Each kind has one mesh of detailed trees, whose slots go to whichever trees are close. A tree keeps its slot while it's
   // close, because temporal anti-aliasing compares every slot with where it was in the last frame.
   const detailed = new Map(kinds.map((kind) => {
-    const mesh = grove(nearModels.get(kind)!, Math.max(1, places.near[kind].length), true);
+    const { mesh, shares } = grove(nearModels.get(kind)!, Math.max(1, places.near[kind].length), true);
     mesh.frustumCulled = false;
     mesh.count = 0;
-    return [kind, { mesh, free: [] as number[] }] as const;
+    return [kind, { mesh, shares, free: [] as number[] }] as const;
   }));
   const ahead = new THREE.Vector3();
   const reach = DETAILED_TO * quality.treeRange;
@@ -120,32 +139,51 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
         const gap = Math.hypot(dx, dz);
         const slack = tree.detail === undefined ? 0 : SLACK;
         const close = gap < ALL_ROUND + slack || (gap < reach + slack && dx * ahead.x + dz * ahead.z > gap * (tree.detail === undefined ? 0.2 : 0));
-        if (close === (tree.detail !== undefined)) continue;
-        const { mesh, free } = detailed.get(tree.kind)!;
-        if (tree.detail === undefined) {
+        const { mesh, shares, free } = detailed.get(tree.kind)!;
+        if (close && tree.detail === undefined) {
           tree.detail = free.pop() ?? mesh.count++;
           mesh.setMatrixAt(tree.detail, tree.matrix);
           mesh.setColorAt(tree.detail, tone(tree.at));
-          mesh.instanceColor!.needsUpdate = true;
-          tree.mesh.setMatrixAt(tree.slot, NOWHERE);
-        } else {
+          mesh.instanceMatrix.needsUpdate = mesh.instanceColor!.needsUpdate = true;
+        }
+        const share = close ? Math.min(1, Math.max(0, (reach - gap) / BLEND)) : 0;
+        if (tree.detail !== undefined && (share !== tree.share || share === 0)) {
+          shares.setX(tree.detail, share);
+          shares.needsUpdate = true;
+        }
+        if (!close && tree.detail !== undefined) {
           mesh.setMatrixAt(tree.detail, NOWHERE);
+          mesh.instanceMatrix.needsUpdate = true;
           free.push(tree.detail);
           tree.detail = undefined;
-          tree.mesh.setMatrixAt(tree.slot, tree.matrix);
         }
-        mesh.instanceMatrix.needsUpdate = tree.mesh.instanceMatrix.needsUpdate = true;
+        if (share === tree.share) continue;
+        if ((share === 1) !== (tree.share === 1)) {
+          tree.mesh.setMatrixAt(tree.slot, share === 1 ? NOWHERE : tree.matrix);
+          tree.mesh.instanceMatrix.needsUpdate = true;
+        }
+        tree.shares.setX(tree.slot, 2 + share);
+        tree.shares.needsUpdate = true;
+        tree.share = share;
       }
     },
   };
 }
 
-/** A tree near the route: its place in a mesh of simple trees and, while it's close, in one of detailed trees. */
+/** A mesh with room for some trees of one kind, and how much of each to show. */
+interface Grove {
+  readonly mesh: THREE.InstancedMesh;
+  readonly shares: THREE.InstancedBufferAttribute;
+}
+
+/** A tree near the route: its place in a mesh of simple trees and, while it's close, in one of detailed trees, whose share of it is `share`. */
 interface Standing extends Placed {
   readonly matrix: THREE.Matrix4;
   readonly mesh: THREE.InstancedMesh;
+  readonly shares: THREE.InstancedBufferAttribute;
   readonly slot: number;
   detail: number | undefined;
+  share: number;
 }
 
 /** Some of the trees, each a little wider to make up for the rest. From far away a wood is one canopy, so it hardly shows. */

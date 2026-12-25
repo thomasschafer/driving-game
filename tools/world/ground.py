@@ -1,4 +1,5 @@
 """Roads, pavements, water and open ground, laid over the LIDAR terrain, with the bridges it's missing put back."""
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -13,6 +14,10 @@ from shapely.ops import linemerge, substring, unary_union
 from kit import Frame, flat_polygon, polygons
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+from frontage import load
+from routes import lines as route_lines
+
 FAR = 230.0                   # Metres from the driven roads that get proper ground.
 FINE, FINEST, STEP, COARSE = 42.0, 1.5, 3.0, 12.0
 KERB = .085
@@ -22,6 +27,8 @@ SETTS_FROM = 205.0            # Block paving starts where the High Street does.
 SETTS_REACH = 9.0             # It covers the road this far either side of the centre line.
 WIDTHS = {"primary": 6.8, "tertiary": 6.0, "unclassified": 5.4, "residential": 5.2, "service": 3.4, "living_street": 4.5}
 PAVEMENT = 1.9
+BANK = 5.0                    # Metres to either side of a bridge over which its height gives way to the ground's.
+ISLAND = 420.0                # Square metres below which ground with road all round it is a traffic island.
 GREEN_USES = ("grass", "recreation_ground", "village_green", "cemetery", "meadow", "churchyard")
 
 
@@ -51,13 +58,15 @@ class Bridge:
     def beside(self, offset):
         """Points along the deck, `offset` metres to its left."""
         out = []
-        for s in np.linspace(0, self.path.length, max(3, int(self.path.length / 4))):
+        for s in np.linspace(0, self.path.length, max(3, int(self.path.length / 2))):
             a, b = (np.array(self.path.interpolate(np.clip(s + e, 0, self.path.length)).coords[0]) for e in (-1.5, 1.5))
             d = (b - a) / np.linalg.norm(b - a)
             out.append(np.array(self.path.interpolate(s).coords[0]) + np.array([-d[1], d[0]]) * offset)
         return np.array(out)
 
-    def build(self, batch, lift):
+    def build(self, batch, lift, lanes):
+        """Parapets along both sides, except across the mouths of side roads. Returns the lines they stand on."""
+        rails = []
         for side in (1, -1):
             edge = self.beside(side * (self.half - .16))
             if side < 0:
@@ -65,15 +74,16 @@ class Bridge:
             for p, q in zip(edge[:-1], edge[1:]):
                 # Each length of parapet has an inner and an outer face, a coping, and masonry down to the water.
                 width = float(np.linalg.norm(q - p))
-                if width < .05:
+                if width < .05 or lanes.distance(LineString([p, q])) < 1.2:
                     continue
+                rails.append(LineString([p, q]))
                 zp, zq = self.height(np.array([p, q])) + lift
                 for a, b, za, zb, low in ((q, p, zq, zp, -.3), (p, q, zp, zq, -4.5)):
                     f, rise = Frame(batch, a, b - a, za), zb - za
                     def band(material, v0, v1, w0, w1, tint):
                         f.quad(material, [(0, v0, w0), (width, v0 + rise, w0), (width, v1 + rise, w1), (0, v1, w1)], tint, [(0, v0), (width, v0), (width, v1 + abs(w0 - w1)), (0, v1 + abs(w0 - w1))])
                     band("brick_old", low, 1.02, .16, .16, (.95, .9, .86)), band("concrete", 1.02, 1.14, .21, .21, (.75, .72, .66)), band("concrete", 1.14, 1.16, .21, 0, (.75, .72, .66)), band("concrete", 1.02, 1.02, .16, .21, (.75, .72, .66))
-        return [LineString(self.beside(side * (self.half - .30))) for side in (1, -1)]
+        return rails
 
 
 class Terrain:
@@ -81,6 +91,33 @@ class Terrain:
         data = np.load(ROOT / "data" / "terrain.npz")
         self.z, self.x0, self.y1 = ndimage.gaussian_filter(data["z"] / 100.0, 1.8), float(data["x0"]), float(data["y1"])
         self.bridges, self.roads, self.waters = [], None, []
+        self.level_across(load())
+
+    def level_across(self, world, flat=5.2, back=11.0):
+        """
+        Make the driven roads and their pavements level from side to side, as they're cut into the hills they cross. The ground returns
+        to its own slope between `flat` and `back` metres from the centre line. Bridges are left alone, as the ground there is a river bed.
+        """
+        total, weight, most = np.zeros_like(self.z), np.zeros_like(self.z), np.zeros_like(self.z)
+        bridges = unary_union([LineString(r["pts"]) for r in world["roads"] if r["tags"].get("bridge") == "yes"])
+        for line in route_lines(world).values():
+            stops = np.arange(0, line.length + .5, .5)
+            profile = ndimage.gaussian_filter1d(self.bare(shapely.get_coordinates(shapely.line_interpolate_point(line, stops))), 5, mode="nearest")
+            x0, y0, x1, y1 = line.buffer(back).bounds
+            rows, cols = (np.arange(max(0, int(a)), int(b) + 2) for a, b in ((self.y1 - y1, self.y1 - y0), (x0 - self.x0, x1 - self.x0)))
+            r, c = (v.ravel() for v in np.meshgrid(rows, cols, indexing="ij"))
+            points = shapely.points(self.x0 + c + .5, self.y1 - r - .5)
+            gap = shapely.distance(points, line)
+            # Ends underneath the approach to a bridge, which covers the change.
+            ashore = np.clip((shapely.distance(points, bridges) - 4) / 8, 0, 1)
+            near = (gap < back) & (ashore > 0)
+            r, c, points = r[near], c[near], points[near]
+            t = np.clip((back - gap[near]) / (back - flat), 0, 1)
+            w = t * t * (3 - 2 * t) * ashore[near]
+            total[r, c] += w * np.interp(shapely.line_locate_point(line, points), stops, profile)
+            weight[r, c] += w
+            most[r, c] = np.maximum(most[r, c], w)
+        self.z = np.where(weight > 0, self.z * (1 - most) + most * total / np.maximum(weight, 1e-9), self.z)
 
     def crown_roads(self, world, everything):
         """Raise the middle of every road a little, so that rain would run to the kerbs."""
@@ -110,9 +147,12 @@ class Terrain:
         p = np.atleast_2d(np.asarray(p, float))
         z = self.bare(p)
         for bridge in self.bridges:
-            on = shapely.dwithin(bridge.shape, shapely.points(p), .02)
+            # Pavements can be wider than the bridge where it meets the bank, so its height gives way to the bank's gradually.
+            gap = shapely.distance(bridge.shape, shapely.points(p))
+            on = gap < BANK
             if on.any():
-                z[on] = bridge.height(p[on])
+                share = np.clip(1 - (gap[on] - .02) / (BANK - .02), 0, 1)
+                z[on] += (bridge.height(p[on]) - z[on]) * share * share * (3 - 2 * share)
         if self.roads is not None:
             points = shapely.points(p)
             who, road = self.roads.query(points, predicate="dwithin", distance=self.halves.max())
@@ -126,6 +166,37 @@ class Terrain:
 def road_width(road):
     kind, tags = road["tags"]["highway"], road["tags"]
     return WIDTHS[kind] * (.72 if tags.get("oneway") == "yes" and kind != "service" else 1)
+
+
+def tapered(line, world):
+    """The surface of a driven road, whose width changes gradually from one stretch to the next."""
+    roads = [(LineString(r["pts"]), road_width(r)) for r in world["roads"] if r["tags"]["highway"] in WIDTHS]
+    tree = STRtree([path for path, _ in roads])
+    stops = np.linspace(0, line.length, int(line.length) + 1)
+    points = shapely.line_interpolate_point(line, stops)
+    # The road under a point halfway to the next stop, as at a junction several are equally close.
+    under = shapely.line_interpolate_point(line, np.minimum(stops + .5, line.length - .01))
+    wide = np.empty(len(stops))
+    for i, p in enumerate(under):
+        on = [k for k in tree.query(p, predicate="dwithin", distance=.05) if roads[k][0].distance(points[i]) < .6]
+        if not on:
+            raise ValueError(f"no road under a driven line at {p}")
+        wide[i] = min(roads[k][1] for k in on)
+    wide = ndimage.gaussian_filter1d(wide, 5, mode="nearest")
+    discs = shapely.buffer(points, wide / 2, quad_segs=12)
+    return unary_union([a.union(b).convex_hull for a, b in zip(discs[:-1], discs[1:])])
+
+
+def rounded(lanes):
+    """
+    Kerbs curve round the corners of junctions and the insides of bends, and don't bulge into the road where one shape meets another.
+    Islands and the gaps between roads stay as they are.
+    """
+    islands = unary_union([Polygon(r) for g in polygons(lanes) for r in g.interiors if Polygon(r).area < ISLAND]).buffer(-.05)
+    for radius, most in ((4.5, 55.0), (18.0, 7.0)):
+        corners = polygons(lanes.buffer(radius).buffer(-radius).difference(lanes))
+        lanes = unary_union([lanes, *(c.buffer(.01) for c in corners if c.area < most and not c.intersects(islands))])
+    return lanes
 
 
 def add_bridges(world, everything, terrain):
@@ -160,14 +231,17 @@ class Layout:
         near = [Polygon(b["poly"]) for b in world["buildings"]]
         self.solid = solid = unary_union([p for p in near if p.is_valid and p.distance(self.everything) < FAR])
         self.decks = decks = unary_union([b.shape for b in terrain.bridges])
-        roads = []
+        outer = [line for name, line in lines.items() if name != "town"]
+        driven, roads = unary_union(outer).buffer(.05), [tapered(line, world) for line in outer]
         for r in world["roads"]:
             if r["tags"].get("highway") in WIDTHS:
                 path = LineString(r["pts"])
                 if path.distance(self.everything) < FAR:
-                    roads.append(path.buffer(road_width(r) / 2, cap_style="round", join_style="round"))
+                    rest = path.difference(driven)
+                    if not rest.is_empty:
+                        roads.append(rest.buffer(road_width(r) / 2, cap_style="round", join_style="round"))
         main = self.town.buffer(2.65, cap_style="flat")
-        lanes = unary_union(roads + [main]).buffer(1.2).buffer(-1.2).difference(solid.buffer(.9)).buffer(-.9).buffer(1.8).buffer(-.9).simplify(.03)
+        lanes = rounded(unary_union(roads + [main])).buffer(1.2).buffer(-1.2).difference(solid.buffer(.9)).buffer(-.9).buffer(1.8).buffer(-.9).simplify(.03)
         self.lanes = lanes = lanes.intersection(region)
         self.walk = walk = unary_union([lanes.buffer(PAVEMENT), self.town.buffer(14)]).difference(lanes).difference(solid.buffer(-.4)).intersection(region)
         self.water = unary_union([shape for shape, _ in terrain.waters])
@@ -176,11 +250,16 @@ class Layout:
         self.greens = unary_union([Polygon(a["pts"]).buffer(0) for a in world["areas"] if a["tags"].get("landuse") in GREEN_USES
                                    or a["tags"].get("leisure") in ("park", "garden", "pitch", "nature_reserve") or a["tags"].get("natural") in ("scrub", "wood", "grassland")])
         rest = region.difference(unary_union([lanes, walk, decks, self.ballast])).difference(solid.buffer(-.4))
+        # Strips of ground too narrow for grass are paved.
+        slivers = rest.difference(rest.buffer(-.45).buffer(.5)).intersection(lanes.buffer(PAVEMENT + 4))
+        slivers = unary_union([s.buffer(.01) for s in polygons(slivers) if s.area > .3 and s.distance(walk) < .05])
+        self.walk = walk = walk.union(slivers).difference(lanes)
+        rest = rest.difference(slivers)
         self.yard = rest.intersection(self.town.buffer(48)).difference(self.greens)
         self.gardens = rest.difference(self.yard)
         self.ramps, self.drives = [], []
         # Roundabouts, and the islands that divide the traffic.
-        self.islands = unary_union([Polygon(r) for g in polygons(lanes) for r in g.interiors if Polygon(r).area < 420])
+        self.islands = unary_union([Polygon(r) for g in polygons(lanes) for r in g.interiors if Polygon(r).area < ISLAND])
 
     def add_ramp(self, at, half):
         """Drop the kerb nearest to a point, for `half` metres either way along it."""
@@ -217,7 +296,10 @@ class Layout:
         setts = lanes.intersection(substring(self.town, SETTS_FROM, self.town.length).buffer(SETTS_REACH, cap_style="flat"))
         channel = setts.boundary.intersection(lanes.boundary.buffer(.02)).buffer(.30).intersection(setts)
         brick = walk.intersection(substring(self.town, SETTS_FROM - 30, self.town.length).buffer(16, cap_style="flat"))
-        slabs = walk.difference(brick).intersection(self.town.buffer(60))
+        # An island is paved in one material all over.
+        central = self.town.buffer(60)
+        islands = polygons(self.islands)
+        slabs = walk.difference(brick).intersection(unary_union([central, *(i for i in islands if i.intersects(central))]))
         slopes = self.slopes()
         level = walk.difference(brick).difference(slabs)
         out = [(setts.difference(channel), "setts", 0, .14, True), (channel, "channel", 0, .14, True), (lanes.difference(setts), "asphalt", 0, 0, True),
@@ -237,6 +319,12 @@ def squares(bounds, step):
 
 LOOKS = {"channel": ("concrete", (.66, .64, .60)), "footway": ("asphalt_old", (.80, .79, .78)), "ballast": ("asphalt_old", (1.05, .88, .72)), "gravel": ("asphalt_old", (1.75, 1.42, 1.02)),
          "tarmac": ("asphalt_old", (.55, .55, .56)), "slabs": ("asphalt_old", (1.35, 1.28, 1.15)), "blocks": ("pavers", (.95, .92, .90)), "blocks grey": ("pavers", (.62, .78, .92))}
+
+
+def lowest(terrain, p, reach):
+    """The lowest ground around each point, so that a coarse surface at this height stays below the ground where it dips."""
+    around = [(0, 0), *((np.cos(a) * reach, np.sin(a) * reach) for a in np.arange(8) * np.pi / 4)]
+    return np.min([terrain.bare(np.asarray(p) + d) for d in around], 0)
 
 
 def lay(batch, layout, terrain):
@@ -265,11 +353,11 @@ def lay(batch, layout, terrain):
         hollow = unary_union([cutting, layout.water]) if material == "under" else Polygon()
         for cell in squares((terrain.x0, terrain.y1 - terrain.z.shape[0], terrain.x0 + terrain.z.shape[1] - 1, terrain.y1), step):
             if inner <= cell.centroid.distance(layout.everything) <= outer and not (material == "under" and (cell.intersects(layout.decks) or cell.intersects(hollow))):
-                flat_polygon(batch, material, cell, lambda p: terrain.bare(p) - drop)
+                flat_polygon(batch, material, cell, lambda p: lowest(terrain, p, step * .75) - drop if material == "under" else terrain.bare(p) - drop)
     kerbs(batch, layout, terrain)
     rails = []
     for bridge in terrain.bridges:
-        rails += bridge.build(batch, KERB)
+        rails += bridge.build(batch, KERB, layout.lanes)
     return rails
 
 

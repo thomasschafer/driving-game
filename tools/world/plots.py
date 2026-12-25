@@ -78,7 +78,7 @@ def survey(world, layout):
             if max(s) - min(s) > 1.5:
                 found.append((min(s), max(s), gap, i))
                 if i in public and gap < 9:
-                    edge = [(p + left(d) * out * r) for r, stops in ((-.1, np.arange(min(s), max(s) + 1, 1)), (gap + 1.5, np.arange(max(s) + 1, min(s), -1))) for p, d in (along(path, min(k, max(s))) for k in stops)]
+                    edge = [(p + left(d) * out * r) for r, stops in ((-.4, np.arange(min(s), max(s) + 1, 1)), (gap + 1.5, np.arange(max(s) + 1, min(s), -1))) for p, d in (along(path, min(k, max(s))) for k in stops)]
                     forecourts.append(Polygon(edge).buffer(0).union(LineString(edge).buffer(.4)))
         found.sort()
         cursor = 0.0
@@ -100,9 +100,10 @@ def survey(world, layout):
     return plots, empty, forecourts
 
 
-def plan(world, layout, rng):
-    """Decide where drives and gates go, and drop the kerbs for them. Has to come before the ground is laid."""
+def plan(world, layout, doors, rng):
+    """Decide where drives, gates and the paths to people's front doors go, and drop the kerbs. Has to come before the ground is laid."""
     plots, empty, forecourts = survey(world, layout)
+    entrances = shapely.STRtree([Point(d) for d in doors])
     for court in polygons(unary_union(forecourts)):
         layout.drives.append((court, "slabs" if court.area < 160 else "tarmac", 0.0))
     for plot in plots:
@@ -112,6 +113,9 @@ def plan(world, layout, rng):
             ray = LineString([plot.at(s, .1), plot.at(s, 15)])
             hit = ray.intersection(layout.solid)
             return 15.0 if hit.is_empty else hit.distance(Point(plot.at(s, .1)))
+        # How far along the plot its front door is, and how far in.
+        found = [(plot.path.project(p), p.distance(plot.path)) for p in entrances.geometries[entrances.query(plot.home, predicate="dwithin", distance=.4)]]
+        door = min(((s, far) for s, far in found if plot.start + .6 < s < plot.end - .6 and far < plot.deep + 4), key=lambda f: f[1], default=None)
         if plot.public:
             continue
         if plot.grand:
@@ -127,7 +131,7 @@ def plan(world, layout, rng):
             # Not enough room beside the house, so the front garden has been given over to parking.
             half, s, room = min(wide / 2 - .7, rng.uniform(1.6, 2.6)), (plot.start + plot.end) / 2, plot.deep - .1
         else:
-            s = plot.start + wide * rng.choice((.3, .5, .7))
+            s = door[0] if door else plot.start + wide * rng.choice((.3, .5, .7))
             plot.gaps.append((s - .5, s + .5))
             stop = min(depth(s), 7) + .1
             layout.drives.append((Polygon([plot.at(s - .48, -.05), plot.at(s + .48, -.05), plot.at(s + .48, stop), plot.at(s - .48, stop)]).buffer(0), rng.choice(("slabs", "blocks", "tarmac", "slabs")), rng.uniform(0, 3)))
@@ -142,8 +146,8 @@ def plan(world, layout, rng):
         layout.drives.append((shape, kind, np.arctan2(*along(plot.path, s)[1][::-1])))
         layout.add_ramp(kerb, half)
         if room > 6 and plot.deep > 1.4 and half < 1.5:
-            # A path from the drive or the gate to the front door.
-            t = (plot.start + plot.end) / 2
+            # A path from the drive to the front door.
+            t = door[0] if door else (plot.start + plot.end) / 2
             layout.drives.append((Polygon([plot.at(s, plot.deep - 1.2), plot.at(t, plot.deep - 1.2), plot.at(t, plot.deep + .2), plot.at(s, plot.deep + .2)]).convex_hull.difference(shape), "slabs", 0.0))
     # Drives that overlap would flicker where they lie on each other.
     used, tidy = MultiPolygon(), []
@@ -176,12 +180,14 @@ class Fence:
         return self.height(np.atleast_2d(p)) + .02
 
     def runs(self, pts):
-        """A frame for each straight piece, looking towards the road or away from it: (frame, width)."""
+        """A frame for each straight piece, following the slope of the ground, looking towards the road or away from it: (frame, width)."""
         for p, q in zip(pts[:-1], pts[1:]):
             w = float(np.linalg.norm(q - p))
-            z = self.ground([(p + q) / 2])[0]
+            za, zb = self.ground([p, q])
             for a, b, inside in ((p, q, False), (q, p, True)):
-                yield Frame(self.batch, a, b - a, z), w, inside
+                f = Frame(self.batch, a, b - a, za if not inside else zb)
+                f.u = np.array([*(b - a), zb - za if not inside else za - zb]) / w
+                yield f, w, inside
 
     def wall(self, pts, tall, brick, piers):
         tint = tuple(c * self.rng.uniform(.88, 1.06) for c in BRICKS[brick])
@@ -239,7 +245,7 @@ class Fence:
         if b - a < .7:
             return
         rng = self.rng
-        if "hedge" in kind and b - a < 2:
+        if "hedge" in kind and b - a < 3:
             kind = "wall"
         if kind == "hedge":
             self.hedge(plot, a, b, rng.uniform(1.0, 1.75))
@@ -314,7 +320,7 @@ def dress(batch, world, layout, height, plots, empty, rng):
         bins(fence, plot, layout, gardens, here, rng)
     between(fence, plots, layout, rng)
     verges(fence, layout, gardens, empty, here, rng)
-    lawns(batch, layout, gardens, here, rng)
+    lawns(batch, layout, hard, here, rng)
     return fence.walls
 
 
@@ -388,8 +394,12 @@ def verges(fence, layout, gardens, empty, here, rng):
         wild = any(g.distance(Point(plot.at((a + b) / 2, 3))) < 2 for g in getattr(layout.greens, "geoms", [layout.greens]))
         s = a + .3
         while s < b - 1:
-            length = min(rng.uniform(9, 26), b - s)
+            length = rng.uniform(9, 26)
+            if b - s - length < 5:
+                length = b - s
             kind = rng.choices(("post and rail", "hedge", "open", "boards"), (.5, .3, .2, 0) if wild else (.12, .62, .14, .12))[0]
+            if kind == "hedge" and length < 3:
+                kind = "open"
             if kind == "hedge":
                 fence.hedge(plot, s, s + length, rng.uniform(1.3, 2.1) if not wild else rng.uniform(1.0, 1.5))
             elif kind != "open":
@@ -399,7 +409,7 @@ def verges(fence, layout, gardens, empty, here, rng):
                 at = plot.at(k, rng.uniform(.05, .55) if kind != "hedge" else -.08)
                 sprite, tall = rng.choices((("grass", .32), ("daisies", .24), ("parsley", .85), ("grass", .5)), (.45, .2, .17 if wild else .06, .18))[0]
                 if gardens.distance(Point(at)) < .3:
-                    tuft(fence.batch, sprite, at, here(at), tall * 1.5 if sprite != "parsley" else .62, tall, rng, turn=np.arctan2(*along(path, k)[1][::-1]))
+                    tuft(fence.batch, sprite, at, here(at), tall * 1.5 if sprite != "parsley" else .62, tall, rng, turn=np.arctan2(*along(path, k)[1][::-1]), cards=3 if sprite == "parsley" else 1)
             s += length + (rng.uniform(0, 1.5) if rng.random() < .3 else 0)
         if wild:
             for _ in range(int((b - a) * 5)):
@@ -409,7 +419,7 @@ def verges(fence, layout, gardens, empty, here, rng):
                     tuft(fence.batch, sprite, at, here(at), tall * 1.7 if sprite != "parsley" else .55, tall, rng, cards=2)
 
 
-def lawns(batch, layout, gardens, here, rng):
+def lawns(batch, layout, hard, here, rng):
     """Longer grass that the mower misses, where lawns meet pavements, walls and drives near the road."""
     edge = layout.gardens.boundary.intersection(layout.everything.buffer(15)).difference(layout.town.buffer(26))
     for path in getattr(edge, "geoms", [edge]):
@@ -417,7 +427,7 @@ def lawns(batch, layout, gardens, here, rng):
             continue
         for s in np.arange(rng.uniform(0, .5), path.length, .75):
             p, d = along(path, s)
-            if rng.random() < .75:
+            if rng.random() < .75 and not hard.contains(Point(p)):
                 tall = rng.uniform(.08, .17)
                 tuft(batch, "grass" if rng.random() < .85 else "daisies", p, here(p) + .02, .66, tall, rng, turn=np.arctan2(d[1], d[0]))
 

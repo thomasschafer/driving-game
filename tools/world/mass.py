@@ -36,6 +36,7 @@ DOOR_COLOURS = (
     (.12, .07, .04),     # dark oak
     (.24, .022, .024),   # crimson
 )
+STONE, BRICK_LINTEL = (.74, .70, .61), (.42, .20, .14)
 RENDER_TINTS = (
     (.96, .95, .91),
     (.94, .90, .79),
@@ -158,6 +159,11 @@ def _window_recessed(f, u, v, ww, wh, trim, sill_col, lintel_col, rng):
     mid = v0 + wh * .50
     f.box("plain", u0 + jamb, u1 - jamb, mid - .022, mid + .022, .016, .042, trim, "fb")
     f.rect("plain", u - .016, u + .016, v0 + .03, v1 - .03, .024, trim)
+
+
+def flank_window(f, u, v, rng):
+    """A plain sash in a side wall."""
+    _window_recessed(f, u, v, .92, 1.35, TRIMS[0], STONE, BRICK_LINTEL, rng)
 
 
 def _door(f, u, v_ground, trim, door_col):
@@ -299,8 +305,8 @@ def mass(batch, poly, ground, eaves, ridge, angle, wall, roof, tint, skip=lambda
         return
     roof_tint = _vary_roof_tint(roof, rng)
     trim = rng.choice(TRIMS)
-    sill_col = (.74, .70, .61) if wall != "render" else trim
-    lintel_col = (.42, .20, .14) if wall in ("stone", "brick_red", "brick_old") else (.70, .66, .57)
+    sill_col = STONE if wall != "render" else trim
+    lintel_col = BRICK_LINTEL if wall in ("stone", "brick_red", "brick_old") else (.70, .66, .57)
     door_col = rng.choice(DOOR_COLOURS)
 
     # Decide roof geometry from footprint: lean-to, hipped, or ridged gable.

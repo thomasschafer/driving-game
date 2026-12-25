@@ -90,6 +90,9 @@ VALID_ARCHETYPES = (
 # Buildings with known suburban roles from OSM / local geography.
 SUBURB_SIGN_LIMIT_M = 46.0
 
+# Where the front doors of the houses built so far are, for the paths that lead to them.
+DOORS = []
+
 _CONTEXT = None
 
 
@@ -1430,7 +1433,8 @@ def _build_residential(batch, bid, poly, pts, info, cluster, ground, eaves, ridg
 
         # Fill gable triangle above wall_top_rect if the front edge itself is gabled.
         if is_gable and u_peak is not None:
-            f.polygon(upper_mat, [(0.0, zp), (w, zq), (u_peak, rel_eaves + rise)], 0.01 if upper_mat != wall_mat else 0.0, upper_tint)
+            corners = dict.fromkeys([(0.0, wall_top_rect), (w, wall_top_rect), (w, zq), (u_peak, rel_eaves + rise), (0.0, zp)])
+            f.polygon(upper_mat, list(corners), 0.01 if upper_mat != wall_mat else 0.0, upper_tint)
         elif abs(zp - zq) > 0.12:
             f.polygon(upper_mat, [(0.0, wall_top_rect), (w, wall_top_rect), (w, zq), (0.0, zp)], 0.0, upper_tint)
 
@@ -1467,6 +1471,7 @@ def _build_residential(batch, bid, poly, pts, info, cluster, ground, eaves, ridg
 
         # Front porch & door (with letterbox, house number and exterior light).
         if porch_spec:
+            DOORS.append(f.at((porch_spec[0] + porch_spec[1]) * 0.5, 0.0)[:2])
             num_pool = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "14", "15", "16", "18", "19", "21", "24", "27", "31", "36", "42", "48")
             hnum = num_pool[bid % len(num_pool)] if close else None
             _front_porch(f, porch_spec[0], porch_spec[1], 0.0, porch_kind, wall_mat, wall_tint,

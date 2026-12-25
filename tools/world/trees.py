@@ -261,6 +261,10 @@ def tree(kind, seed, cards, card, limbs=True):
 
 # Cards and their size, near to and far away. An oak in the distance is drawn as a lime.
 MODELS = {"lime": (1000, .115, 64, .27), "oak": (1050, .125, None, None), "birch": (620, .115, 60, .22), "conifer": (900, .11, 70, .24), "willow": (720, .10, 70, .20), "plum": (700, .115, 50, .27)}
+# A trunk's radius at the ground, as a share of the model's height, before it's scaled to the tree's width.
+TRUNK = {"lime": .021 * 1.25, "oak": .027 * 1.25, "birch": .0165, "conifer": .022, "willow": .028 * 1.25, "plum": .022 * 1.25}
+# How far from the driven roads trees are solid.
+SOLID_WITHIN = 60.0
 SLIM = {"birch": .72, "conifer": .62, "willow": 1.25, "oak": 1.08}
 
 
@@ -279,7 +283,8 @@ def choose(tree, wet, urban, rng):
     return rng.choices(("lime", "oak", "birch", "conifer"), (.40, .40, .12, .08) if height < 14 else (.38, .54, .02, .06))[0]
 
 
-def build(world, line, height, root, blocked, water, urban):
+def build(world, line, height, root, lanes, blocked, water, urban):
+    """Write the models and where each tree goes. Returns the trunks that a car could reach, as (x, y, radius)."""
     import subprocess
 
     import shapely
@@ -303,13 +308,26 @@ def build(world, line, height, root, blocked, water, urban):
     paved = shapely.contains(urban, spots)
     z, rng = height(t[:, :2]), random.Random(77)
     out = dict(near={k: [] for k in KINDS}, far={k: [] for k in KINDS})
-    for p, h, n, f, w, u in zip(t, z, near, far, wet, paved):
+    trunks, beside = [], shapely.distance(spots, lanes)
+    for p, h, n, f, w, u, g, road in zip(t, z, near, far, wet, paved, gap, beside):
         kind = choose(p, w, u, rng)
+        # Conifers have boughs down to the ground, about as far out as half their width, which mustn't cover the pavement.
+        room = (road - 1.9) * 2
+        if n and kind == "conifer" and room < p[2] * .3:
+            kind = "lime" if p[2] > 6 else "birch"
         width = np.clip(p[3] * 2, p[2] * .45, p[2] * 1.05) * SLIM.get(kind, 1)
+        if n and kind == "conifer":
+            width = min(width, room)
+        if n:
+            # Nor may a trunk stand in the road.
+            width = min(width, (road - .35) * .7 / TRUNK[kind])
+            if g < SOLID_WITHIN:
+                trunks.append((round(float(p[0]), 1), round(float(p[1]), 1), round(float(width / .7 * TRUNK[kind]), 2)))
         if n or f:
             out["near" if n else "far"][kind].append([round(float(v), 1) for v in (*p[:2], h, p[2], width)])
     (assets / "trees.json").write_text(json.dumps(out, separators=(",", ":")))
     print("trees", {k: {kind: len(v) for kind, v in kinds.items()} for k, kinds in out.items()})
+    return trunks
 
 
 if __name__ == "__main__":

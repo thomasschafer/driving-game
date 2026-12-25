@@ -42,7 +42,7 @@ def shrub(batch, sprite, at, z, wide, tall, rng, tint=(1, 1, 1), cards=None):
 def tuft(batch, sprite, at, z, wide, tall, rng, tint=(.74, .74, .70), cards=1, turn=None):
     """A clump of blades standing up, lit like the ground it grows from."""
     for k in range(cards):
-        a = (rng.uniform(0, np.pi) if turn is None else turn + rng.gauss(0, .25)) + k * np.pi / 2
+        a = (rng.uniform(0, np.pi) if turn is None else turn + rng.gauss(0, .25)) + k * np.pi / cards
         lean = UP + bearing(rng.uniform(0, 6.283)) * .16
         card(batch, sprite, [at[0], at[1], z - .02], bearing(a), lean, wide * rng.uniform(.8, 1.2), tall * rng.uniform(.75, 1.2), UP, tint, rng.random() < .5)
 
@@ -55,7 +55,7 @@ def hedge(batch, points, ground, tall, rng, deep=.36, sprite="hedge", tone=1.0):
     along = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))])
     phase = rng.uniform(0, 50)
     wave = np.array([np.sin(s * .55 + phase) * .55 + np.sin(s * 1.3 + phase * 2) * .3 + rng.gauss(0, .25) for s in along])
-    outline = [(-.92, -.12), (-1.06, .42), (-1.0, .82), (-.62, .97), (0, 1.02), (.62, .97), (1.0, .82), (1.06, .42), (.92, -.12)]
+    outline = [(-.95, -.12), (-1.04, .45), (-1.0, .88), (-.80, .985), (0, 1.015), (.80, .985), (1.0, .88), (1.04, .45), (.95, -.12)]
     rows = []
     for i, p in enumerate(points):
         pinch = .55 if i in (0, len(points) - 1) else 1

@@ -966,6 +966,9 @@ def chimney(f, u, ridge, deep, rng, wall):
 
 def dormer(f, u, eaves, ridge, deep, style, rng):
     k = (ridge - eaves) / deep
+    if k < .45:
+        # On a shallow roof it would have to run back beyond the ridge to meet the tiles.
+        return
     w, h = 1.25, 1.15
     back = -.55
     base = eaves + .55 * k + .05

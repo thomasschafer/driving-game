@@ -21,6 +21,7 @@ from shapely.ops import substring, unary_union
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools" / "world")]
 import glb
+import houses
 import plots
 import roads
 import signage
@@ -32,9 +33,9 @@ from facade import front
 from frontage import frontages, load
 from furniture import furnish
 from ground import FAR, KERB, SETTS_FROM, SETTS_REACH, Layout, Terrain, add_bridges, lay, waters
-from kit import Batch
+from kit import Batch, Frame
 from landmarks import LANDMARKS
-from mass import mass
+from mass import flank_window, mass
 from parking import blockers, outline, park
 from routes import everything, lines
 from signs import atlas
@@ -127,6 +128,20 @@ def blocks(part, ways, size=96.0):
         yield (names + ["backdrop"])[key[0]], {k: v[used] for k, v in part.items() if k != "index"} | {"index": index.reshape(-1, 3)}
 
 
+def flanks(batch, a, b, f, others):
+    """A few plain windows in the side walls that no neighbour covers."""
+    u = (b - a) / np.linalg.norm(b - a)
+    back, long, rng = np.array([-u[1], u[0]]), f["deep"] * 2, random.Random(f["id"] + 3)
+    for corner, along, out in ((a + back * long, -back, -u), (b, back, u)):
+        wall = Frame(batch, corner, along, f["ground"])
+        for s in (long * .3, long * .7) if long > 6.5 else (long / 2,):
+            spot = corner + along * s
+            # Nothing may stand near the window, whether it's another house or a wing of this one.
+            if len(others.query(LineString([spot + out * .3, spot + out * 3.5]), predicate="intersects")):
+                continue
+            for v in np.arange(3.9, f["eaves"] - 1.7, 2.7):
+                flank_window(wall, s, v, rng)
+
 def shops(batch, world, height):
     """The fronts along the High Street. Returns the ground each one's main range covers, by building."""
     roofs = Roofs()
@@ -141,6 +156,7 @@ def shops(batch, world, height):
     names = {f["id"]: (f["tags"]["name"], f["id"] // 7) for f in fronts if f["tags"].get("name")}
     signs = atlas(names, ASSETS / "textures" / "signs.webp")
     slabs, named = {}, set()
+    others = shapely.STRtree([Polygon(b["poly"]) for b in world["buildings"]])
     for i, f in enumerate(fronts):
         if f["id"] in LANDMARKS:
             continue
@@ -156,6 +172,7 @@ def shops(batch, world, height):
         u = (b - a) / np.linalg.norm(b - a)
         back = np.array([-u[1], u[0]]) * f["deep"] * 2
         slabs.setdefault(f["id"], []).append(Polygon([a, b, b + back, a + back]))
+        flanks(batch, a, b, f, others)
     return slabs
 
 
@@ -228,24 +245,23 @@ def main():
     sprites.cutouts(ASSETS / "textures" / "cutout.webp", signage.plates(world, driven))
     sprites.decals(ASSETS / "textures" / "decals.webp")
     rng = random.Random(9)
-    homes = plots.plan(world, layout, rng)
     height.crown_roads(world, driven)
+    buildings(batch, world, height, shops(batch, world, height), driven)
+    homes = plots.plan(world, layout, houses.DOORS, rng)
     rails = lay(batch, layout, height)
     cars, bays = park(batch, layout.town, height)
-    clearway = roads.keep_clear(world, layout)
-    cars += [car for car in suburb.parked(world, layout, height) if not clearway.contains(shapely.Point(car["x"], car["y"]))]
+    gives = roads.junctions(world, layout)
+    cars += suburb.parked(world, layout, height, roads.keep_clear(world, layout, gives))
     (ASSETS / "parked.json").write_text(json.dumps(cars, separators=(",", ":")))
     posts = furnish(batch, layout.town, layout.lanes, layout.walk, layout.solid, height, KERB, unary_union(bays))
     posts += suburb.lights(batch, layout, height, KERB)
-    gives = roads.junctions(world, layout)
     roads.markings(batch, world, layout, height, gives)
     roads.surface(batch, world, layout, height, gives)
     posts += signage.erect(batch, world, layout, height, KERB, gives, posts, cars)
     rails += plots.dress(batch, world, layout, height, *homes, rng)
     plots.riverside(batch, layout, height, rng)
-    trees.build(world, driven, height.bare, ROOT, unary_union([layout.lanes.buffer(.6), layout.solid, layout.decks.buffer(5), layout.ballast.buffer(1), layout.water.buffer(-1), *(d[0] for d in layout.drives)]), layout.water, layout.town.buffer(22))
-    buildings(batch, world, height, shops(batch, world, height), driven)
-    drivable(world, layout, height, posts, cars, rails)
+    trunks = trees.build(world, driven, height.bare, ROOT, layout.lanes, unary_union([layout.lanes.buffer(.6), layout.solid, layout.decks.buffer(5), layout.ballast.buffer(1), layout.water.buffer(-1), *(d[0] for d in layout.drives)]), layout.water, layout.town.buffer(22))
+    drivable(world, layout, height, posts + trunks, cars, rails)
 
     parts = batch.parts()
 

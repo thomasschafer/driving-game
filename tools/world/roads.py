@@ -172,7 +172,7 @@ class Paint:
         """Lettering to be read by somebody driving `forward`, the first word nearest to them."""
         side = -left(forward)
         for r, word in enumerate(rows):
-            wide, gap = .42, .20
+            wide, gap = .37, .17
             x0 = -(len(word) * (wide + gap) - gap) / 2
             for i, letter in enumerate(word):
                 if letter == " ":
@@ -281,10 +281,15 @@ def crossing(paint, layout, at, d, chord, waits, rainbow):
                 paint.bar(zigzag, .1)
 
 
-def corner_lines(paint, layout, gives):
-    """Double yellow lines along the main road, and round the corners of junctions."""
+def no_waiting(layout, gives):
+    """Where the kerbs have double yellow lines outside the town: along the main roads, and round the corners of junctions."""
     bends = unary_union([Point(g.node).buffer(13) for g in gives if g.painted and RANK[g.major["tags"]["highway"]] >= 3])
-    zone = unary_union([bends, *(layout.lines[n].buffer(9) for n in ("wey", "flambard", "link"))]).difference(layout.town.buffer(8)).intersection(layout.everything.buffer(20)).difference(layout.islands.buffer(1))
+    return unary_union([bends, *(layout.lines[n].buffer(9) for n in ("wey", "flambard", "link"))]).difference(layout.town.buffer(8)).intersection(layout.everything.buffer(20)).difference(layout.islands.buffer(1))
+
+
+def corner_lines(paint, layout, gives):
+    """Double yellow lines."""
+    zone = no_waiting(layout, gives)
     for inset in (.30, .48):
         edge = layout.lanes.buffer(-inset).boundary.intersection(zone)
         merged = linemerge(edge) if edge.geom_type == "MultiLineString" else edge
@@ -304,9 +309,9 @@ def level_crossings(layout):
     return out
 
 
-def keep_clear(world, layout):
-    """Where nobody may park: on the railway, by crossings with lights, and at stop lines."""
-    return unary_union([p.buffer(16) for p in level_crossings(layout)] + [Point(at).buffer(19) for at, *_ in signal_crossings(world, layout)] + [s.line.buffer(12) for s in stops(world, layout)])
+def keep_clear(world, layout, gives):
+    """Where nobody may park: on yellow lines, where turning traffic swings out by junctions, on the railway, by crossings with lights, and at stop lines."""
+    return unary_union([no_waiting(layout, gives)] + [Point(g.node).buffer(24) for g in gives if g.painted] + [p.buffer(16) for p in level_crossings(layout)] + [Point(at).buffer(19) for at, *_ in signal_crossings(world, layout)] + [s.line.buffer(12) for s in stops(world, layout)])
 
 
 def lettering(paint, layout):
@@ -316,7 +321,7 @@ def lettering(paint, layout):
         """The middle of the lane for somebody going one way along a road."""
         line = layout.lines[name]
         p, d = along(line, s, 3)
-        return p + left(d * sign) * 1.45, d * sign
+        return p + left(d * sign) * (layout.lanes.boundary.distance(Point(p)) / 2 - .08), d * sign
     def put(name, s, sign, rows):
         line = layout.lines[name]
         if 8 < s < line.length - 8:
@@ -451,10 +456,12 @@ def kerb_side(wear, layout, paved, rng):
 
 def tactiles(wear, world, layout):
     """Blistered paving where people cross."""
+    laid = set()
     for p in world["points"]:
         at = np.array(p["p"])
         if p["tags"].get("highway") != "crossing" or p["tags"].get("tactile_paving") != "yes" or layout.everything.distance(Point(at)) > REACH:
             continue
-        for middle, d, n, half in layout.ramps:
-            if np.hypot(*(middle - at)) < 7:
+        for i, (middle, d, n, half) in enumerate(layout.ramps):
+            if np.hypot(*(middle - at)) < 7 and i not in laid:
+                laid.add(i)
                 wear.lay("tactile", middle + n * .75, d, half * 2, .8, lift=.012, up=layout.pavement)
