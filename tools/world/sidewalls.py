@@ -17,6 +17,7 @@ from shapely.ops import unary_union
 
 import details
 import houses
+from ground import polylines
 from kit import Frame, block_of, polygons
 from landmarks import LANDMARKS
 from mass import flank_window
@@ -37,7 +38,7 @@ class Tracer:
     def __init__(self, batch):
         from embreex import rtcore_scene
         from embreex.mesh_construction import TriangleMesh
-        solid = [np.asarray(p)[t] for name, items in batch.data.items() if name not in ("decal", "cutout", "sign", "marking", "hedge", "shopglass") for p, _, _, _, t in items]
+        solid = [np.asarray(p)[t] for data in (batch.data, batch.around) for name, items in data.items() if name not in ("decal", "cutout", "sign", "marking", "hedge", "shopglass") for p, _, _, _, t in items]
         self.scene = rtcore_scene.EmbreeScene()
         self.mesh = TriangleMesh(self.scene, np.concatenate(solid).astype("f4"))
 
@@ -124,6 +125,8 @@ def flat_pieces(batch, driven):
         for p, n, _, colour, t in batch.data.get(material, ()):
             if abs(n[0][2]) < .02 and np.abs(n - n[0]).max() < .01 and np.ptp(p[:, 2]) > .25:
                 out.append((material, p, n[0].astype("f8"), t, tuple(colour[0, :3])))
+    if not out:
+        return out
     near = shapely.distance(shapely.points([p[:, :2].mean(0) for _, p, *_ in out]), driven) < NEAR
     return [piece for piece, on in zip(out, near) if on]
 
@@ -144,8 +147,8 @@ def joined(pieces):
 def fittings(batch):
     """Boxes round everything that could be fixed to a wall, with a search tree over them."""
     found = []
-    for name, items in batch.data.items():
-        if name in ("under", "field", "grass", "asphalt", "asphalt_old", "marking", "water", "setts", "pavers", "paving", "hedge", "decal"):
+    for name, items in (*batch.data.items(), *batch.around.items()):
+        if name in ("under", "around", "field", "grass", "asphalt", "asphalt_old", "marking", "water", "setts", "pavers", "paving", "hedge", "decal"):
             continue
         found += [(name, p) for p, *_ in items]
     lows, highs = np.array([p.min(0) for _, p in found]), np.array([p.max(0) for _, p in found])
@@ -156,7 +159,8 @@ def survey(batch, height, driven, tracer, road):
     """The walls that show, most noticeable first, with how large each looks."""
     found, tree = fittings(batch)
     walls = []
-    for group in joined(flat_pieces(batch, driven)):
+    pieces = flat_pieces(batch, driven)
+    for group in joined(pieces) if pieces else ():
         # Sheds are clad all the way round, however narrow the wall.
         shed = group[0][0] == "metal"
         least = 1.0 if shed else 7.0
@@ -456,23 +460,25 @@ def limewash(wall):
 def spare_draws(batch, before):
     """Leave out stains and lamps in blocks that had none, as each would need a draw of its own."""
     for name in ("decal", "lantern", "cutout"):
-        items = batch.data[name]
-        had = {tuple(block_of(p[t].mean(1).mean(0))) for p, *_, t in items[:before[name]]}
-        batch.data[name] = items[:before[name]] + [i for i in items[before[name]:] if tuple(block_of(i[0].mean(0))) in had]
+        items = batch.data.get(name, [])
+        had = {tuple(block_of(p[t].mean(1).mean(0))) for p, *_, t in items[:before.get(name, 0)]}
+        batch.data[name] = items[:before.get(name, 0)] + [i for i in items[before.get(name, 0):] if tuple(block_of(i[0].mean(0))) in had]
 
 
 def dress(batch, world, height, driven):
     """Fill the blank walls that a driver sees most of."""
     before = {name: len(items) for name, items in batch.data.items()}
     tracer = Tracer(batch)
-    line = [shapely.line_interpolate_point(part, np.arange(0, part.length, 4)) for part in driven.geoms]
+    line = [shapely.line_interpolate_point(part, np.arange(0, part.length, 4)) for part in polylines(driven)]
+    if not line:
+        return {}
     at = shapely.get_coordinates(np.concatenate(line))
     road = np.column_stack([at, height(at) + EYE])
     tags = houses.get_context()["eff_tags"]
     footprints = [(Polygon(b["poly"]), tags.get(b["id"], b["tags"]), b["id"]) for b in world["buildings"]]
     tree = STRtree([p for p, _, _ in footprints])
-    roofs = STRtree([Point(p.mean(0)) for name in WALLS for p, *_ in batch.data.get(name, ()) if len(p) == 4])
-    tops = np.array([p[:, 2].max() for name in WALLS for p, *_ in batch.data.get(name, ()) if len(p) == 4])
+    slabs = [p for data in (batch.data, batch.around) for name in WALLS for p, *_ in data.get(name, ()) if len(p) == 4]
+    roofs, tops = STRtree([Point(p.mean(0)) for p in slabs]), np.array([p[:, 2].max() for p in slabs])
     walls = survey(batch, height, driven, tracer, road)
     done = dict.fromkeys(("sheds", "limewashed", "windows", "breasts", "scars", "signs", "ivy"), 0)
     for share, wall in walls:
@@ -482,6 +488,8 @@ def dress(batch, world, height, driven):
         owner, owner_id = hit
         if owner_id in LANDMARKS:
             continue
+        # Whatever's added stays with its wall.
+        batch.owned = True
         sacred = owner.get("amenity") == "place_of_worship"
         trade = bool(owner.get("shop") or owner.get("amenity") or owner.get("building") in ("retail", "commercial", "industrial", "warehouse"))
         wide, tall = wall.u1 - wall.u0, wall.eaves - wall.low
@@ -519,5 +527,6 @@ def dress(batch, world, height, driven):
             done["ivy"] += 1
         services(wall, rng, trade or sacred)
         stains(wall, rng)
+    batch.owned = None
     spare_draws(batch, before)
-    print("side walls", len(walls), done)
+    return done

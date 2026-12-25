@@ -1094,7 +1094,6 @@ MODELS = {
     "plum": (700, 0.114, 50, 0.280),
 }
 TRUNK = {"lime": .021 * 1.25, "oak": .027 * 1.25, "birch": .0165, "conifer": .022, "willow": .028 * 1.25, "plum": .022 * 1.25}
-SOLID_WITHIN = 60.0
 SLIM = {"birch": .72, "conifer": .62, "willow": 1.25, "oak": 1.08}
 
 
@@ -1137,37 +1136,32 @@ def build_models(root, write_hedge=False):
         print(f"  {node['name']:14s} tris={len(part['index']):5d} verts={len(part['position']):5d}")
 
 
-def build(world, line, height, root, lanes, blocked, water, urban):
-    """Write the models and where each tree goes. Returns the trunks that a car could reach, as (x, y, radius)."""
+def place(trees, layout, height):
+    """Which kind each tree is, how high its foot is and how wide its crown: {kind: [[x, y, z, height, width]]}, and the trunks as (x, y, radius)."""
     import shapely
-    assets = root / "public" / "assets"
-    build_models(root, write_hedge=True)
-    t = np.array(world["trees"])
+
+    from streets import seeded
+    out, trunks = {}, []
+    t = np.array(trees)
     spots = shapely.points(t[:, :2])
-    gap = shapely.distance(spots, line)
-    near = (gap < 140) & ~shapely.contains(blocked, spots) & (gap > 3.6)
-    far, wet = gap >= 140, shapely.distance(spots, water) < 9
-    paved = shapely.contains(urban, spots)
-    z, rng = height(t[:, :2]), random.Random(77)
-    out = dict(near={k: [] for k in KINDS}, far={k: [] for k in KINDS})
-    trunks, beside = [], shapely.distance(spots, lanes)
-    for p, h, n, f, w, u, g, road in zip(t, z, near, far, wet, paved, gap, beside):
-        kind = choose(p, w, u, rng)
-        room = (road - 1.9) * 2
-        if n and kind == "conifer" and room < p[2] * .3:
+    blocked = shapely.union_all([layout.lanes.buffer(.6), layout.solid, layout.decks.buffer(5), layout.ballast.buffer(1), layout.water.buffer(-1), *(d[0] for d in layout.drives)])
+    shapely.prepare(blocked)
+    # Those that the survey puts in the road overhang it from beside it, and are left out.
+    keep = ~shapely.contains(blocked, spots) & (shapely.distance(spots, layout.lanes) > .9)
+    wet, urban = shapely.distance(spots, layout.water) < 9, shapely.contains(layout.town.buffer(22), spots)
+    beside, z = shapely.distance(spots, layout.lanes), height(t[:, :2])
+    for p, h, w, u, road in zip(t[keep], z[keep], wet[keep], urban[keep], beside[keep]):
+        rng = seeded("tree", *p[:2].tolist())
+        kind, room = choose(p, w, u, rng), (road - 1.9) * 2
+        if kind == "conifer" and room < p[2] * .3:
             kind = "lime" if p[2] > 6 else "birch"
         width = np.clip(p[3] * 2, p[2] * .45, p[2] * 1.05) * SLIM.get(kind, 1)
-        if n and kind == "conifer":
+        if kind == "conifer":
             width = min(width, room)
-        if n:
-            width = min(width, (road - .35) * .7 / TRUNK[kind])
-            if g < SOLID_WITHIN:
-                trunks.append((round(float(p[0]), 1), round(float(p[1]), 1), round(float(width / .7 * TRUNK[kind]), 2)))
-        if n or f:
-            out["near" if n else "far"][kind].append([round(float(v), 1) for v in (*p[:2], h, p[2], width)])
-    (assets / "trees.json").write_text(json.dumps(out, separators=(",", ":")))
-    print("trees", {k: {kind: len(v) for kind, v in kinds.items()} for k, kinds in out.items()})
-    return trunks
+        width = min(width, (road - .35) * .7 / TRUNK[kind])
+        trunks.append((round(float(p[0]), 1), round(float(p[1]), 1), round(float(width / .7 * TRUNK[kind]), 2)))
+        out.setdefault(kind, []).append([round(float(v), 1) for v in (*p[:2], h, p[2], width)])
+    return out, trunks
 
 
 if __name__ == "__main__":

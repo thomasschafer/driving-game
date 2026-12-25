@@ -1,10 +1,12 @@
 """Batched geometry building. Coordinates are world metres (x east, y north, z up); UVs are in metres unless a caller says otherwise."""
+from contextlib import contextmanager
+
 import numpy as np
 import mapbox_earcut as earcut
 from shapely.geometry import Polygon
 
-# The world is drawn in square blocks this many metres across.
-BLOCK = 96.0
+# The world is drawn in square blocks this many metres across, four to a tile.
+BLOCK = 128.0
 
 
 def block_of(points):
@@ -13,20 +15,48 @@ def block_of(points):
 
 
 class Batch:
-    """Collects quads and triangles per material."""
+    """
+    Collects quads and triangles per material. With a tile, everything around it is built as well, for the light and the walls
+    that show, but kept apart in `around`: a piece belongs to the tile that its middle is in, unless `owned` says otherwise.
+    """
 
-    def __init__(self):
-        self.data = {}
+    def __init__(self, tile=None):
+        self.data, self.around, self.bounds, self.owned = {}, {}, tile.bounds if tile is not None else None, None
+
+    def holds(self, x, y):
+        if self.bounds is None:
+            return True
+        x0, y0, x1, y1 = self.bounds
+        return x0 <= x < x1 and y0 <= y < y1
+
+    def near(self, point, margin=8.0):
+        """Whether something at a point could be in the tile. Small things further off than this needn't be built at all."""
+        if self.bounds is None:
+            return True
+        x0, y0, x1, y1 = self.bounds
+        return x0 - margin <= point[0] < x1 + margin and y0 - margin <= point[1] < y1 + margin
+
+    @contextmanager
+    def whole(self, point):
+        """Keep everything added meanwhile together, in the tile that holds a point."""
+        before, self.owned = self.owned, self.holds(*point[:2])
+        try:
+            yield self.owned
+        finally:
+            self.owned = before
 
     def add(self, material, position, normal, uv, index, tint=(1, 1, 1), extra=1.0):
-        n = len(position)
+        n, position = len(position), np.asarray(position, "f8")
+        if not n:
+            return
+        mine = self.owned if self.owned is not None else self.bounds is None or self.holds(*((position[:, :2].min(0) + position[:, :2].max(0)) / 2).tolist())
         colour = np.empty((n, 4), "f4")
         colour[:, :3], colour[:, 3] = tint, extra
-        self.data.setdefault(material, []).append((np.asarray(position, "f8"), np.asarray(normal, "f4"), np.asarray(uv, "f4"), colour, np.asarray(index, "i8")))
+        (self.data if mine else self.around).setdefault(material, []).append((position, np.asarray(normal, "f4"), np.asarray(uv, "f4"), colour, np.asarray(index, "i8")))
 
-    def parts(self):
+    def parts(self, data=None):
         out = {}
-        for material, items in self.data.items():
+        for material, items in (self.data if data is None else data).items():
             base, index = 0, []
             for p, *_, t in items:
                 index.append(t + base)

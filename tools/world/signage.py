@@ -1,18 +1,17 @@
 """Road signs, name plates, bus stops, post boxes, cabinets, telegraph poles and the level crossing."""
-import random
-
 import numpy as np
 import shapely
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
 from furniture import spin
-from ground import ISLAND
+from ground import ISLAND, KERB, polylines
 from kit import Frame, flat_polygon, polygons
-from parking import BAYS, frame_at, outline
+from parking import BAYS, outline
 from plants import shrub, tuft
-from roads import RANK, Wear, along, left, level_crossings, signal_crossings, stops, unit
-from sprites import CUTOUT, corners
+from roads import Wear, along, left, level_crossings, nearest_street, signal_crossings, stops, unit
+from sprites import CUTOUT, GLYPHS, corners
+from streets import RANK, frame_at, seeded
 
 GREY, STEEL, POST_RED, WHITE, DARK = (.36, .37, .38), (.20, .215, .22), (.42, .012, .014), (.72, .72, .69), (.02, .021, .023)
 ROUND, TRIANGLE = ("30", "keep left", "no waiting"), ("roundabout", "level crossing")
@@ -51,16 +50,21 @@ class Street:
 
     def __init__(self, batch, layout, height, kerb, taken, cars):
         self.batch, self.layout, self.height, self.kerb = batch, layout, height, kerb
-        self.free = layout.walk.difference(layout.solid.buffer(.3)).difference(unary_union([layout.lanes.buffer(.3), *(Polygon(outline(car, .25)) for car in cars)]))
+        taken_up = unary_union([layout.lanes.buffer(.3), *(Polygon(outline(car, .25)) for car in cars)])
+        self.free = layout.walk.difference(layout.solid.buffer(.3)).difference(taken_up)
+        # Beside a road without pavements, signs stand on the verge.
+        verge = layout.lanes.buffer(1.5).difference(layout.walk.buffer(1)).difference(unary_union([layout.solid.buffer(.3), layout.decks, layout.water.buffer(1)]))
+        self.verge = verge.difference(taken_up).difference(unary_union([d[0] for d in layout.drives]))
+        shapely.prepare(self.verge)
         shapely.prepare(self.free)
         self.posts = [tuple(p) for p in taken]
 
     def ground(self, at):
-        lift = self.kerb if self.layout.walk.distance(Point(at)) < .05 else .03
+        lift = self.kerb if self.layout.walk.distance(Point(at)) < .05 else 0
         return float(self.height(at)[0]) + lift
 
     def clear(self, at, radius):
-        return self.free.contains(Point(at)) and all(np.hypot(at[0] - x, at[1] - y) > radius + r + .35 for x, y, r in self.posts) and all(np.hypot(*(at - r[0])) > r[3] + .5 for r in self.layout.ramps)
+        return (self.free.contains(Point(at)) or self.verge.contains(Point(at))) and all(np.hypot(at[0] - x, at[1] - y) > radius + r + .35 for x, y, r in self.posts) and all(np.hypot(*(at - r[0])) > r[3] + .5 for r in self.layout.ramps)
 
     def beside(self, p, n, radius=.06, far=7.5, inset=0.0):
         """The first free spot outwards from the road at p, `inset` past the kerb."""
@@ -95,23 +99,39 @@ def sign_post(street, at, towards, signs, low=2.1):
     street.take(at, .06)
 
 
+def spelt(name):
+    return name.upper().replace("SAINT ", "ST ").replace("NOS. 2-6 (EVENS ONLY)", "").strip()
+
+
 def name_plate(street, name, at, towards):
-    """A street name on two short legs."""
-    z, side = street.ground(at), left(towards)
-    wide = 1.12
+    """A street name on two short legs, one letter at a time from the alphabet in the atlas."""
+    z, side, words = street.ground(at), left(towards), spelt(name)
+    tall, face_ = .185, face(street.batch, at, towards, z)
+    advance = [GLYPHS[c][1] * tall for c in words]
+    text = sum(advance)
+    # Long names are set closer together.
+    squeeze = min(1, 1.5 / text)
+    half = text * squeeze / 2 + .05
     for k in (-1, 1):
-        f = face(street.batch, at + side * k * .38, towards, z)
-        f.box("metal", -.03, .03, -.05, .60, -.03, .0, DARK, "flrt")
-        r = face(street.batch, at + side * k * .38, -towards, z)
-        r.rect("metal", -.03, .03, -.05, .60, .03, DARK)
-    board(street.batch, f"street {name}", at, towards, z + .36, wide, .012)
+        foot = at + side * k * half * .7
+        f, r = face(street.batch, foot, towards, z), face(street.batch, foot, -towards, z)
+        f.box("metal", -.03, .03, -.05, .60, -.03, .0, DARK, "flrt"), r.rect("metal", -.03, .03, -.05, .60, .03, DARK)
+    face_.box("metal", -half - .015, half + .015, .345, .575, -.004, .010, DARK, "flrtb")
+    face(street.batch, at, -towards, z).rect("metal", -half - .015, half + .015, .345, .575, .004, GREY)
+    face_.quad("cutout", [(-half, .36, .012), (half, .36, .012), (half, .56, .012), (-half, .56, .012)], uv=corners(CUTOUT, "glyph blank"), extra=0.0)
+    u = -text * squeeze / 2
+    for letter, wide in zip(words, advance):
+        wide *= squeeze
+        if letter != " ":
+            face_.quad("cutout", [(u, .368, .015), (u + wide, .368, .015), (u + wide, .368 + tall, .015), (u, .368 + tall, .015)], uv=corners(CUTOUT, GLYPHS[letter][0]), extra=0.0)
+        u += wide
     street.take(at, .5)
 
 
-def junction_signs(street, gives, world):
-    named, done = {}, set()
+def junction_signs(street, gives):
+    done = set()
     for g in gives:
-        if not g.painted or street.layout.everything.distance(Point(g.node)) > 45:
+        if not g.painted or not street.batch.near(g.node, 20):
             continue
         side = left(-g.out)
         if RANK[g.major["tags"]["highway"]] >= 4 or g.roundabout:
@@ -120,7 +140,7 @@ def junction_signs(street, gives, world):
                 if at is not None:
                     sign_post(street, at, g.out, [("give way", .75)])
         name = g.road["tags"].get("name")
-        if name and f"street {name}" in CUTOUT and (name, tuple(np.round(g.node))) not in done and not g.roundabout:
+        if name and (name, tuple(np.round(g.node))) not in done and not g.roundabout:
             done.add((name, tuple(np.round(g.node))))
             for reach in (4.5, 6, 3, 8):
                 p, d = along(g.arm, min(g.arm.length, g.arm.project(Point(g.at)) + reach))
@@ -132,12 +152,12 @@ def junction_signs(street, gives, world):
                     break
 
 
-def bus_stops(street, world, lines):
+def bus_stops(street, world):
     for point in world["points"]:
         tags, at = point["tags"], np.array(point["p"])
-        if tags.get("highway") != "bus_stop" or street.layout.everything.distance(Point(at)) > 12:
+        if tags.get("highway") != "bus_stop" or not street.batch.near(at, 12) or street.layout.everything.distance(Point(at)) > 12:
             continue
-        line = min(lines.values(), key=lambda l: l.distance(Point(at)))
+        line = nearest_street(street.layout, Point(at)).line
         s = line.project(Point(at))
         p, d = along(line, s, 2)
         n = left(d) * (1 if left(d) @ (at - p) > 0 else -1)
@@ -186,15 +206,14 @@ def shelter(street, at, towards):
 def post_boxes(street, world):
     for point in world["points"]:
         tags, at = point["tags"], np.array(point["p"])
-        gap = street.layout.everything.distance(Point(at))
-        if gap > 22 or not (tags.get("amenity") == "post_box" or tags.get("booth") == "K6"):
+        if not street.batch.near(at) or street.layout.everything.distance(Point(at)) > 22 or not (tags.get("amenity") == "post_box" or tags.get("booth") == "K6"):
             continue
         spot = next((q for r in np.arange(0, 5, .4) for a in np.arange(0, 6.28, .5) if street.clear(q := at + [np.cos(a) * r, np.sin(a) * r], .3)), None)
         if spot is None:
             print("no room for", tags.get("ref") or tags.get("booth"))
             continue
         z = street.ground(spot)
-        line = min(street.layout.lines.values(), key=lambda l: l.distance(Point(spot)))
+        line = nearest_street(street.layout, Point(spot)).line
         towards = unit(np.array(line.interpolate(line.project(Point(spot))).coords[0]) - spot)
         if tags.get("booth"):
             kiosk(street, spot, z, towards)
@@ -225,61 +244,86 @@ def kiosk(street, at, z, towards):
         f.quad("paint", [(-.46, 2.28, .46), (.46, 2.28, .46), (.18, 2.46, .18), (-.18, 2.46, .18)], POST_RED)
 
 
-def cabinets(street, lines, rng):
+def cabinets(street):
     """Green telephone and broadband cabinets against the back of the pavement."""
-    for name, line in lines.items():
-        s = rng.uniform(40, 90)
-        while s < line.length - 10:
-            p, d = along(line, s)
+    for road in street.layout.streets:
+        places = road.rng("cabinets")
+        s = places.uniform(40, 90)
+        while s < road.line.length - 10:
+            p, d = along(road.line, s)
+            rng = road.rng("cabinet", round(s, 1))
+            s += places.uniform(95, 170)
+            if not street.batch.near(p) or street.layout.town.distance(Point(p)) < 12:
+                continue
             n = left(d) * rng.choice((1, -1))
             at = street.back(p, n, .4)
-            if at is not None and name != "town":
-                wide, tall, deep = rng.choice(((.75, 1.25, .36), (1.2, 1.55, .42), (.6, .95, .32)))
-                green = (.035, .062, .042)
-                f = face(street.batch, at - n * .05, -n, street.ground(at))
-                f.box("paint", -wide / 2, wide / 2, 0, tall, -deep / 2, deep / 2, green, "lrt"), f.box("concrete", -wide / 2 - .05, wide / 2 + .05, -.1, .05, -deep / 2, deep / 2 + .05, (.7, .68, .64), "flrt")
-                f.rect("paint", -wide / 2, wide / 2, .05, tall, deep / 2, green), f.rect("plain", -.004, .004, .1, tall - .05, deep / 2 + .003, (.01, .015, .01))
-                f.quad("cutout", [(-wide * .38, tall * .70, deep / 2 + .005), (-wide * .08, tall * .70, deep / 2 + .005), (-wide * .08, tall * .9, deep / 2 + .005), (-wide * .38, tall * .9, deep / 2 + .005)], uv=corners(CUTOUT, "louvres"), extra=0.0)
-                street.take(at, .45)
-            s += rng.uniform(95, 170)
-
-
-def telegraph(street, world, lines, rng):
-    """Wooden poles along the older streets, with a wire to the next one and more fanning out to the houses."""
-    homes = [(Polygon(b["poly"]), b["eaves"]) for b in world["buildings"]]
-    homes = [h for h in homes if h[0].area > 35 and h[0].distance(street.layout.everything) < 28]
-    tree = shapely.STRtree([h[0] for h in homes])
-    # (road, from, to, side)
-    for name, start, end, side in (("nightingale", 72, 455, 1), ("nightingale", 540, 780, -1), ("farncombe", 128, 400, -1), ("farncombe", 440, 820, 1)):
-        line, previous, s = lines[name], None, start
-        while s < end:
-            for shift in (0, 3, -3, 6, -6, 9):
-                p, d = along(line, s + shift)
-                at = street.back(p, left(d) * side, .16)
-                if at is not None:
-                    break
-            s += rng.uniform(34, 42)
             if at is None:
                 continue
-            z, tall = street.ground(at), rng.uniform(7.6, 8.6)
-            top = np.array([*at, z + tall])
-            spin(street.batch, "wood", at, z - .1, [(.135, 0), (.12, 2.5), (.095, tall), (0, tall + .03)], (.135, .10, .075), 8)
-            f = Frame(street.batch, at, d, z)
-            f.box("metal", -.09, .09, 1.9, 2.1, .11, .125, (.55, .5, .1), "f"), f.box("metal", -.3, .3, tall - .35, tall - .29, .09, .14, GREY, "ftblr")
-            for v in np.arange(2.6, tall - .6, .4):
-                u = .1 if int(v * 10) % 8 else -.1
-                f.box("metal", u - .10, u + .10, v, v + .022, -.02, .02, GREY, "ftb")
-            street.take(at, .15)
-            if previous is not None:
-                wire(street.batch, previous, top + [0, 0, -.32], .7)
-            previous = top + [0, 0, -.32]
-            count = 0
-            for i in sorted(tree.query(Point(at).buffer(24), predicate="intersects"), key=lambda i: homes[i][0].distance(Point(at))):
-                near = shapely.ops.nearest_points(homes[i][0], Point(at))[0]
-                over = LineString([at, near])
-                if count < 5 and over.length > 4 and all(j == i or not homes[j][0].intersects(over) for j in tree.query(over)):
-                    wire(street.batch, np.array([near.x, near.y, max(homes[i][1] - .25, z + 3.2)]), previous, .012 * over.length)
-                    count += 1
+            wide, tall, deep = rng.choice(((.75, 1.25, .36), (1.2, 1.55, .42), (.6, .95, .32)))
+            green = (.035, .062, .042)
+            f = face(street.batch, at - n * .05, -n, street.ground(at))
+            f.box("paint", -wide / 2, wide / 2, 0, tall, -deep / 2, deep / 2, green, "lrt"), f.box("concrete", -wide / 2 - .05, wide / 2 + .05, -.1, .05, -deep / 2, deep / 2 + .05, (.7, .68, .64), "flrt")
+            f.rect("paint", -wide / 2, wide / 2, .05, tall, deep / 2, green), f.rect("plain", -.004, .004, .1, tall - .05, deep / 2 + .003, (.01, .015, .01))
+            f.quad("cutout", [(-wide * .38, tall * .70, deep / 2 + .005), (-wide * .08, tall * .70, deep / 2 + .005), (-wide * .08, tall * .9, deep / 2 + .005), (-wide * .38, tall * .9, deep / 2 + .005)], uv=corners(CUTOUT, "louvres"), extra=0.0)
+            street.take(at, .45)
+
+
+# Where the poles are known to stand on one side: (metres along the drive of that name, from and to, side).
+POLED = {"nightingale": ((72, 455, 1), (540, 780, -1)), "farncombe": ((128, 400, -1), (440, 820, 1))}
+
+
+def telegraph(street, world):
+    """Wooden poles along the older streets and the lanes, with a wire to the next one and more fanning out to the houses."""
+    homes = [(Polygon(b["poly"]), b["eaves"]) for b in world["buildings"]]
+    homes = [h for h in homes if h[0].area > 35]
+    tree = shapely.STRtree([h[0] for h in homes])
+    layout = street.layout
+    for name, stretches in POLED.items():
+        for start, end, side in stretches:
+            poles(street, layout.lines[name], start, end, side, homes, tree, ("poles", name, start))
+    for road in layout.streets:
+        if road.rank == 3 and road.line.length > 90 and road.rng("poled").random() < .55 and layout.driven.buffer(2).intersection(road.line).length < 30 and layout.town.distance(road.line) > 40:
+            poles(street, road.line, 14, road.line.length - 8, road.rng("poled").choice((1, -1, -1)), homes, tree, ("poles", road.id))
+
+
+def poles(street, line, start, end, side, homes, tree, seed):
+    previous, s, places = None, start, seeded(*seed)
+    while s < end:
+        here, step = s, places.uniform(34, 42)
+        s += step
+        if not street.batch.near(line.interpolate(here).coords[0], 50):
+            continue
+        at = None
+        for shift in (0, 3, -3, 6, -6, 9):
+            p, d = along(line, here + shift)
+            at = street.back(p, left(d) * side, .16)
+            if at is None:
+                at = street.beside(p, left(d) * side, .16, 6, .25) if street.layout.walk.distance(Point(p)) > 6 else None
+            if at is not None:
+                break
+        if at is None:
+            previous = None
+            continue
+        rng = seeded(*seed, round(here, 1))
+        z, tall = street.ground(at), rng.uniform(7.6, 8.6)
+        top = np.array([*at, z + tall])
+        spin(street.batch, "wood", at, z - .1, [(.135, 0), (.12, 2.5), (.095, tall), (0, tall + .03)], (.135, .10, .075), 8)
+        f = Frame(street.batch, at, d, z)
+        f.box("metal", -.09, .09, 1.9, 2.1, .11, .125, (.55, .5, .1), "f"), f.box("metal", -.3, .3, tall - .35, tall - .29, .09, .14, GREY, "ftblr")
+        for v in np.arange(2.6, tall - .6, .4):
+            u = .1 if int(v * 10) % 8 else -.1
+            f.box("metal", u - .10, u + .10, v, v + .022, -.02, .02, GREY, "ftb")
+        street.take(at, .15)
+        if previous is not None:
+            wire(street.batch, previous, top + [0, 0, -.32], .7)
+        previous = top + [0, 0, -.32]
+        count = 0
+        for i in sorted(tree.query(Point(at).buffer(24), predicate="intersects"), key=lambda i: homes[i][0].distance(Point(at))):
+            near = shapely.ops.nearest_points(homes[i][0], Point(at))[0]
+            over = LineString([at, near])
+            if count < 5 and over.length > 4 and all(j == i or not homes[j][0].intersects(over) for j in tree.query(over)):
+                wire(street.batch, np.array([near.x, near.y, max(homes[i][1] - .25, z + 3.2)]), previous, .012 * over.length)
+                count += 1
 
 
 def wire(batch, a, b, sag, r=.011):
@@ -296,16 +340,15 @@ def wire(batch, a, b, sag, r=.011):
         batch.add("metal", position, np.tile([0, 0, 1.], (len(position), 1)), np.zeros((len(position), 2)), np.concatenate([quads, quads[:, [0, 2, 1]]]), (.02, .02, .022))
 
 
-def islands(street, gives, rng):
+def islands(street, gives):
     """Planting and chevrons on roundabouts, and lit bollards at the tips of the islands that divide the traffic."""
     batch, lanes = street.batch, street.layout.lanes
-    rounds = [Polygon(r) for g in polygons(lanes) for r in g.interiors if Polygon(r).distance(street.layout.everything) < 12 and Polygon(r).area < ISLAND]
+    rounds = [Polygon(r) for g in polygons(lanes) for r in g.interiors if 4 < Polygon(r).area < ISLAND]
     entries = [g for g in gives if g.roundabout]
-    if not entries:
-        raise ValueError("no roundabouts found")
     centres = [r for r in rounds if sum(r.distance(Point(g.at)) < 9 for g in entries) >= 3 and r.length ** 2 / r.area < 16]
     for ring in centres:
         c = np.array(ring.centroid.coords[0])
+        rng = seeded("island", *np.round(c).tolist())
         for g in entries:
             if ring.distance(Point(g.at)) < 9:
                 ahead = unit(c - g.at)
@@ -319,7 +362,7 @@ def islands(street, gives, rng):
             a, r = k * 2.4, reach * np.sqrt((k + .5) / (reach * 7))
             at = c + [np.cos(a) * r, np.sin(a) * r]
             sprite = ("shrub", "blue", "pink", "white", "hedge", "red")[k % 6]
-            shrub(batch, sprite, at, float(street.height.bare(at)[0]), rng.uniform(.7, 1.3), rng.uniform(.45, .95), rng)
+            shrub(batch, sprite, at, float(street.height(at)[0]), rng.uniform(.7, 1.3), rng.uniform(.45, .95), rng)
     for island in rounds:
         near = min(centres, key=lambda r: r.distance(island), default=None)
         if near is None or island in centres or near.distance(island) > 14:
@@ -381,6 +424,8 @@ def warnings(street, lines):
                                  ("wey", 430, -1, [("roundabout", .75)]), ("wey", 84, 1, [("30", .5)]), ("wey", 398, 1, [("30", .45)]), ("nightingale", 822, 1, [("roundabout", .75)]), ("nightingale", 800, -1, [("30", .45)]),
                                  ("link", 236, 1, [("roundabout", .75)]), ("link", 180, 1, [("to a3100", 1.5)]), ("flambard", 160, 1, [("30", .45)]), ("flambard", 600, -1, [("30", .45)]), ("flambard", 130, -1, [("to milford", 1.5)]),
                                  ("farncombe", 790, 1, [("level crossing", .75)]), ("farncombe", 905, -1, [("level crossing", .75)]), ("farncombe", 730, 1, [("to station", 1.1)]), ("wey", 186, 1, [("fire station", .7)]), ("wey", 214, -1, [("fire station", .7)])):
+        if not street.batch.near(lines[name].interpolate(s).coords[0], 14):
+            continue
         for shift in (0, 4, -4, 8, -8, 12):
             p, d = along(lines[name], s + shift * sign, 2)
             at = street.beside(p, left(d * sign), .1)
@@ -395,12 +440,12 @@ def parking_plates(street, town):
     for start, end, side in BAYS:
         for s in (start + 8, end - 8):
             p, d, n = frame_at(town, s)
-            at = street.beside(p, n * side)
+            at = street.beside(p, n * side) if street.batch.near(p) else None
             if at is not None:
                 sign_post(street, at, -n * side, [("parking", .30)], 2.0)
 
 
-def level_crossing(street, lines):
+def level_crossing(street):
     """Lifting barriers, flashing lights and stop lines where the railway crosses the road."""
     batch, layout = street.batch, street.layout
     points = level_crossings(layout)
@@ -417,10 +462,13 @@ def level_crossing(street, lines):
                     q, e = along(path, path.length * (i + .5) / count)
                     for off, wide in ((0, 1.42), (1.12, .62), (-1.12, .62)):
                         wear.lay("patch dark", q + left(e) * off, e, path.length / count, wide, 1.0, lift=.010, up=lambda p: np.where(shapely.distance(layout.lanes, shapely.points(p)) < .05, 0, street.kerb))
-    name = min(lines, key=lambda n: lines[n].distance(points[0]))
-    line = lines[name]
-    where = sorted(line.project(p) for p in points)
-    for s, sign in ((where[0] - 5.2, 1), (where[-1] + 5.2, -1)):
+    ends = []
+    for road in layout.streets:
+        mine = [p for p in points if road.line.distance(p) < .5]
+        if mine:
+            where = sorted(road.line.project(p) for p in mine)
+            ends += [(road.line, where[0] - 5.2, 1), (road.line, where[-1] + 5.2, -1)]
+    for line, s, sign in ends:
         p, d = along(line, s, 2)
         d = d * sign
         paint = lambda shape, tint=(.60, .60, .57): flat_polygon(batch, "marking", shape.intersection(layout.lanes), lambda q: street.height(q) + .006, tint)
@@ -464,9 +512,11 @@ def station(street, world, lines):
     """The name board by the entrance to the station."""
     b = next((b for b in world["buildings"] if b["tags"].get("name") == "Farncombe railway station"), None)
     if b is None:
-        raise ValueError("the map has no Farncombe station")
+        return
     line = lines["farncombe"]
     p, d = along(line, line.length - 6, 2)
+    if not street.batch.near(p, 25):
+        return
     towards_station = unit(np.array(Polygon(b["poly"]).centroid.coords[0]) - p)
     at = next((q for out in np.arange(4, 20, .5) for side in (0, 2, -2, 4, -4, 6, -6) if street.clear(q := p + towards_station * out + left(towards_station) * side, 1.0)), None)
     if at is None:
@@ -480,47 +530,69 @@ def station(street, world, lines):
 
 
 def track(batch, layout, height):
-    """Rails, conductor rails and sleepers, near where the driven roads cross the line."""
-    seen = [p.buffer(90) for p in level_crossings(layout)] + [layout.decks.intersection(r.buffer(6)).buffer(100) for r in layout.rails]
-    zone = unary_union([s for s in seen if not s.is_empty])
+    """Rails, conductor rails and sleepers."""
     street_ = unary_union([layout.lanes, layout.walk])
+    shapely.prepare(street_)
     for rail in layout.rails:
-        for path in getattr(rail.intersection(zone), "geoms", [rail.intersection(zone)]):
-            if path.geom_type != "LineString" or path.length < 4:
+        stops = np.linspace(0, rail.length, int(rail.length / 4) + 2)
+        spots = [along(rail, s) for s in stops]
+        for (p, d), (q, e) in zip(spots[:-1], spots[1:]):
+            if not batch.near(p):
                 continue
-            stops = np.linspace(0, path.length, int(path.length / 3) + 1)
-            spots = [along(path, s) for s in stops]
-            for (p, d), (q, e) in zip(spots[:-1], spots[1:]):
-                crossing = street_.distance(Point((p + q) / 2)) < 1.4
-                shine = (.16, .15, .14) if crossing else (.42, .38, .34)
-                zp, zq = (float((height if crossing else height.bare)([a])[0]) + (.014 if crossing else .20) for a in (p, q))
-                for off, wide, tint in ((.7525, .036, shine), (-.7525, .036, shine), *(() if crossing else ((1.18, .045, (.30, .20, .14)),))):
-                    a, b = p + left(d) * off, q + left(e) * off
-                    for k in ((1, -1) if not crossing else ()):
-                        x, y = a + left(d) * k * wide, b + left(e) * k * wide
-                        n = np.array([*(left(d) * k), 0])
-                        quad = np.array([[*x, zp - .15], [*y, zq - .15], [*y, zq], [*x, zp]])
-                        batch.add("metal", quad, [n] * 4, np.zeros((4, 2)), [[0, 2, 1], [0, 3, 2]] if k > 0 else [[0, 1, 2], [0, 2, 3]], (.10, .055, .035))
-                    quad = np.array([[*(a - left(d) * wide), zp], [*(b - left(e) * wide), zq], [*(b + left(e) * wide), zq], [*(a + left(d) * wide), zp]])
-                    batch.add("metal", quad, [[0, 0, 1]] * 4, np.zeros((4, 2)), [[0, 1, 2], [0, 2, 3]], tint)
-            for s in np.arange(.3, path.length, .74):
-                p, d = along(path, s)
-                if street_.distance(Point(p)) > 1.3:
-                    f = Frame(batch, p - left(d) * 1.25, left(d), float(height.bare([p])[0]) + .05)
-                    f.box("plain", 0, 2.5, -.02, .06, -.12, .12, (.30, .28, .25), "ft"), f.quad("plain", [(2.5, -.02, -.12), (0, -.02, -.12), (0, .06, -.12), (2.5, .06, -.12)], (.24, .22, .20))
+            crossing = street_.distance(Point((p + q) / 2)) < 1.4 and layout.decks.distance(Point((p + q) / 2)) > 1
+            shine = (.16, .15, .14) if crossing else (.42, .38, .34)
+            zp, zq = (float((height if crossing else height.low)([a])[0]) + (.014 if crossing else .20) for a in (p, q))
+            for off, wide, tint in ((.7525, .036, shine), (-.7525, .036, shine), *(() if crossing else ((1.18, .045, (.30, .20, .14)),))):
+                a, b = p + left(d) * off, q + left(e) * off
+                for k in ((1, -1) if not crossing else ()):
+                    x, y = a + left(d) * k * wide, b + left(e) * k * wide
+                    n = np.array([*(left(d) * k), 0])
+                    quad = np.array([[*x, zp - .15], [*y, zq - .15], [*y, zq], [*x, zp]])
+                    batch.add("metal", quad, [n] * 4, np.zeros((4, 2)), [[0, 2, 1], [0, 3, 2]] if k > 0 else [[0, 1, 2], [0, 2, 3]], (.10, .055, .035))
+                quad = np.array([[*(a - left(d) * wide), zp], [*(b - left(e) * wide), zq], [*(b + left(e) * wide), zq], [*(a + left(d) * wide), zp]])
+                batch.add("metal", quad, [[0, 0, 1]] * 4, np.zeros((4, 2)), [[0, 1, 2], [0, 2, 3]], tint)
+        for s in np.arange(.3, rail.length, .74):
+            p, d = along(rail, s)
+            if batch.near(p, 0) and (street_.distance(Point(p)) > 1.3 or layout.decks.distance(Point(p)) < 1):
+                f = Frame(batch, p - left(d) * 1.25, left(d), float(height.low([p])[0]) + .05)
+                f.box("plain", 0, 2.5, -.02, .06, -.12, .12, (.30, .28, .25), "ft")
 
 
-def erect(batch, world, layout, height, kerb, gives, taken, cars):
+def railway_fence(batch, layout, height):
+    """Steel palings along both sides of the railway, wherever nothing else keeps people off it. Returns the lines they stand on."""
+    if layout.ballast.is_empty:
+        return []
+    line = layout.ballast.buffer(2.6).boundary.difference(unary_union([layout.lanes.buffer(3.0), layout.walk.buffer(.6), layout.solid.buffer(.6), layout.decks.buffer(1), layout.water, layout.region.boundary.buffer(.5)]))
+    lines = []
+    for path in polylines(shapely.line_merge(line)):
+        if path.length < 3:
+            continue
+        path = path.simplify(.1)
+        lines.append(path)
+        pts = np.array([path.interpolate(s).coords[0] for s in np.linspace(0, path.length, max(2, round(path.length / 2.75) + 1))])
+        z = height(pts)
+        for p, q, a, b in zip(pts[:-1], pts[1:], z[:-1], z[1:]):
+            if not batch.near(p):
+                continue
+            wide = float(np.linalg.norm(q - p))
+            for x, y, lo, hi in ((p, q, a, b), (q, p, b, a)):
+                f = Frame(batch, x, y - x, lo)
+                f.u = np.array([*(y - x), hi - lo]) / wide
+                for v in (.45, 1.45):
+                    f.rect("metal", 0, wide, v, v + .06, .012, STEEL)
+                if x is p:
+                    f.rect("metal", -.05, .05, -.2, 1.85, .02, STEEL)
+                    for u in np.arange(.17, wide, .17):
+                        f.rect("metal", u - .034, u + .034, .06, 1.8, .025, STEEL)
+    return lines
+
+
+def erect(batch, world, layout, height, gives, taken, cars):
     """Put up everything. Returns new collision circles as (x, y, radius)."""
-    rng, street = random.Random(31), Street(batch, layout, height, kerb, taken, cars)
-    level_crossing(street, layout.lines), traffic_lights(street, world)
-    bus_stops(street, world, layout.lines), post_boxes(street, world), warnings(street, layout.lines)
-    junction_signs(street, gives, world), islands(street, gives, rng), station(street, world, layout.lines)
-    parking_plates(street, layout.town), telegraph(street, world, layout.lines, rng), cabinets(street, layout.lines, rng)
+    street = Street(batch, layout, height, KERB, taken, cars)
+    level_crossing(street), traffic_lights(street, world)
+    bus_stops(street, world), post_boxes(street, world), warnings(street, layout.lines)
+    junction_signs(street, gives), islands(street, gives), station(street, world, layout.lines)
+    parking_plates(street, layout.town), telegraph(street, world), cabinets(street)
     track(batch, layout, height)
     return street.posts[len(taken):]
-
-
-def plates(world, everything):
-    """The names of the streets that can be seen from the driven roads."""
-    return sorted({r["tags"]["name"] for r in world["roads"] if r["tags"].get("name") and r["tags"]["highway"] in RANK and LineString(r["pts"]).distance(everything) < 15})

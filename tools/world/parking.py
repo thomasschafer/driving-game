@@ -5,6 +5,7 @@ import numpy as np
 from shapely.geometry import LineString, Polygon
 
 from kit import flat_polygon
+from streets import frame_at
 
 # (from, to, side): metres along the route, +1 for the left going west.
 BAYS = [(82, 120, 1), (128, 160, -1), (262, 292, -1), (326, 352, 1), (392, 424, -1), (442, 470, 1), (504, 530, -1), (566, 604, 1), (612, 636, -1)]
@@ -47,8 +48,11 @@ class Fleet:
         self.last = self.pick({k: w for k, w in self.mix.items() if k != self.last})
         return self.last
 
-    def car(self, kind, at, heading, height, kerb=0.0, side=0):
-        """A car standing at a point. With `kerb`, its wheels on one side (+1 for its left) are up on a kerb that high."""
+    def car(self, kind, at, heading, height, kerb=0.0, side=0, plate=None):
+        """
+        A car standing at a point. With `kerb`, its wheels on one side (+1 for its left) are up on a kerb that high. `plate` is
+        two numbers from 0 to 1 that pick its number plate, for when the cars aren't chosen one after another.
+        """
         rng = self.rng
         ahead = np.array([np.cos(heading), np.sin(heading)])
         left = np.array([-ahead[1], ahead[0]])
@@ -56,23 +60,22 @@ class Fleet:
         l, r = l + kerb * (side > 0), r + kerb * (side < 0)
         colour, metallic, _ = rng.choices(paints := VAN_PAINTS if kind in ("panel", "courier") else PAINTS, [w for *_, w in paints])[0]
         new = kind != "runabout"
-        plate = self.plates[new][self.given[new] % len(self.plates[new])]
-        self.given[new] += 1
+        if plate is None:
+            number = self.plates[new][self.given[new] % len(self.plates[new])]
+            self.given[new] += 1
+        else:
+            number = self.plates[new][int(plate[new] * len(self.plates[new]))]
         dirt = min(1.0, rng.betavariate(1.5, 3.6) + (.12 if kind in ("panel", "courier", "runabout") else 0))
         return dict(type=kind, wheel=self.pick(WHEELS[kind]), x=round(float(at[0]), 3), y=round(float(at[1]), 3), z=round((front + back) / 2 + kerb / 2, 3), heading=round(float(heading), 4),
-                    pitch=round(float(np.arctan2(front - back, 2.8)), 4), roll=round(float(np.arctan2(l - r, 1.5)), 4), colour=colour, metallic=metallic, dirt=round(dirt, 2), plate=plate)
-
-
-def frame_at(line, s):
-    p, q = np.array(line.interpolate(s - .5).coords[0]), np.array(line.interpolate(s + .5).coords[0])
-    d = (q - p) / np.linalg.norm(q - p)
-    return (p + q) / 2, d, np.array([-d[1], d[0]])
+                    pitch=round(float(np.arctan2(front - back, 2.8)), 4), roll=round(float(np.arctan2(l - r, 1.5)), 4), colour=colour, metallic=metallic, dirt=round(dirt, 2), plate=number)
 
 
 def park(batch, line, height):
     """Mark the bays and fill most of them. Returns the cars and the strips of kerb that they use."""
     rng, cars, strips = random.Random(21), [], []
     fleet = Fleet(rng, TOWN, TOWN_PLATES)
+    if batch.bounds is not None and not any(batch.near(p, 80) for p in line.segmentize(20).coords):
+        return cars, strips
     for start, end, side in BAYS:
         count = int((end - start) / BAY)
         path = np.array([frame_at(line, s)[0] + frame_at(line, s)[2] * side * (KERB_SIDE - 1.98) for s in np.linspace(start, start + count * BAY, count * 4 + 1)])

@@ -11,10 +11,9 @@ from shapely.ops import split, unary_union
 import details
 import facade
 from facade import BLACK, CREAM, GOLD, WHITE, Style, _hanging_sign, _draw_sign_quad, front as build_front
-from frontage import frontages, load as load_world
 from kit import Frame
 import modern
-from routes import DRIVABLE, everything, lines as route_lines
+from streets import STREETS
 import signs as sign_atlas
 import styles as street_styles
 
@@ -104,11 +103,10 @@ def _outward_normal(p, q):
     return np.array([d[1] / w, -d[0] / w])
 
 
-def _merge_poi_tags(world, near_ids):
+def _merge_poi_tags(world, all_b, tree):
     """Merge OSM point-of-interest tags into the building polygon that contains each point."""
-    polys = {b["id"]: Polygon(b["poly"]) for b in world["buildings"] if b["id"] in near_ids and Polygon(b["poly"]).is_valid}
-    merged = {b["id"]: dict(b["tags"]) for b in world["buildings"] if b["id"] in near_ids}
-    for pt in world.get("points", []):
+    merged = {bid: dict(b["tags"]) for bid, _, b, _ in all_b}
+    for pt in world["points"]:
         t = pt["tags"]
         if not any(k in t for k in ("name", "shop", "amenity", "office", "brand")):
             continue
@@ -117,58 +115,35 @@ def _merge_poi_tags(world, near_ids):
             "telephone", "atm", "grit_bin", "vending_machine", "drinking_water", "parcel_locker",
         ):
             continue
-        p = Point(pt["p"])
-        for bid, poly in polys.items():
-            if poly.contains(p):
-                dst = merged[bid]
-                for key in ("name", "shop", "amenity", "office", "brand", "cuisine", "trade"):
-                    if key in t and (key not in dst or dst[key] == "yes"):
-                        dst[key] = t[key]
-                break
+        for i in tree.query(Point(pt["p"]), predicate="intersects")[:1]:
+            dst = merged[all_b[i][0]]
+            for key in ("name", "shop", "amenity", "office", "brand", "cuisine", "trade"):
+                if key in t and (key not in dst or dst[key] == "yes"):
+                    dst[key] = t[key]
     return merged
 
 
-def _build_context():
-    """Precompute routes, roads, merged POI tags, touching clusters and street names once per process."""
-    world = load_world()
-    ways = route_lines(world)
-    all_routes = everything(ways)
-    suburb_routes = everything({k: ways[k] for k in ("wey", "farncombe", "nightingale")})
-    slabs_ids = {f["id"] for f in frontages(world)}
-
-    drivable_roads = []
-    service_roads = []
-    for r in world["roads"]:
-        hw = r["tags"].get("highway", "")
-        line = LineString(r["pts"])
-        name = r["tags"].get("name", "")
-        if hw in DRIVABLE:
-            drivable_roads.append((line, name, hw))
-        elif hw == "service":
-            service_roads.append((line, name, hw))
-
-    # Index buildings within 85 m of any route so terrace/semi membership and large circuit landmarks are covered.
+def prepare(world, streets, driven, slabs_ids):
+    """Work out what every building in the world needs to know about its neighbours and its street. `use` puts it, or part of it, to work."""
+    all_routes = shapely.geometry.MultiLineString([s.line for s in streets])
+    drivable_roads = [(s.line, s.name, s.kind) for s in streets]
+    service_roads = [(LineString(r["pts"]), r["tags"].get("name", ""), "service") for r in world["roads"] if r["tags"]["highway"] == "service"]
+    roads = shapely.STRtree([s.line for s in streets])
     all_b = []
-    near_ids = set()
     for b in world["buildings"]:
         poly = Polygon(b["poly"])
         if not poly.is_valid or poly.area < 4.0:
             continue
-        d_route = float(poly.distance(all_routes))
-        if d_route > 85.0:
-            continue
         if not poly.exterior.is_ccw:
             poly = Polygon(poly.exterior.coords[::-1])
-        all_b.append((b["id"], poly, b, d_route))
-        if d_route < 50.0 or (poly.area > 450.0 and d_route < 78.0):
-            near_ids.add(b["id"])
+        all_b.append((b["id"], poly, b, 0.0))
+    _, gaps = roads.query_nearest(np.array([poly for _, poly, _, _ in all_b]), all_matches=False, return_distance=True)
+    all_b = [(bid, poly, b, float(gap)) for (bid, poly, b, _), gap in zip(all_b, gaps)]
 
     by_id = {bid: (poly, b, d_route) for bid, poly, b, d_route in all_b}
-    eff_tags = _merge_poi_tags(world, near_ids)
-
     # Touching-building clusters (Union-Find over buildings within 0.35 m of each other).
     tree = shapely.STRtree([poly for _, poly, _, _ in all_b])
-    idx_of = {bid: i for i, (bid, _, _, _) in enumerate(all_b)}
+    eff_tags = _merge_poi_tags(world, all_b, tree)
     parent = list(range(len(all_b)))
 
     def find(x):
@@ -184,7 +159,7 @@ def _build_context():
 
     touching = defaultdict(list)
     for i, (bid, poly, _, _) in enumerate(all_b):
-        for j in tree.query(poly.buffer(0.35), predicate="intersects"):
+        for j in sorted(tree.query(poly, predicate="dwithin", distance=0.35)):
             if j <= i:
                 continue
             other_id, other_poly, _, _ = all_b[j]
@@ -227,10 +202,8 @@ def _build_context():
             cluster_of[m] = info
 
     return dict(
-        world=world,
-        ways=ways,
         all_routes=all_routes,
-        suburb_routes=suburb_routes,
+        driven=driven,
         slabs_ids=slabs_ids,
         drivable_roads=drivable_roads,
         service_roads=service_roads,
@@ -243,10 +216,35 @@ def _build_context():
     )
 
 
-def get_context():
+def cut(ctx, bounds):
+    """The part of a context that buildings within some bounds need."""
+    area = shapely.box(*bounds)
+    wider = area.buffer(60)
+    all_b = [b for b in ctx["all_b"] if b[1].intersects(area)]
+    ids = {b[0] for b in all_b}
+    near = lambda roads: [r for r in roads if r[0].intersects(wider)]
+    return dict(
+        all_routes=shapely.clip_by_rect(ctx["all_routes"], *area.buffer(120).bounds),
+        driven=ctx["driven"],
+        slabs_ids=ctx["slabs_ids"] & ids,
+        drivable_roads=near(ctx["drivable_roads"]),
+        service_roads=near(ctx["service_roads"]),
+        by_id={bid: ctx["by_id"][bid] for bid in ids},
+        eff_tags={bid: ctx["eff_tags"][bid] for bid in ids},
+        touching={bid: ctx["touching"][bid] for bid in ids if bid in ctx["touching"]},
+        cluster_of={bid: ctx["cluster_of"][bid] for bid in ids},
+        all_b=all_b,
+    )
+
+
+def use(ctx):
     global _CONTEXT
+    _CONTEXT = dict(ctx, tree=shapely.STRtree([poly for _, poly, _, _ in ctx["all_b"]]))
+
+
+def get_context():
     if _CONTEXT is None:
-        _CONTEXT = _build_context()
+        raise RuntimeError("houses.use() must be called before building houses")
     return _CONTEXT
 
 
@@ -256,7 +254,7 @@ def _nearest_street(ctx, poly):
         d = float(poly.distance(line))
         if d < best_d:
             best_line, best_name, best_d = line, name, d
-    if best_d > 35.0 and ctx["service_roads"]:
+    if best_line is None or best_d > 35.0 and ctx["service_roads"]:
         for line, name, _ in ctx["service_roads"]:
             d = float(poly.distance(line))
             if d < best_d:
@@ -352,12 +350,12 @@ def _classify_archetype(ctx, bid, poly, b, tags, street_name, cluster):
 
 
 def sign_names():
-    """Collect (key -> (display_text, font_idx)) for road-visible suburban shops, pubs, stations, supermarkets and offices."""
+    """Collect (key -> (display_text, font_idx, whether it's on one of the named drives)) for road-visible suburban shops, pubs, stations, supermarkets and offices."""
     from landmarks import LANDMARKS
     ctx = get_context()
     out = {}
     for bid, (poly, b, d_route) in ctx["by_id"].items():
-        limit = 45.0 if poly.area > 300.0 else 24.0
+        limit = 45.0 if poly.area > 300.0 else 26.0
         if d_route >= limit or bid in ctx["slabs_ids"] or bid in LANDMARKS:
             continue
         tags = ctx["eff_tags"].get(bid, b["tags"])
@@ -369,7 +367,7 @@ def sign_names():
             label = name.replace("Farncombe railway station", "FARNCOMBE")
             if len(label) > 26:
                 label = label.split(" - ")[0].split(" Ltd")[0][:24].strip()
-            out[f"suburb:{bid}"] = (label, (bid // 7) % 9)
+            out[f"suburb:{bid}"] = (label, (bid // 7) % 9, poly.distance(ctx["driven"]) < 30)
     return out
 
 
@@ -2046,8 +2044,7 @@ def build(batch, poly, ground, eaves, ridge, angle, seed):
     if entry is None:
         return False
     orig_poly, b, d_route = entry
-    max_d = 75.0 if orig_poly.area > 450.0 else 45.0
-    if d_route >= max_d or seed in ctx["slabs_ids"]:
+    if seed in ctx["slabs_ids"]:
         return False
     # Never override a clipped High Street back fragment.
     if abs(poly.area - orig_poly.area) > max(4.0, orig_poly.area * 0.25):

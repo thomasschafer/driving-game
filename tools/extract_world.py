@@ -130,7 +130,7 @@ def main():
         elif "highway" in tags:
             roads.append(dict(id=el["id"], pts=pts, z=[round(float(z), 2) for z in dtm.at(*np.array(pts).T)],
                               length=round(LineString(pts).length, 1),
-                              tags={k: v for k, v in tags.items() if k in ("highway", "name", "oneway", "lanes", "surface", "sidewalk", "bridge", "service", "footway", "layer", "junction", "maxspeed", "ref", "cycleway:both", "lane_markings")}))
+                              tags={k: v for k, v in tags.items() if k in ("highway", "name", "oneway", "lanes", "surface", "sidewalk", "bridge", "service", "footway", "layer", "junction", "maxspeed", "ref", "cycleway:both", "lane_markings", "access", "width", "sidewalk:left", "sidewalk:right", "sidewalk:both")}))
         elif pts[0] == pts[-1] and len(pts) >= 4:
             areas.append(dict(id=el["id"], pts=pts[:-1], tags=tags))
         else:

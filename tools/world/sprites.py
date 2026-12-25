@@ -11,6 +11,8 @@ from scipy import ndimage
 BOLD, PLAIN = ("/System/Library/Fonts/HelveticaNeue.ttc", 1), ("/System/Library/Fonts/HelveticaNeue.ttc", 10)
 WHITE, BLACK, RED, BLUE, YELLOW = (238, 238, 232), (18, 18, 20), (186, 20, 26), (12, 62, 142), (236, 180, 20)
 CUTOUT, DECAL = {}, {}
+# Letters for street name plates: the sprite of each, and its width as a share of its height.
+GLYPHS = {}
 LEAVES = [(70, 96, 34), (84, 110, 42), (58, 84, 30), (98, 122, 50), (76, 104, 44)]
 
 
@@ -233,8 +235,22 @@ def bus(d, x, y, w, h, colour, gap):
         d.ellipse((x + w * u - r, y + h * .84 - r, x + w * u + r, y + h * .84 + r), fill=colour)
 
 
-def cutouts(path, names):
-    """names: the street name plates to paint. Each becomes the sprite "street NAME"."""
+def glyphs(sheet, letters, tall=56):
+    """Black capitals on white, as on street name plates."""
+    font = ImageFont.truetype(BOLD[0], 58, index=BOLD[1])
+    GLYPHS.clear()
+    sheet.put("glyph blank", Image.new("RGBA", (16, tall), (*WHITE, 255)))
+    for letter in sorted(set(letters) - {" "}):
+        wide = int(font.getlength(letter)) + 5
+        image = Image.new("RGBA", (wide, tall), (*WHITE, 255))
+        ImageDraw.Draw(image).text((2, -7), letter, font=font, fill=(*BLACK, 255))
+        sheet.put(f"glyph {letter}", image)
+        GLYPHS[letter] = f"glyph {letter}", wide / tall
+    GLYPHS[" "] = "", .34
+
+
+def cutouts(path, letters):
+    """letters: every letter that a street name plate needs."""
     rng = random.Random(41)
     sheet = Sheet((2048, 2048), CUTOUT)
     box, laurel = [(52, 84, 30), (66, 100, 36), (78, 112, 40), (90, 120, 46)], [(40, 78, 30), (52, 92, 36), (64, 104, 40), (86, 122, 52)]
@@ -301,9 +317,7 @@ def cutouts(path, names):
     sheet.put("to station", arrow_sign([("Railway station", "left")]))
     sheet.put("fire station", plate((256, 128), WHITE, RED, lines_of(["FIRE STATION", "KEEP CLEAR"], RED, BOLD), .05))
     sheet.put("louvres", smooth((96, 96), lambda d, w, h: (d.rectangle((0, 0, w, h), fill=(34, 52, 40, 255)), [d.rectangle((w * .1, h * (.08 + i * .09), w * .9, h * (.12 + i * .09)), fill=(12, 20, 15, 255)) for i in range(10)])))
-    for name in names:
-        words = name.upper().replace("SAINT ", "ST. ")
-        sheet.put(f"street {name}", plate((284, 52), WHITE, BLACK, lambda d, w, h: text(d, (w * .03, h * .14, w * .97, h * .86), words, BLACK, fill=.94), .06, .05))
+    glyphs(sheet, letters)
     sheet.save(path)
 
 

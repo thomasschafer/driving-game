@@ -70,6 +70,8 @@ def planter(batch, at, z, along, rng):
 def furnish(batch, line, lanes, walk, solid, height, kerb, bays):
     """Place everything along the route, only where there's pavement for it. Returns collision circles as (x, y, radius)."""
     rng, blocks = random.Random(7), []
+    if not any(batch.near(p, 80) for p in line.segmentize(20).coords):
+        return blocks
     free = walk.difference(solid.buffer(.55)).difference(lanes.buffer(.22))
 
     def spot(s, side, off):
@@ -102,7 +104,7 @@ def furnish(batch, line, lanes, walk, solid, height, kerb, bays):
         place(s, rng.choice((1, -1)), 3.3, bin_, .28)
         place(s + 21, -1, 3.7, bench, .8, "face")
     for s in np.arange(236, line.length, 34):
-        place(s, rng.choice((1, -1)), 3.5, planter, .6, "along", rng)
+        place(s, rng.choice((1, -1)), 3.5, planter, .6, "along", random.Random(int(s)))
 
     # Double yellow lines beside the kerbs, except along parking bays.
     for inset in (.38, .56):
