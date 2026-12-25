@@ -36,7 +36,10 @@ export class World {
         },
       },
       { name: 'street', within: quality.streetRange, after: 'ground', load: (at) => street.add(at), unload: (at) => street.remove(at) },
-    ], (error) => report(`a tile failed: ${describe(error)}`));
+    ], (error) => {
+      console.error('A tile failed to load, and will be tried again:', error);
+      report(`a tile failed: ${describe(error)}`);
+    });
   }
 
   static async meta(assets: Assets): Promise<Ground> {
