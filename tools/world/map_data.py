@@ -1,16 +1,9 @@
-"""What the map shows: public/assets/map.json, straight from OpenStreetMap. Run it after build_street.py."""
-import json
-import sys
-from pathlib import Path
-
-import shapely
+"""What the map shows, straight from OpenStreetMap."""
 from shapely.geometry import LineString, Point, Polygon
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools" / "world")]
-from ground import WIDTHS
+from streets import public
 
-KINDS = {"primary": "main", "secondary": "main", "tertiary": "main", "unclassified": "street", "residential": "street", "living_street": "street", "service": "lane"}
+KINDS = {"primary": "main", "secondary": "main", "tertiary": "main", "primary_link": "main", "tertiary_link": "main", "unclassified": "street", "residential": "street", "living_street": "street", "service": "lane"}
 GREEN = {"leisure": ("park", "garden", "pitch", "recreation_ground", "golf_course", "nature_reserve", "common"), "landuse": ("grass", "recreation_ground", "village_green", "cemetery", "meadow", "forest", "farmland"),
          "natural": ("wood", "scrub", "grassland", "heath")}
 
@@ -33,7 +26,7 @@ def places(world, area):
     def add(tags, at):
         name, amenity = tags.get("name"), tags.get("amenity")
         kind = {"pub": "pub", "school": "school", "place_of_worship": "church"}.get(amenity) or ("station" if tags.get("railway") == "station" or tags.get("building") == "train_station" else None) \
-            or ("church" if tags.get("building") in ("church", "chapel") else None) or ("landmark" if tags.get("historic") or tags.get("tourism") in ("museum", "attraction") else None)
+            or ("church" if tags.get("building") in ("church", "chapel") else None) or ("area" if tags.get("place") in ("town", "village", "hamlet", "suburb", "neighbourhood", "quarter") else None) or ("landmark" if tags.get("historic") or tags.get("tourism") in ("museum", "attraction") else None)
         if name and kind and area.contains(at):
             found.setdefault((name, kind), dict(name=name, kind=kind, x=round(at.x, 1), y=round(at.y, 1)))
     for b in world["buildings"]:
@@ -50,7 +43,7 @@ def build(world, area):
     out = dict(roads=[], rail=[], water=[], green=[], places=places(world, area))
     for r in world["roads"]:
         tags = r["tags"]
-        if tags["highway"] not in WIDTHS or tags["highway"] not in KINDS:
+        if not public(r):
             continue
         for line in lines(LineString(r["pts"]).intersection(area)):
             road = dict(kind=KINDS[tags["highway"]], line=line)
@@ -72,12 +65,3 @@ def build(world, area):
             out["green"] += rings(shape.simplify(1.5))
     return out
 
-
-if __name__ == "__main__":
-    from frontage import load
-    from routes import everything, lines as driven
-    world = load()
-    # Roads further out are only roughly built.
-    found = build(world, everything(driven(world)).buffer(70))
-    (ROOT / "public" / "assets" / "map.json").write_text(json.dumps(found, separators=(",", ":")))
-    print({k: len(v) for k, v in found.items()})

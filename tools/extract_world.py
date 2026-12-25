@@ -106,6 +106,7 @@ def trees(dtm, dsm, footprints):
 
 def main():
     elements = json.loads((DATA / "osm" / "raw.json").read_text())["elements"]
+    elements += json.loads((DATA / "osm" / "places.json").read_text())["elements"]
     dtm, first, last = Raster("dtm"), Raster("dsm_first"), Raster("dsm_last")
     roads, buildings, areas, lines, points, footprints, outside = [], [], [], [], [], [], 0
     for el in elements:

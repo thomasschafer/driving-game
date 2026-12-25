@@ -8,7 +8,7 @@ from furniture import spin
 from ground import ISLAND, KERB, polylines
 from kit import Frame, flat_polygon, polygons
 from parking import BAYS, outline
-from plants import shrub, tuft
+from plants import shrub
 from roads import Wear, along, left, level_crossings, nearest_street, signal_crossings, stops, unit
 from sprites import CUTOUT, GLYPHS, corners
 from streets import RANK, frame_at, seeded

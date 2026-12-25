@@ -1,5 +1,7 @@
 """Batched geometry building. Coordinates are world metres (x east, y north, z up); UVs are in metres unless a caller says otherwise."""
+import json
 from contextlib import contextmanager
+from pathlib import Path
 
 import numpy as np
 import mapbox_earcut as earcut
@@ -7,6 +9,10 @@ from shapely.geometry import Polygon
 
 # The world is drawn in square blocks this many metres across, four to a tile.
 BLOCK = 128.0
+
+
+# How big a piece of the world each repeating texture covers, in metres.
+SIZES = {name: np.array(entry["size"], "f4") for name, entry in json.loads((Path(__file__).resolve().parents[2] / "public" / "assets" / "textures" / "textures.json").read_text()).items()}
 
 
 def block_of(points):
@@ -50,6 +56,10 @@ class Batch:
         if not n:
             return
         mine = self.owned if self.owned is not None else self.bounds is None or self.holds(*((position[:, :2].min(0) + position[:, :2].max(0)) / 2).tolist())
+        uv = np.asarray(uv, "f8")
+        if material in SIZES:
+            # Whole pictures make no difference to what's seen, and small numbers take less room in the file.
+            uv = uv - np.floor(uv.min(0) / SIZES[material]) * SIZES[material]
         colour = np.empty((n, 4), "f4")
         colour[:, :3], colour[:, 3] = tint, extra
         (self.data if mine else self.around).setdefault(material, []).append((position, np.asarray(normal, "f4"), np.asarray(uv, "f4"), colour, np.asarray(index, "i8")))

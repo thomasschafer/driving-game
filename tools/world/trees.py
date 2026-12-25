@@ -1,5 +1,4 @@
 """Tree models (public/assets/trees.glb), a photographic leaf-spray atlas, and where the LIDAR says each tree stands (trees.json)."""
-import json
 import random
 import subprocess
 import sys

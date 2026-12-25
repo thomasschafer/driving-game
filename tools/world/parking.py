@@ -28,8 +28,9 @@ PAINTS = [
     ((.018, .045, .032), True, .02), ((.30, .26, .20), True, .02), ((.55, .12, .015), True, .01),
 ]
 VAN_PAINTS = [((.72, .73, .73), False, .72), ((.36, .375, .39), True, .10), ((.085, .090, .098), True, .08), ((.012, .035, .115), True, .06), ((.34, .010, .012), False, .04)]
-# The sheet of number plates in tools/car/plates.py starts with old ones, for the oldest cars. Each part of the map takes its own share.
-OLD_PLATES, PLATES = 28, 160
+# The sheet of number plates in tools/car/plates.py starts with old ones, for the oldest cars, and ends with those kept for traffic.
+# The bays in the town have some to themselves.
+OLD_PLATES, PLATES = 28, 120
 TOWN_PLATES, HOME_PLATES = (range(0, 8), range(OLD_PLATES, 72)), (range(8, OLD_PLATES), range(72, PLATES))
 KERB_SIDE, BAY = 2.52, 5.7
 

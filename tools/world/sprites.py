@@ -5,7 +5,7 @@ lies on the road (cracks, patches, covers, gullies, wheel tracks) and on walls (
 import random
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFont
 from scipy import ndimage
 
 BOLD, PLAIN = ("/System/Library/Fonts/HelveticaNeue.ttc", 1), ("/System/Library/Fonts/HelveticaNeue.ttc", 10)
@@ -472,7 +472,6 @@ def decals(path):
 
 
 if __name__ == "__main__":
-    import sys
     cutouts("/tmp/cutout.webp", ["Nightingale Road", "Saint John's Street"]), decals("/tmp/decals.webp")
     for name in ("cutout", "decals"):
         image = Image.open(f"/tmp/{name}.webp")

@@ -3,19 +3,18 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-import mapbox_earcut as earcut
 import numpy as np
 import rasterio
 import shapely
 from rasterio.features import rasterize
 from scipy import ndimage
-from shapely import STRtree, prepare
+from shapely import STRtree
 from shapely.geometry import LineString, MultiLineString, Point, Polygon, box
 from shapely.ops import linemerge, substring, unary_union
 
-from kit import Frame, flat_polygon, polygons
-from streets import PAVEMENT, STEP, WIDTHS, frame_at, public, road_width
-from tin import HALVINGS, Tin
+from kit import Frame, polygons
+from streets import PAVEMENT, STEP, WIDTHS, public, road_width
+from tin import Tin
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -29,7 +28,6 @@ BRICKS_FROM = 72.0            # Brick covers everything from here to the shopfro
 SETTS_REACH = 9.0             # It covers the road this far either side of the centre line.
 HOLD, BANK = 1.6, 6.0         # A bridge's height carries on this far past its sides, and then gives way to the ground's by here.
 ISLAND = 420.0                # Square metres below which ground with road all round it is a traffic island.
-LIFTS = {"tarmac": .012, "ballast": .06}
 GREEN_USES = ("grass", "recreation_ground", "village_green", "cemetery", "meadow", "churchyard")
 # How far the ground's triangles may stray from the survey, by metres from the middle of the nearest road.
 ALLOWED = ((0, .010), (9, .018), (16, .035), (45, .07), (120, .12))
@@ -507,174 +505,6 @@ class Layout:
         """The gardens round the drives, and the scraps between drives and pavements that are too small to be planted."""
         rest = polygons(self.gardens.difference(unary_union([d[0] for d in self.drives])))
         return unary_union([b for b in rest if b.area >= 14]), unary_union([b for b in rest if b.area < 14])
-
-    def surfaces(self):
-        """(shape, material, height above the ground, texture angle, tint) for everything that can be driven over."""
-        lanes, walk = self.lanes, self.walk
-        setts = lanes.intersection(substring(self.town, SETTS_FROM, self.town.length).buffer(SETTS_REACH, cap_style="flat"))
-        channel = setts.boundary.intersection(lanes.boundary.buffer(.02)).buffer(.30).intersection(setts)
-        # The bricks end square to the kerbs: straight across the street at one end, and in an arc round the junction at the other.
-        brick = walk.intersection(self.shops(16))
-        # An island is paved in one material all over.
-        central = self.town.buffer(60)
-        slabs = walk.difference(brick).intersection(unary_union([central, *(i for i in polygons(self.islands) if i.intersects(central))]))
-        course = brick.intersection(slabs.buffer(.22))
-        beds, scraps = self.beds()
-        slopes = self.slopes()
-        level = walk.difference(brick).difference(slabs)
-        out = [(setts.difference(channel), "setts", 0, .14), (channel, "channel", 0, .14), (lanes.difference(setts), "asphalt", 0, 0),
-               (brick.difference(course), "bricks", KERB, .14), (course, "channel", KERB, .14), (slabs, "paving", KERB, .14), (level.difference(unary_union(slopes).buffer(.001)), "footway", KERB, 0),
-               (self.yard.difference(unary_union([d[0] for d in self.drives])), "yard", 0, 0), (scraps, "tarmac", .012, 0)]
-        # What grows on the open ground.
-        left = beds
-        for zone, name in ((self.woods, "woodland"), (self.crops, "crop"), (self.rough, "rough")):
-            part = left.intersection(zone)
-            out.append((part, name, 0, 0))
-            left = left.difference(part)
-        out.append((left, "grass", 0, 0))
-        out += [(piece.intersection(shapely.clip_by_rect(level, *piece.bounds)), "footway", self.pavement, 0) for piece in slopes]
-        open_ = unary_union([self.gardens, self.yard])
-        return out + [(shape.intersection(shapely.clip_by_rect(open_, *shape.bounds)), material, .012, angle) for shape, material, angle in self.drives if not shape.is_empty]
-
-
-LOOKS = {"woodland": ("grass", (.52, .40, .24)), "crop": ("grass", (1.12, 1.02, .62)), "rough": ("grass", (.98, .92, .66)), "yard": ("asphalt_old", (.92, .92, .93)), "channel": ("concrete", (.66, .64, .60)), "footway": ("asphalt_old", (.80, .79, .78)), "ballast": ("asphalt_old", (1.05, .88, .72)), "gravel": ("asphalt_old", (1.75, 1.42, 1.02)),
-         "bricks": ("pavers", (.80, .72, .68)), "tarmac": ("asphalt_old", (.55, .55, .56)), "slabs": ("asphalt_old", (1.35, 1.28, 1.15)), "blocks": ("pavers", (.95, .92, .90)), "blocks grey": ("pavers", (.62, .78, .92))}
-
-
-def squares(bounds, step):
-    x0, y0, x1, y1 = bounds
-    for x in np.arange(np.floor(x0 / step) * step, x1, step):
-        for y in np.arange(np.floor(y0 / step) * step, y1, step):
-            yield box(x, y, x + step, y + step)
-
-
-class Draped:
-    """Lays flat shapes on the ground's own triangles, so that whatever lies on them is exactly as high as they are."""
-
-    def __init__(self, surface, triangles):
-        """`triangles` is (n, 3, 2), in metres."""
-        self.surface = surface
-        self.triangles = self.bent(triangles)
-        self.shapes = shapely.polygons(self.triangles)
-        self.tree = STRtree(self.shapes)
-
-    def bent(self, triangles, most=.02):
-        """
-        The game works out heights inside a cell from all four of its corners, and two flat triangles only match that where the cell
-        isn't twisted. Cells twisted by more than `most` are cut into smaller squares.
-        """
-        z = self.surface.z
-        twist = np.abs(z[1:, 1:] + z[:-1, :-1] - z[1:, :-1] - z[:-1, 1:]) / 4
-        edges = np.linalg.norm(triangles - np.roll(triangles, -1, 1), axis=2).max(1)
-        middle = triangles.mean(1)
-        c, r = ((middle[:, 0] - self.surface.x0) // CELL).astype(int), ((middle[:, 1] - self.surface.y0) // CELL).astype(int)
-        odd = (edges < CELL * 1.5) & (twist[r, c] > most)
-        out = [triangles[~odd]]
-        for k in np.flatnonzero(odd):
-            n = 2 if twist[r[k], c[k]] < most * 4 else 3
-            a, b, d = triangles[k]
-            grid = {(i, j): a + (b - a) * i / n + (d - a) * j / n for i in range(n + 1) for j in range(n + 1 - i)}
-            out.append(np.array([t for i in range(n) for j in range(n - i) for t in ([grid[i, j], grid[i + 1, j], grid[i, j + 1]], *([[grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]]] if i + j < n - 1 else ()))]))
-        return np.concatenate(out)
-
-    def lay(self, batch, material, shape, raised, tint=(1, 1, 1), angle=0.0):
-        if shape.is_empty:
-            return
-        prepare(shape)
-        near = self.tree.query(shape, predicate="intersects")
-        whole = shapely.contains_properly(shape, self.shapes[near])
-        corners, index = [self.triangles[near[whole]].reshape(-1, 2)], [np.arange(whole.sum() * 3).reshape(-1, 3)]
-        base = whole.sum() * 3
-        for piece in shapely.intersection(self.shapes[near[~whole]], shape):
-            for g in polygons(piece):
-                if g.area < 1e-4:
-                    continue
-                rings = [shapely.get_coordinates(r)[:-1] for r in (g.exterior, *g.interiors)]
-                c = np.concatenate(rings)
-                t = earcut.triangulate_float64(c, np.cumsum([len(r) for r in rings]).astype("u4")).reshape(-1, 3).astype("i8")
-                a, b, d = c[t[:, 0]], c[t[:, 1]], c[t[:, 2]]
-                turn = (b[:, 0] - a[:, 0]) * (d[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (d[:, 0] - a[:, 0])
-                t[turn < 0] = t[turn < 0][:, [0, 2, 1]]
-                corners.append(c), index.append(t + base)
-                base += len(c)
-        c, t = np.concatenate(corners), np.concatenate(index)
-        if not len(t):
-            return
-        cos, sin = np.cos(angle), np.sin(angle)
-        uv = np.column_stack([c[:, 0] * cos + c[:, 1] * sin, -c[:, 0] * sin + c[:, 1] * cos])
-        batch.add(material, np.column_stack([c, self.surface(c) + (raised(c) if callable(raised) else raised)]), self.surface.normals(c), uv, t, tint)
-
-
-def lay(batch, layout, surface, triangles, tile):
-    """Turn the layout into geometry. Only the tile itself gets the real surfaces; its surroundings get what the light needs."""
-    draped = Draped(surface, triangles)
-    dry = unary_union([layout.water, layout.ballast])
-    for shape, name, up, angle in layout.surfaces():
-        material, tint = LOOKS.get(name, (name, (1, 1, 1)))
-        for part in polygons(shapely.clip_by_rect(shape, *tile.bounds).difference(dry) if name in ("grass", "woodland", "crop", "rough", "yard") else shapely.clip_by_rect(shape, *tile.bounds)):
-            draped.lay(batch, material, part, up, tint, angle)
-    under = lambda p: surface.low(p)
-    for shape, material, lift, tint in ((layout.water, "under", 0, (1, 1, 1)), (layout.ballast.difference(layout.water), "asphalt_old", .06, LOOKS["ballast"][1])):
-        for cell in squares(tile.bounds, 4.0):
-            flat_polygon(batch, material, shape.intersection(cell), lambda p: under(p) + lift, tint)
-    for cell in squares(tile.bounds, 16.0):
-        flat_polygon(batch, "water", layout.water.buffer(.6).difference(layout.solid).intersection(cell).intersection(tile), surface.water)
-    skirts(batch, layout, surface, tile)
-    around = layout.region.difference(tile.buffer(.5))
-    for cell in squares(layout.region.bounds, 12.0):
-        flat_polygon(batch, "around", cell.intersection(around).difference(layout.water), surface)
-    kerbs(batch, layout, surface)
-    rails = []
-    for bridge in surface.bridges:
-        rails += bridge.build(batch, KERB, layout.lanes)
-    return rails
-
-
-def skirts(batch, layout, surface, tile):
-    """Walls that hold the ground up beside bridges, where it stops short of the river or the railway below."""
-    if layout.decks.is_empty:
-        return
-    edge = unary_union([layout.water, layout.ballast]).boundary.intersection(layout.decks.buffer(BANK + 1)).intersection(tile)
-    for path in polylines(edge):
-        pts = shapely.get_coordinates(path.segmentize(2))
-        top, foot = surface(pts), surface.low(pts)
-        for p, q, a, b, c, d in zip(pts[:-1], pts[1:], top[:-1], top[1:], foot[:-1], foot[1:]):
-            wide = float(np.linalg.norm(q - p))
-            if wide < .02 or max(a - c, b - d) < .12:
-                continue
-            for x, y, xt, yt, xf, yf in ((p, q, a, b, c, d), (q, p, b, a, d, c)):
-                f = Frame(batch, x, y - x, xf)
-                f.quad("stone", [(0, -.3, 0), (wide, yf - xf - .3, 0), (wide, yt - xf + .02, 0), (0, xt - xf + .02, 0)], (.80, .76, .68), [(0, -.3), (wide, yf - xf - .3), (wide, yt - xf), (0, xt - xf)])
-
-
-def kerbs(batch, layout, height):
-    """A stone strip along every edge between road and pavement."""
-    lanes = layout.lanes
-    prepare(lanes)
-    edge = lanes.boundary.intersection(layout.walk.buffer(.05)).difference(layout.region.boundary.buffer(.05))
-    main = layout.driven.buffer(14)
-    prepare(main)
-    for path in polylines(shapely.line_merge(edge)):
-        if path.length < .3:
-            continue
-        close = path.intersects(main)
-        path = path.simplify(.012 if close else .035)
-        drops = [path.project(Point(middle + d * a)) for middle, d, _, half in layout.ramps if path.distance(Point(middle)) < .5 for a in (-half - .75, -half, half, half + .75)]
-        corners, along = measured(path)
-        pts = walked(corners, along, np.unique(np.round([*np.linspace(0, along[-1], max(2, int(along[-1] / (1 if close else 2.5)) + 1)), *along, *drops], 6)))
-        z, stand = height(pts), layout.pavement(pts) + .012
-        d = np.diff(pts, axis=0)
-        size = np.maximum(np.linalg.norm(d, axis=1), 1e-6)
-        n = np.column_stack([-d[:, 1], d[:, 0]]) / size[:, None]
-        inward = shapely.contains_xy(lanes, *((pts[:-1] + pts[1:]) / 2 + n * .1).T)
-        for k in range(len(d)):
-            i, j, out = (k, k + 1, n[k]) if not inward[k] else (k + 1, k, -n[k])
-            (px, py), (qx, qy), (ox, oy) = pts[i], pts[j], out * .14
-            zp, zq, up, uq = z[i], z[j], stand[i], stand[j]
-            tone = .8 + .25 * ((int(px * 7) * 31 + int(py * 7)) % 10) / 10
-            quad = [[px, py, zp + up], [qx, qy, zq + uq], [qx + ox, qy + oy, zq + uq], [px + ox, py + oy, zp + up], [qx, qy, zq - .02], [px, py, zp - .02], [px, py, zp + up], [qx, qy, zq + uq]]
-            uv = [(0, 0), (size[k], 0), (size[k], .14), (0, .14)]
-            batch.add("concrete", quad, [(0, 0, 1)] * 4 + [(-out[0], -out[1], 0)] * 4, uv * 2, [[0, 1, 2], [0, 2, 3], [4, 6, 5], [4, 7, 6]], (tone * .95, tone * .92, tone * .86))
 
 
 def polylines(shape):

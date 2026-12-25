@@ -2,8 +2,7 @@
 import random
 
 import numpy as np
-from shapely.geometry import LineString, Point
-from shapely.ops import substring
+from shapely.geometry import Point
 
 from kit import Frame, flat_polygon
 

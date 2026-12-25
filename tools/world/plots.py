@@ -1,10 +1,9 @@
 """The ground between the pavement and the houses: who owns what, how each plot is fenced, and what's laid and grown in it."""
-import random
 from dataclasses import dataclass, field
 
 import numpy as np
 import shapely
-from shapely.geometry import LineString, MultiPolygon, Point, Polygon
+from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
 from furniture import spin

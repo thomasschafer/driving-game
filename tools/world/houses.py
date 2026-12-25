@@ -5,15 +5,13 @@ import random
 import mapbox_earcut as earcut
 import numpy as np
 import shapely
-from shapely.geometry import LineString, MultiPolygon, Point, Polygon
-from shapely.ops import split, unary_union
+from shapely.geometry import LineString, Point, Polygon
+from shapely.ops import split
 
 import details
-import facade
 from facade import BLACK, CREAM, GOLD, WHITE, Style, _hanging_sign, _draw_sign_quad, front as build_front
 from kit import Frame
 import modern
-from streets import STREETS
 import signs as sign_atlas
 import styles as street_styles
 

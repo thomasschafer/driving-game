@@ -83,7 +83,7 @@ def block(batch, home, ground, looks):
     else:
         middle = np.array(shape.representative_point().coords[0])
         for p, q in zip(c, np.roll(c, -1, 0)):
-            if np.cross(q - p, middle - p) > 0:
+            if (q[0] - p[0]) * (middle[1] - p[1]) - (q[1] - p[1]) * (middle[0] - p[0]) > 0:
                 face(batch, [[*p, eaves], [*q, eaves], [*middle, (eaves + ridge) / 2]], roof)
     for p, q in zip(c, np.roll(c, -1, 0)):
         face(batch, [[*p, ground - 1], [*q, ground - 1], [*q, eaves], [*p, eaves]], wall)

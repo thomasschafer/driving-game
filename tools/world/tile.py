@@ -24,12 +24,12 @@ import suburb
 import town
 from bake import bake, subdivide
 from furniture import furnish
-from ground import CELL, KERB, SETTS_FROM, SETTS_REACH, TILE, lay, polylines
-from kit import BLOCK, Batch
+from ground import CELL, KERB, SETTS_FROM, SETTS_REACH, TILE, polylines
+from kit import BLOCK, SIZES, Batch, polygons
+from laying import lay
 from parking import blockers, outline, park
 
 ROOT = Path(__file__).resolve().parents[2]
-ASSETS = ROOT / "public" / "assets"
 KERB_CELL, SCALE = .5, .001
 # Too small or too plain to need extra vertices for the baked light.
 PLAIN = ("plain", "inside", "lamp", "sign", "glass", "shopglass", "metal", "paint", "marking", "lantern", "under", "field", "water", "hedge", "cutout", "decal")
@@ -53,7 +53,6 @@ def merge(parts):
     """Turn the builder's materials into the game's, which are few so that there's little to draw."""
     solids = [(parts.pop(name), rough, colour) for name, (rough, colour) in SOLID.items() if name in parts]
     joined(parts, "solid", [p | {"colour": np.column_stack([p["colour"][:, :3] * colour, np.full(len(p["colour"]), rough)]).astype("f4")} for p, rough, colour in solids])
-    sizes = json.loads((ASSETS / "textures" / "textures.json").read_text())
     masonry = []
     for layer, name in enumerate(MASONRY):
         part = parts.pop(name, None)
@@ -61,8 +60,13 @@ def merge(parts):
             # Each vertex's layer goes in its colour's alpha, and its texture coordinates count whole pictures.
             colour = part["colour"].copy()
             colour[:, 3] = layer / 15
-            masonry.append(part | {"uv": part["uv"] / np.array(sizes[name]["size"] if name in sizes else (1, 1), "f4"), "colour": colour})
+            masonry.append(part | {"uv": part["uv"] / SIZES.get(name, 1), "colour": colour})
     joined(parts, "masonry", masonry)
+
+
+def rounded(uv, step):
+    """Texture coordinates no finer than they need to be, which halves the room they take once compressed."""
+    return (np.round(uv / step) * step).astype("f4")
 
 
 def blocks(part, tile):
@@ -110,6 +114,8 @@ def build(window, atlases, signs, out, rays):
             subdivide(part, detail)
     samples = bake(parts, [*batch.parts(batch.around).items(), *blockers(cars).items()], height, rays, seed=(i + 50) * 1000 + j)
     merge(parts)
+    for name, part in parts.items():
+        part["uv"] = rounded(part["uv"], 1 / 16384 if name in ("cutout", "decal", "sign") else 1 / 1024 if name == "masonry" else 1 / 512)
     nodes = [dict(name=f"{name}@{k}", parts={name: block}) for name, part in sorted(parts.items()) for k, block in enumerate(blocks(part, tile))]
     raw = ROOT / "out" / "world" / f"{i}_{j}_raw.glb"
     glb.write(raw, nodes, {name: {} for name in sorted(parts)})
@@ -157,7 +163,7 @@ def solid(world, layout, posts, cars, rails, tile):
         c = outline(car)
         ring([*c, c[0]])
     # Rivers and ponds, but not streams, which are only a step deep.
-    banks = unary_union([p for p in getattr(layout.water, "geoms", [layout.water]) if p.area > 150]).boundary.difference(unary_union([layout.decks, layout.lanes.buffer(1), layout.region.boundary.buffer(.1)]))
+    banks = unary_union([p.boundary for p in polygons(layout.water) if p.area > 150]).difference(unary_union([layout.decks, layout.lanes.buffer(1), layout.region.boundary.buffer(.1)]))
     for path in polylines(banks.simplify(.15)):
         ring(list(path.coords))
     for bridge in layout.flyovers:
