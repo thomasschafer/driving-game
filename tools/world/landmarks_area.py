@@ -1,7 +1,7 @@
 """Photo-matched landmarks across the rest of Godalming and Farncombe."""
 import mapbox_earcut as earcut
 import numpy as np
-from shapely.geometry import Point, Polygon
+from shapely.geometry import LineString, Point, Polygon
 
 from kit import Frame
 from landmarks import (
@@ -258,19 +258,28 @@ def godalming_station_canopy(batch, b, ground, height=None):
     base = ground
 
     if bid == 1039919869:
-        # Platform 2 Victorian canopy with scalloped cream valance on the track-facing edge only (never poking out onto Station Approach!).
+        # Platform 2 Victorian canopy: keep strictly on the WNW platform side (inset from ESE Station Approach edge c[0]->c[1]!).
         z_lo, z_hi = base + 3.25, base + 3.95
-        # Keep canopy strictly over the platform side (inset 0.6 m from the SE building edge c[2]->c[3] if wider than 4 m).
-        inset = min(W * .35, 2.4) if W > 4.5 else 0.0
-        c2_in, c3_in = c[2] - across * inset, c[3] - across * inset
-        _outward_quad(batch, "slate", [[*c[0], z_lo], [*c[1], z_lo], [*c2_in, z_hi], [*c3_in, z_hi]], (0, 0, 1), STATION_ROOF)
-        _outward_quad(batch, "plain", [[*c[0], z_lo - .04], [*c3_in, z_hi - .04], [*c2_in, z_hi - .04], [*c[1], z_lo - .04]], (0, 0, -1), (.76, .75, .71))
-        vf = Frame(batch, c[0], c[1] - c[0], z_lo)
-        _scalloped_valance(vf, 0.0, float(np.linalg.norm(c[1] - c[0])), -.44, .04, 0.0, CREAM)
+        # Determine which long edge (0->1 or 2->3) is further WNW (smaller x = platform/track side).
+        mid01_x = (c[0][0] + c[1][0]) * .5
+        mid23_x = (c[2][0] + c[3][0]) * .5
+        if mid01_x < mid23_x:
+            p_track0, p_track1, p_bldg0, p_bldg1 = c[0], c[1], c[3], c[2]
+            in_dir = across
+        else:
+            p_track0, p_track1, p_bldg0, p_bldg1 = c[2], c[3], c[1], c[0]
+            in_dir = -across
+        inset = min(W * .42, 3.0) if W > 4.2 else 0.0
+        b0, b1 = p_bldg0 - in_dir * inset, p_bldg1 - in_dir * inset
+        _outward_quad(batch, "slate", [[*p_track0, z_lo], [*p_track1, z_lo], [*b1, z_hi], [*b0, z_hi]], (0, 0, 1), STATION_ROOF)
+        _outward_quad(batch, "plain", [[*p_track0, z_lo - .04], [*b0, z_hi - .04], [*b1, z_hi - .04], [*p_track1, z_lo - .04]], (0, 0, -1), (.76, .75, .71))
+        vf = Frame(batch, p_track0, p_track1 - p_track0, z_lo)
+        _scalloped_valance(vf, 0.0, float(np.linalg.norm(p_track1 - p_track0)), -.44, .04, 0.0, CREAM)
         n_col = max(3, round(L / 6.2))
+        tr_ax = (p_track1 - p_track0) / max(L, 1e-6)
         for i in range(n_col):
-            col_xy = (c[0] + c3_in) * .5 + ax * (L * (i + .5) / n_col)
-            cf = Frame(batch, col_xy, ax, base)
+            col_xy = (p_track0 + b0) * .5 + tr_ax * (L * (i + .5) / n_col)
+            cf = Frame(batch, col_xy, tr_ax, base)
             _solid_box(cf, "metal", -.08, .08, -.2, 3.55, -.08, .08, NAVY)
             _solid_box(cf, "metal", -.04, .04, 3.15, 3.55, -(W - inset) * .42, (W - inset) * .42, CHARCOAL)
     else:
@@ -681,6 +690,800 @@ def busbridge_church(batch, b, ground, height=None):
             _solid_box(hf, "ashlar", -.26, .26, -.1, hs_h, -.05, .05, (.76, .74, .68))
 
 
+# ---------------------------------------------------------------------------
+# 5. Local Pubs: Charterhouse Arms, The Star, Rose & Crown, Inn on the Lake, Three Lions
+# ---------------------------------------------------------------------------
+
+def _broad_roof(batch, poly, eaves, rise, material, tint, depth=4.2, overhang=.22):
+    """Pitched/hipped roof following arbitrary or concave polygons cleanly without ridge overshoot."""
+    from college import broad_roof
+    broad_roof(batch, poly, eaves, rise, material, tint, depth=depth, overhang=overhang)
+
+
+def _quoin_window(f, u0, u1, v0, v1, trim=CHARCOAL, surround=WHITE, panes=(2, 2), extra=.10):
+    """Victorian white-quoined segmental-arched window surround (signature of The Charterhouse Arms!)."""
+    w = u1 - u0
+    # Bold white quoined side jambs & cambered arched white lintel header.
+    f.box("plain", u0 - .18, u0 + .02, v0 - .04, v1 + .06, 0.0, .055, surround, "flrt")
+    f.box("plain", u1 - .02, u1 + .18, v0 - .04, v1 + .06, 0.0, .055, surround, "flrt")
+    cx = (u0 + u1) * .5
+    f.polygon("plain", [(u0 - .22, v1 - .02), (u1 + .22, v1 - .02), (u1 + .22, v1 + .14),
+                        (cx, v1 + .28), (u0 - .22, v1 + .14)], .055, surround)
+    _sash(f, u0, u1, v0, v1, trim, surround, None, panes, extra=extra)
+
+
+def charterhouse_arms(batch, b, ground, height=None):
+    """The Charterhouse Arms (Deanery Rd / Chalk Rd, 419752052): warm red brick, crisp white quoins & arched window surrounds, hipped slate roof, crimson fascia and low Bargate-stone terrace wall."""
+    poly, pts = _ccw_pts(b)
+    _, z_hi = _edge_ground(height, pts[0], pts[1], ground)
+    base = max(ground, z_hi - .18)
+    # Main front along e0 (pts[0] -> pts[1], L=19.66 m, out=-109.5 deg SSW facing Deanery Road).
+    d0 = pts[1] - pts[0]
+    ax = d0 / np.linalg.norm(d0)
+    back = np.array([-ax[1], ax[0]])
+    eaves_h, rise = 6.05, 2.55
+
+    # Split footprint conceptually: main 2-storey corner pub (left 13.4 m) + single-storey east wing (right 6.2 m) matching photo!
+    main_poly = Polygon([pts[0], pts[0] + ax * 13.4, pts[0] + ax * 13.4 + back * 10.6, pts[6], pts[7], pts[8]])
+    _broad_roof(batch, main_poly, base + eaves_h, rise, "slate", SLATE_DARK, depth=4.0, overhang=.22)
+    # Single-storey east extension roof along right 6.2 m of e0.
+    _rect_gable_building(batch, pts[0], ax, back, base, 13.2, 19.66, 0.0, 5.2,
+                         3.25, 4.95, "brick_red", RED_BRICK, "slate", SLATE_DARK, ridge_along="s", gable_coping=None, hip=True)
+    # Tall red-brick chimney stack on the main pub roof.
+    c_main = np.array(main_poly.centroid.coords[0])
+    _chimney(batch, c_main - ax * 4.5 + back * 2.5, ax, base + eaves_h + rise, "brick_red", RED_BRICK, w=1.08, d=.58, h=1.85, pots=2)
+
+    for i, p in enumerate(pts):
+        q = pts[(i + 1) % len(pts)]
+        w = float(np.linalg.norm(q - p))
+        if w < .2:
+            continue
+        f = Frame(batch, p, q - p, base)
+        if i == 0:
+            # Deanery Road front (19.66 m): left 13.4 m = 2-storey red brick with white quoins & crimson "THE CHARTERHOUSE" fascia!
+            mw = 13.4
+            f.rect("brick_red", 0.0, mw, -1.2, eaves_h, 0.0, RED_BRICK)
+            # Alternating crisp white corner quoins on left & right of main 2-storey block!
+            for vq in np.arange(.1, eaves_h - .2, .48):
+                ql = .36 if int(vq / .48) % 2 == 0 else .22
+                f.box("plain", 0.0, ql, vq, min(vq + .38, eaves_h), 0.0, .05, WHITE, "frtb")
+                f.box("plain", mw - ql, mw, vq, min(vq + .38, eaves_h), 0.0, .05, WHITE, "fltb")
+            _eaves_trim(f, mw, eaves_h, CHARCOAL)
+            # Signature bold crimson fascia signboard ("THE CHARTERHOUSE" in gold lettering!).
+            f.box("paint", .15, mw - .15, 2.75, 3.35, 0.0, .10, CHARTERHOUSE_CRIMSON, "flrtb")
+            _draw_sign(f, "landmark:charterhouse_arms", mw * .5, 3.05, .122, 8.8, .38, GOLD)
+            # 3 bays of tall dark-framed windows inside bold white quoined cambered surrounds (exact photo match!).
+            for bi in range(3):
+                cu = 1.9 + bi * 4.2
+                _quoin_window(f, cu - .72, cu + .72, .88, 2.52, CHARCOAL, WHITE, (2, 2), extra=0.0)
+                _quoin_window(f, cu - .68, cu + .68, 3.85, 5.38, CHARCOAL, WHITE, (2, 2), extra=.15)
+            # Right single-storey extension window & white door.
+            _sash(f, 14.5, 16.3, 1.05, 2.38, WHITE, WHITE, None, (3, 2), extra=.1)
+            _sash(f, 17.2, 18.8, 1.05, 2.38, CHARCOAL, WHITE, None, (2, 2), extra=.1)
+            # Low Bargate-stone front terrace wall (kept tight at w=0.85 inside the forecourt clear of road!).
+            f.box("stone", .2, mw - .2, -.6, .78, .65, 1.05, BARGATE_WARM, "flrt")
+        elif i == 8:
+            # Splayed SW corner facing Chalk Road (3.39 m): white corner pilasters, vertical crimson sign panel & dark pub entrance!
+            f.rect("brick_red", 0.0, w, -1.2, eaves_h, 0.0, RED_BRICK)
+            f.box("plain", 0.0, .34, 0.0, eaves_h, 0.0, .055, WHITE, "fr")
+            f.box("plain", w - .34, w, 0.0, eaves_h, 0.0, .055, WHITE, "fl")
+            _eaves_trim(f, w, eaves_h, CHARCOAL)
+            f.box("paint", .34, w - .34, 2.75, 3.35, 0.0, .10, CHARTERHOUSE_CRIMSON, "flrtb")
+            f.box("paint", .55, w - .55, 3.65, 5.45, 0.0, .09, CHARTERHOUSE_CRIMSON, "flrtb")
+            _draw_sign(f, "landmark:charterhouse_arms", w * .5, 4.55, .112, w - 1.3, .28, GOLD)
+            f.box("paint", .65, w - .65, 0.0, 2.48, 0.0, .06, CHARCOAL, "flrt")
+            f.rect("wood", .82, w - .82, .05, 2.35, .07, DARK_TIMBER)
+        elif i == 7:
+            # Chalk Road flank (9.76 m): 3 bays of white-quoined windows + wrapping crimson fascia!
+            f.rect("brick_red", 0.0, w, -1.2, eaves_h, 0.0, RED_BRICK)
+            _eaves_trim(f, w, eaves_h, CHARCOAL)
+            f.box("paint", 0.0, w, 2.75, 3.35, 0.0, .10, CHARTERHOUSE_CRIMSON, "flrtb")
+            for bi in range(3):
+                cu = w * (bi + .5) / 3.0
+                _quoin_window(f, cu - .56, cu + .56, 3.85, 5.32, CHARCOAL, WHITE, (2, 2), extra=.2)
+                if bi == 1:
+                    f.box("paint", cu - .72, cu + .72, 0.0, 2.48, 0.0, .08, CHARCOAL, "flrt")
+                    f.rect("wood", cu - .55, cu + .55, .05, 2.34, .09, DARK_TIMBER)
+                else:
+                    _quoin_window(f, cu - .56, cu + .56, .88, 2.48, CHARCOAL, WHITE, (2, 2), extra=0.0)
+        elif i in (3, 6):
+            f.rect("brick_red", 0.0, w, -1.2, eaves_h, 0.0, RED_BRICK)
+            _eaves_trim(f, w, eaves_h, CHARCOAL)
+
+
+def the_star_pub(batch, b, ground, height=None):
+    """The Star (17 Church St, 403694872): crisp white-painted 2-storey cottage pub, steep dark brown clay-tile roof, flower boxes under 3 upper casements, dark-framed pub front and gold-star hanging sign."""
+    poly, pts = _ccw_pts(b)
+    _, z_hi = _edge_ground(height, pts[0], pts[1], ground)
+    base = max(ground, z_hi - .12)
+    # Church Street front: e0 (pts[0]->pts[1], L=9.10 m, out=+0.8 deg East).
+    d = pts[1] - pts[0]
+    axis = d / np.linalg.norm(d)
+    eaves_h, rise = 5.35, 3.65
+    _broad_roof(batch, poly, base + eaves_h, rise, "tiles", TILE_BROWN, depth=3.6, overhang=.24)
+    c = np.array(poly.centroid.coords[0])
+    _chimney(batch, c + np.array([3.5, .5]), axis, base + eaves_h + rise, "brick_old", RED_BRICK, w=1.02, d=.56, h=1.65, pots=2)
+
+    for i, p in enumerate(pts):
+        q = pts[(i + 1) % len(pts)]
+        w = float(np.linalg.norm(q - p))
+        if w < .2:
+            continue
+        f = Frame(batch, p, q - p, base)
+        f.rect("render", 0.0, w, -1.0, eaves_h, 0.0, (.97, .97, .95))
+        _eaves_trim(f, w, eaves_h, BLACK)
+
+        if i == 0:
+            # Church Street front (9.10 m, exact match to Geograph 1380429!):
+            f.box("paint", 0.0, w, -1.0, .38, 0.0, .035, CHARCOAL, "ft")
+            # 3 white multi-pane 1st-floor casement windows with dark flower boxes & flowering greenery!
+            for bi in range(3):
+                cu = w * (bi + .5) / 3.0
+                _sash(f, cu - .66, cu + .66, 3.60, 4.86, WHITE, WHITE, None, (3, 2), extra=.15)
+                f.box("wood", cu - .72, cu + .72, 3.26, 3.55, 0.0, .24, DARK_TIMBER, "flrtb")
+                f.box("hedge", cu - .68, cu + .68, 3.52, 3.68, .02, .26, (.18, .34, .14), "flrt")
+                f.box("paint", cu - .58, cu + .58, 3.60, 3.74, .05, .25, (.74, .16, .34), "flrt")
+            # High-contrast dark charcoal signboard with crisp gold "THE STAR" lettering!
+            f.box("paint", w * .5 - 1.65, w * .5 + 1.65, 2.72, 3.16, 0.0, .06, CHARCOAL, "flrtb")
+            _draw_sign(f, "landmark:the_star", w * .5, 2.94, .082, 2.9, .30, GOLD)
+            # Ground floor: left dark-framed pub bay & recessed porch door + right 3-light pub window & right door!
+            f.box("paint", .35, 3.45, 2.38, 2.62, 0.0, .22, CHARCOAL, "flrtb")
+            _sash(f, .50, 2.10, .75, 2.32, WHITE, CHARCOAL, None, (3, 2), extra=0.0)
+            f.box("paint", 2.25, 3.35, 0.0, 2.38, 0.0, .06, CHARCOAL, "flrt")
+            f.rect("wood", 2.40, 3.20, .04, 2.25, .07, DARK_TIMBER)
+            _sash(f, 4.35, 6.25, .75, 2.32, WHITE, CHARCOAL, CHARCOAL, (3, 2), extra=0.0)
+            f.box("wood", 4.35, 6.25, .45, .72, 0.0, .22, DARK_TIMBER, "flrtb")
+            f.box("paint", 7.35, 8.55, 0.0, 2.38, 0.0, .06, CHARCOAL, "flrt")
+            f.rect("wood", 7.50, 8.40, .04, 2.25, .07, DARK_TIMBER)
+            # Iconic hanging gold-star pub sign on wrought-iron bracket at top left!
+            _hanging_pub_sign(f, 1.45, 4.65, .76, .92, FOREST_GREEN, GOLD, "landmark:the_star", GOLD)
+        elif w >= 8.0 and i in (2, 8):
+            for bi in range(min(3, int(w / 4.5))):
+                cu = w * (bi + .5) / min(3, int(w / 4.5))
+                _sash(f, cu - .58, cu + .58, 3.65, 4.88, WHITE, WHITE, None, (2, 2), extra=.3)
+
+
+def rose_and_crown_pub(batch, b, ground, height=None):
+    """The Rose & Crown (4 Mill Lane, 403382370): crisp white-painted pub, deep navy plinth & window frames, projecting right bay window & black hood, arched wall plaque and hanging Rose & Crown sign."""
+    poly, pts = _ccw_pts(b)
+    _, z_hi = _edge_ground(height, pts[13], pts[0], ground)
+    base = max(ground, z_hi - .12)
+    # Mill Lane front: e13 (pts[13]->pts[0], L=10.97 m, out=-100.0 deg S).
+    d = pts[0] - pts[13]
+    axis = d / np.linalg.norm(d)
+    eaves_h, rise = 5.55, 2.75
+    _broad_roof(batch, poly, base + eaves_h, rise, "slate", SLATE_DARK, depth=3.6, overhang=.22)
+    c = np.array(poly.centroid.coords[0])
+    _chimney(batch, c + axis * 3.2, axis, base + eaves_h + rise, "brick_old", RED_BRICK, w=.96, d=.52, h=1.55, pots=2)
+
+    for i, p in enumerate(pts):
+        q = pts[(i + 1) % len(pts)]
+        w = float(np.linalg.norm(q - p))
+        if w < .2:
+            continue
+        f = Frame(batch, p, q - p, base)
+        f.rect("render", 0.0, w, -1.0, eaves_h, 0.0, (.97, .97, .95))
+        f.box("paint", 0.0, w, -1.0, .52, 0.0, .04, NAVY, "ft")
+        _eaves_trim(f, w, eaves_h, BLACK)
+
+        if i == 13:
+            # Mill Lane main facade (10.97 m, exact match to September 2015 photo!):
+            # Right projecting pub bay window + recessed pub door under bold black flat hood (u = 6.2..10.4)!
+            f.box("paint", 6.15, 10.45, 2.55, 2.90, 0.0, .58, BLACK, "flrtb")
+            # Recessed door (u = 6.3..7.4) + projecting ground-floor navy-framed bay window (u = 7.5..10.3)!
+            f.box("paint", 6.35, 7.45, 0.0, 2.52, 0.0, .06, NAVY, "flrt")
+            f.rect("wood", 6.50, 7.30, .04, 2.38, .07, DARK_TIMBER)
+            f.box("render", 7.55, 10.25, -.6, .82, 0.0, .48, (.97, .97, .95), "flr")
+            f.box("paint", 7.52, 10.28, -.6, .48, 0.0, .50, NAVY, "flrt")
+            f.box("paint", 7.52, 10.28, .80, 2.55, 0.0, .48, NAVY, "flr")
+            f.rect("inside", 7.68, 10.12, .90, 2.44, .49, (.09, .09, .10))
+            f.rect("shopglass", 7.68, 10.12, .90, 2.44, .515)
+            for mu in (8.45, 9.35):
+                f.box("paint", mu - .04, mu + .04, .85, 2.52, .48, .54, NAVY, "flr")
+            # Projecting white 1st-floor canted bay window directly above (u = 7.4..10.1, v = 3.25..5.15)!
+            f.box("render", 7.45, 10.15, 3.20, 5.20, 0.0, .42, (.97, .97, .95), "flrb")
+            _sash(f.shifted(0.0, 0.0, .42), 7.62, 9.98, 3.45, 4.98, NAVY, NAVY, NAVY, (3, 2), extra=.15)
+            # Left bays: 2 navy-framed ground sashes + 2 upper sashes + arched black Rose & Crown wall plaque!
+            for cu in (1.45, 4.35):
+                _sash(f, cu - .52, cu + .52, .98, 2.28, NAVY, NAVY, None, (2, 2), extra=0.0)
+                _sash(f, cu - .52, cu + .52, 3.55, 4.92, NAVY, NAVY, None, (2, 2), extra=.15)
+            # Arched black & red Rose & Crown wall plaque between upper left windows + "THE ROSE & CROWN" sign!
+            f.box("paint", 2.42, 3.38, 3.45, 4.78, 0.0, .06, BLACK, "flrtb")
+            f.rect("paint", 2.66, 3.14, 3.85, 4.42, .072, (.55, .04, .05))
+            f.box("plain", 1.85, 4.05, 2.75, 3.12, 0.0, .05, CREAM, "flrtb")
+            _draw_sign(f, "landmark:rose_crown", 2.95, 2.94, .072, 2.0, .24, CHARCOAL)
+            # Hanging Rose & Crown pub sign on black iron bracket at top right!
+            _hanging_pub_sign(f, 10.2, 4.45, .82, .96, BLACK, (.55, .04, .05), "landmark:rose_crown", GOLD)
+        elif i in (0, 12) and w >= 6.0:
+            for cu in (w * .33, w * .67):
+                _sash(f, cu - .50, cu + .50, 3.55, 4.85, NAVY, NAVY, None, (2, 2), extra=.2)
+
+
+def inn_on_the_lake(batch, b, ground, height=None):
+    """Inn on the Lake (Ockford Rd, 401690802): white Regency hipped-slate main hotel facing Ockford Road (Geograph 1459694) with red-brick & tile-dormered garden wings (Geograph 2050455)."""
+    poly, pts = _ccw_pts(b)
+    _, z_hi = _edge_ground(height, pts[0], pts[2], ground)
+    base = max(ground, z_hi - .35)
+    # Main Ockford Road frontage axis: e0/e2 (out=139.7 deg NW).
+    d = pts[1] - pts[0]
+    axis = d / np.linalg.norm(d)
+    eaves_h, rise = 5.75, 3.45
+    _broad_roof(batch, poly, base + eaves_h, rise, "slate", SLATE_DARK, depth=4.4, overhang=.24)
+    # Tall white-rendered Regency chimney on the road-facing front wing + red-brick rear chimney.
+    c = np.array(poly.centroid.coords[0])
+    _chimney(batch, pts[0] + axis * 6.0 - np.array([-axis[1], axis[0]]) * 4.5, axis, base + eaves_h + rise, "render", (.95, .95, .92), w=1.15, d=.58, h=1.85, pots=2)
+    _chimney(batch, c - axis * 6.0, axis, base + eaves_h + rise, "brick_red", RED_BRICK, w=1.08, d=.56, h=1.65, pots=2)
+
+    for i, p in enumerate(pts):
+        q = pts[(i + 1) % len(pts)]
+        w = float(np.linalg.norm(q - p))
+        if w < .2:
+            continue
+        f = Frame(batch, p, q - p, base)
+        if i in (0, 2, 11):
+            # Road-facing Regency white-rendered hotel wing (Geograph 1459694!).
+            f.rect("render", 0.0, w, -1.8, eaves_h, 0.0, (.96, .95, .91))
+            _eaves_trim(f, w, eaves_h, WHITE)
+            if i == 0:
+                # Two flanking upper sashes clear of the central framed "Inn on the Lake" signboard + projecting Regency bay below!
+                for cu in (w * .20, w * .80):
+                    _sash(f, cu - .64, cu + .64, 3.55, 5.10, WHITE, WHITE, None, (3, 3), extra=.15)
+                for bi, cu in enumerate((w * .20, w * .52, w * .82)):
+                    if bi == 1:
+                        f.box("render", cu - 1.35, cu + 1.35, -1.0, 2.68, 0.0, .65, (.96, .95, .91), "flr")
+                        f.quad("slate", [(cu - 1.48, 2.65, .75), (cu + 1.48, 2.65, .75), (cu + 1.35, 3.18, 0.0), (cu - 1.35, 3.18, 0.0)], SLATE_DARK)
+                        _sash(f.shifted(0.0, 0.0, .65), cu - 1.15, cu + 1.15, .62, 2.48, WHITE, WHITE, None, (4, 3), extra=0.0)
+                    else:
+                        _sash(f, cu - .68, cu + .68, .72, 2.48, WHITE, WHITE, None, (3, 3), extra=.05)
+                # Framed "Inn on the Lake" white/grey signboard cleanly centred between upper windows (Geograph 1459694!).
+                f.box("plain", w * .5 - 1.45, w * .5 + 1.45, 3.55, 4.95, 0.0, .08, (.94, .93, .88), "flrtb")
+                f.box("plain", w * .5 - 1.52, w * .5 + 1.52, 4.95, 5.03, 0.0, .10, CHARCOAL, "ftb")
+                _draw_sign(f, "landmark:inn_lake", w * .5, 4.25, .102, 2.6, .82, CHARCOAL)
+            else:
+                n_b = max(2, min(5, round(w / 4.4)))
+                for bi in range(n_b):
+                    cu = w * (bi + .5) / n_b
+                    _sash(f, cu - .64, cu + .64, 3.55, 5.10, WHITE, WHITE, None, (3, 3), extra=.15)
+                    _sash(f, cu - .68, cu + .68, .72, 2.48, WHITE, WHITE, None, (3, 3), extra=.05)
+        else:
+            # Garden-facing cream-render ground floor + warm red-brick upper floor (Geograph 2050455!).
+            f.rect("render", 0.0, w, -1.8, 3.15, 0.0, CREAM)
+            f.rect("brick_red", 0.0, w, 3.15, eaves_h, 0.0, RED_BRICK)
+            _eaves_trim(f, w, eaves_h, WHITE)
+            if w >= 8.0:
+                n_b = max(2, min(4, round(w / 4.8)))
+                for bi in range(n_b):
+                    cu = w * (bi + .5) / n_b
+                    _sash(f, cu - .65, cu + .65, 3.65, 5.35, CHARCOAL, ASHLAR, None, (2, 3), extra=.2)
+                    _sash(f, cu - .72, cu + .72, .65, 2.48, WHITE, CREAM, CREAM, (3, 2), arched=True, extra=0.0)
+
+
+def three_lions_pub(batch, b, ground, height=None):
+    """The Three Lions (55 Meadrow, 1034175625): whitewashed 2-storey Surrey cottage pub, black plinth, warm red clay-tile gables, weatherboarded front gable, gold lettering and Shepherd Neame signpost."""
+    poly, pts = _ccw_pts(b)
+    _, z_hi = _edge_ground(height, pts[0], pts[6], ground)
+    base = max(ground, z_hi - .18)
+    # Main Meadrow frontage: e1/e5 (out=-53 deg SE) and e0 (out=-143 deg SW).
+    d = pts[6] - pts[5]
+    axis = d / np.linalg.norm(d)
+    eaves_h, rise = 4.65, 2.85
+    _broad_roof(batch, poly, base + eaves_h, rise, "tiles", CLOISTER_TILE, depth=3.0, overhang=.24)
+    c = np.array(poly.centroid.coords[0])
+    _chimney(batch, c, axis, base + eaves_h + rise, "brick_red", RED_BRICK, w=1.05, d=.56, h=1.75, pots=2)
+
+    for i, p in enumerate(pts):
+        q = pts[(i + 1) % len(pts)]
+        w = float(np.linalg.norm(q - p))
+        if w < .2:
+            continue
+        f = Frame(batch, p, q - p, base)
+        f.rect("render", 0.0, w, -1.0, eaves_h, 0.0, (.97, .97, .95))
+        f.box("paint", 0.0, w, -1.0, .42, 0.0, .035, BLACK, "ft")
+        _eaves_trim(f, w, eaves_h, BLACK)
+
+        if i == 1:
+            # Projecting SW street-facing wing with dark timber-weatherboarded front gable (Geograph 1457559!).
+            f.polygon("wood", [(0.0, eaves_h - .05), (w, eaves_h - .05), (w * .5, eaves_h + 2.55)], .04, (.18, .13, .10))
+            for sgn in (-1, 1):
+                ux = w * .5 + sgn * (w * .5 + .18)
+                _outward_tri(batch, "tiles", [f.at(ux, eaves_h - .12, .16), f.at(w * .5, eaves_h + 2.65, .16), f.at(w * .5, eaves_h + 2.65, -3.4)], f.u * sgn + f.v, CLOISTER_TILE)
+            _sash(f, w * .5 - .85, w * .5 + .85, .75, 2.25, CHARCOAL, BLACK, None, (3, 2), extra=0.0)
+            _sash(f, w * .5 - .72, w * .5 + .72, 3.10, 4.25, CHARCOAL, WHITE, None, (2, 2), extra=.15)
+        elif i == 5:
+            # Main Meadrow front (10.37 m, exact match to Geograph 1457559!): whitewashed cottage gable + bold signboard!
+            gu0, gu1 = 1.2, 6.4
+            gm = (gu0 + gu1) * .5
+            f.polygon("render", [(gu0, eaves_h - .05), (gu1, eaves_h - .05), (gm, eaves_h + 2.55)], .04, (.97, .97, .95))
+            for sgn in (-1, 1):
+                ux = gm + sgn * ((gu1 - gu0) * .5 + .18)
+                _outward_tri(batch, "tiles", [f.at(ux, eaves_h - .12, .16), f.at(gm, eaves_h + 2.65, .16), f.at(gm, eaves_h + 2.65, -3.4)], f.u * sgn + f.v, CLOISTER_TILE)
+            _sash(f, 1.4, 3.2, .75, 2.25, CHARCOAL, BLACK, None, (3, 2), extra=0.0)
+            _sash(f, 6.2, 8.2, .75, 2.25, CHARCOAL, BLACK, None, (3, 2), extra=0.0)
+            _sash(f, 1.6, 3.0, 3.25, 4.35, CHARCOAL, WHITE, None, (2, 2), extra=.15)
+            _sash(f, 6.5, 7.9, 3.25, 4.35, CHARCOAL, WHITE, None, (2, 2), extra=.15)
+            # Crisp dark-burgundy/gold signboard + hanging red Shepherd Neame pub sign!
+            f.box("paint", w * .48 - 1.65, w * .48 + 1.65, 2.62, 3.22, 0.0, .06, BURGUNDY, "flrtb")
+            _draw_sign(f, "landmark:three_lions", w * .48, 2.92, .082, 3.0, .44, GOLD)
+            _hanging_pub_sign(f, w * .12, 4.15, .78, 1.05, BURGUNDY, WHITE, "landmark:three_lions", WHITE)
+            # Black chalk pub menu board on right wall (photo detail!).
+            f.box("paint", 8.55, 9.95, 1.15, 2.25, 0.0, .05, BLACK, "flrtb")
+        elif i == 0:
+            # SW front gable / pub forecourt wing (14.84 m).
+            for bi in range(3):
+                cu = w * (bi + .5) / 3.0
+                _sash(f, cu - .62, cu + .62, .75, 2.25, CHARCOAL, BLACK, None, (3, 2), extra=0.0)
+                _sash(f, cu - .56, cu + .56, 3.15, 4.25, CHARCOAL, WHITE, None, (2, 2), extra=.2)
+            f.box("paint", w * .5 - 1.65, w * .5 + 1.65, 2.48, 3.06, 0.0, .06, BURGUNDY, "flrtb")
+            _draw_sign(f, "landmark:three_lions", w * .5, 2.77, .082, 3.0, .44, GOLD)
+
+
+# ---------------------------------------------------------------------------
+# 6. Catteshall Mill, Farncombe Boat House, Godalming Wharf, Town Bridge & Catteshall Lock
+# ---------------------------------------------------------------------------
+
+def catteshall_mill_tower(batch, b, ground, height=None):
+    """Catteshall Mill 3-storey Victorian red-brick tower (403943772): dentil brick frieze, stone-coped parapet, rooftop glazed lantern, arched industrial windows and 3-storey stair window (Geograph 5535835 & 1377185)."""
+    poly, pts = _ccw_pts(b)
+    base = ground - .10
+    wall_h = 10.65
+    # Flat roof behind stone-coped brick parapet + white glazed rooftop clerestory lantern!
+    c = np.array(poly.centroid.coords[0])
+    t = earcut.triangulate_float64(pts, np.array([len(pts)], "u4")).reshape(-1, 3)
+    v = np.column_stack([pts, np.full(len(pts), base + wall_h - .35)])
+    face = np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]])
+    t[face[:, 2] < 0] = t[face[:, 2] < 0][:, [0, 2, 1]]
+    batch.add("lead", v, [[0.0, 0.0, 1.0]] * len(pts), pts, t, (.34, .35, .37))
+    # Glazed rooftop lantern (4.8 m x 2.6 m x 1.55 m tall).
+    ax_l = (pts[1] - pts[0]) / np.linalg.norm(pts[1] - pts[0])
+    perp_l = np.array([-ax_l[1], ax_l[0]])
+    _rect_gable_building(batch, c - ax_l * 2.4 - perp_l * 1.3, ax_l, perp_l, base + wall_h - .35,
+                         0.0, 4.8, 0.0, 2.6, 1.15, 1.75, "glass", (.85, .90, .94), "glass", (.85, .90, .94),
+                         ridge_along="s", gable_coping=None, hip=False)
+
+    for i, p in enumerate(pts):
+        q = pts[(i + 1) % len(pts)]
+        w = float(np.linalg.norm(q - p))
+        if w < .2:
+            continue
+        f = Frame(batch, p, q - p, base)
+        f.rect("brick_red", 0.0, w, -1.0, wall_h, 0.0, RED_BRICK)
+        # Signature corbelled sawtooth/dentil brick frieze + pale stone parapet coping!
+        f.box("brick_red", -.06, w + .06, wall_h - 1.35, wall_h - 1.05, 0.0, .14, (.88, .66, .54), "flrtb")
+        for du in np.arange(.25, w - .2, .45):
+            f.box("brick_red", du - .10, du + .10, wall_h - 1.55, wall_h - 1.35, 0.0, .16, (.86, .64, .52), "flrb")
+        f.box("ashlar", -.08, w + .08, wall_h - .12, wall_h + .14, -.12, .16, ASHLAR_TRIM, "flrtb")
+
+        if i in (0, 2):
+            # Wide 11.3 m faces (facing Catteshall Road & river): 4 bays x 3 floors of wide arched white industrial multi-pane windows (Geograph 1377185)!
+            for bi in range(4):
+                cu = w * (bi + .5) / 4.0
+                for lv0, lv1 in ((.85, 2.85), (3.95, 5.95), (7.05, 8.95)):
+                    _sash(f, cu - .92, cu + .92, lv0, lv1, WHITE, RED_BRICK, RED_BRICK, (4, 3), arched=True, extra=.15)
+        else:
+            # Narrow 9.8 m end walls: GIANT 3-STOREY TALL ARCHED INDUSTRIAL STAIRCASE WINDOW (Geograph 5535835 right side)!
+            _sash(f, w * .5 - 1.45, w * .5 + 1.45, .95, 9.15, WHITE, RED_BRICK, RED_BRICK, (4, 9), arched=True, extra=.10)
+
+
+def catteshall_mill_range(batch, b, ground, height=None):
+    """Catteshall Mill single-storey red-brick range (403943774): dark-slate roof, road-facing brick gable and broad buff-brick arches over white doors & windows (Geograph 5535835)."""
+    poly, pts = _ccw_pts(b)
+    _, z_hi = _edge_ground(height, pts[0], pts[2], ground)
+    base = max(ground, z_hi - .18)
+    d = pts[1] - pts[0]
+    axis = d / np.linalg.norm(d)
+    eaves_h, rise = 3.45, 2.85
+    _broad_roof(batch, poly, base + eaves_h, rise, "slate", SLATE_DARK, depth=4.2, overhang=.22)
+    buff_arch = (.94, .85, .64)
+
+    for i, p in enumerate(pts):
+        q = pts[(i + 1) % len(pts)]
+        w = float(np.linalg.norm(q - p))
+        if w < .2:
+            continue
+        f = Frame(batch, p, q - p, base)
+        f.rect("brick_red", 0.0, w, -1.0, eaves_h, 0.0, RED_BRICK)
+        _eaves_trim(f, w, eaves_h, CHARCOAL)
+        if i == 3:
+            # Catteshall Road front (13.76 m, exact match to Geograph 5535835!): brick parapet gable + broad yellow-buff-brick arches!
+            f.polygon("brick_red", [(0.0, eaves_h - .05), (7.2, eaves_h - .05), (3.6, eaves_h + 2.45)], .04, RED_BRICK)
+            for a0, a1 in (((-.08, eaves_h - .05), (3.6, eaves_h + 2.52)), ((3.6, eaves_h + 2.52), (7.28, eaves_h - .05))):
+                f.quad("ashlar", [(a0[0], a0[1], .08), (a1[0], a1[1], .08), (a1[0], a1[1] + .16, .08), (a0[0], a0[1] + .16, .08)], ASHLAR_TRIM)
+            f.box("paint", 1.15, 2.55, 0.0, 2.35, 0.0, .06, WHITE, "flrt")
+            _sash(f, 4.1, 5.9, .95, 2.45, WHITE, buff_arch, buff_arch, (3, 3), arched=True, extra=.10)
+            for cu in (8.6, 11.4):
+                _sash(f, cu - .78, cu + .78, 1.05, 2.40, WHITE, buff_arch, buff_arch, (3, 2), arched=True, extra=.10)
+        elif i == 4:
+            for cu in (w * .32, w * .68):
+                _sash(f, cu - .72, cu + .72, 1.05, 2.35, WHITE, buff_arch, buff_arch, (3, 2), arched=True, extra=.10)
+        elif w >= 10.0:
+            for bi in range(3):
+                cu = w * (bi + .5) / 3.0
+                _sash(f, cu - .75, cu + .75, 1.05, 2.35, WHITE, buff_arch, buff_arch, (3, 2), arched=True, extra=.15)
+
+
+def _narrowboat(batch, centre_xy, ax, water_z, hull_col, cabin_col, roof_col=(.38, .12, .10), length=12.5, beam=2.05):
+    """Compact traditional painted English canal narrowboat (~60 tris) moored on the Wey Navigation."""
+    f = Frame(batch, np.asarray(centre_xy, float) - ax * (length * .5), ax, water_z)
+    hb = beam * .5
+    # Black/dark hull with pointed bow & stern decks.
+    _solid_box(f, "paint", 1.8, length - 1.8, -.15, .52, -hb, hb, hull_col)
+    # Tapered bow & stern triangles.
+    for x_base, x_tip in ((length - 1.8, length), (1.8, 0.0)):
+        _outward_tri(batch, "paint", [f.at(x_base, .52, -hb), f.at(x_base, .52, hb), f.at(x_tip, .62, 0.0)], (0, 0, 1), hull_col)
+        for sgn in (-1, 1):
+            _outward_quad(batch, "paint", [f.at(x_base, -.15, sgn * hb), f.at(x_tip, -.05, 0.0), f.at(x_tip, .62, 0.0), f.at(x_base, .52, sgn * hb)],
+                          f.w * sgn, hull_col)
+    # Painted cabin superstructure + red/green cabin roof + white-trimmed brass portholes/windows!
+    c0, c1 = 2.6, length - 2.9
+    _solid_box(f, "paint", c0, c1, .52, 1.55, -(hb - .14), hb - .14, cabin_col)
+    _solid_box(f, "paint", c0 - .05, c1 + .05, 1.55, 1.68, -(hb - .22), hb - .22, roof_col)
+    for wu in np.linspace(c0 + 1.0, c1 - 1.0, 4):
+        for sgn in (-1, 1):
+            if sgn < 0:
+                sf = f.shifted(length, 0.0, sgn * (hb - .12))
+                sf.u, sf.w = -f.u, -f.w
+                u_m = length - wu
+            else:
+                sf = f.shifted(0.0, 0.0, sgn * (hb - .12))
+                u_m = wu
+            sf.rect("glass", u_m - .36, u_m + .36, .88, 1.32, .02, DARK_GLASS, [(0, 0), (1, 0), (1, 1), (0, 1)], 0.0)
+
+
+def farncombe_boathouse(batch, b, ground, height=None):
+    """Farncombe Boat House (Catteshall Rd, 258076739): white timber-clad canal-side boathouse, dark workshop with lifebuoy rings, timber mooring deck and moored traditional narrowboats (Geograph 7272640)."""
+    poly, pts = _ccw_pts(b)
+    base = ground
+    # Long canal-side axis along e9/e10 (NE->SW, ~39 m, out=130 deg NW toward the navigation channel!).
+    d = pts[10] - pts[9]
+    axis = d / np.linalg.norm(d)
+    eaves_h, rise = 3.25, 1.25
+    _poly_roof_ridge(batch, poly, base + eaves_h, rise, axis, "lead", (.28, .30, .33), hip=False)
+
+    for i, p in enumerate(pts):
+        q = pts[(i + 1) % len(pts)]
+        w = float(np.linalg.norm(q - p))
+        if w < .2:
+            continue
+        f = Frame(batch, p, q - p, base)
+        # Concrete canal-bank plinth + crisp white timber-clad boathouse walls + black eaves fascia (Geograph 7272640!).
+        f.rect("concrete", 0.0, w, -1.2, .75, 0.0, (.68, .66, .62))
+        wall_col = (.96, .96, .94) if i in (7, 9, 10) else (.26, .18, .13)
+        wall_mat = "render" if i in (7, 9, 10) else "wood"
+        f.rect(wall_mat, 0.0, w, .75, eaves_h, 0.0, wall_col)
+        _eaves_trim(f, w, eaves_h, BLACK)
+        if i in (7, 9, 10) and w >= 12.0:
+            n_w = max(3, int(w / 4.2))
+            for wi in range(n_w):
+                cu = w * (wi + .5) / n_w
+                _sash(f, cu - .56, cu + .56, 1.45, 2.55, WHITE, WHITE, None, (2, 2), extra=.1)
+            if i == 10:
+                f.box("paint", w * .5 - 2.2, w * .5 + 2.2, 2.65, 3.22, 0.0, .08, NAVY, "flrtb")
+                _draw_sign(f, "landmark:farncombe_boats", w * .5, 2.94, .102, 4.0, .48, WHITE)
+        elif i == 1:
+            # Dark timber boat-yard end facing Catteshall Road with two orange-and-white lifebuoy rings (Geograph 7272640!).
+            ang = np.linspace(0, 2 * np.pi, 11)[:-1]
+            for lu in (w * .36, w * .64):
+                f.polygon("paint", [(lu + .34 * np.cos(t), 2.15 + .34 * np.sin(t)) for t in ang], .04, (.85, .28, .08))
+                f.polygon("plain", [(lu + .18 * np.cos(t), 2.15 + .18 * np.sin(t)) for t in ang], .06, (.26, .18, .13))
+
+    # Three moored painted narrowboats ("Viking", "Saxon", "Roman") alongside the boathouse on the Wey Navigation!
+    out_water = np.array([axis[1], -axis[0]])  # Points SE/NW? Check: e9/e10 has out ~130 deg NW!
+    # pts[10]->pts[0] goes SW, so (-axis[1], axis[0]) is SE; (axis[1], -axis[0]) is NW (into the navigation water!).
+    boat_ax = -axis
+    water_z = base - .65
+    for k, (off_s, off_w, hcol, ccol, rcol) in enumerate((
+        (6.0, 3.2, NAVY, NAVY, (.42, .14, .10)),
+        (19.5, 3.3, FOREST_GREEN, FOREST_GREEN, (.38, .12, .10)),
+        (32.5, 3.2, BLACK, BURGUNDY, (.28, .22, .18)),
+    )):
+        bxy = pts[9] + axis * off_s + out_water * off_w
+        wz = float(height.water(np.array([bxy]))[0]) if height is not None and hasattr(height, "water") else water_z
+        _narrowboat(batch, bxy, boat_ax, wz, hcol, ccol, rcol, length=11.5, beam=2.0)
+
+
+def godalming_wharf_building(batch, b, ground, height=None):
+    """Godalming Wharf historic warehouse (952336130): dark weatherboarded timber & red-brick wharf building with steep hipped dark clay-tile roof and moored narrowboats (Geograph 629169)."""
+    poly, pts = _ccw_pts(b)
+    base = ground
+    d = pts[2] - pts[1]
+    axis = d / np.linalg.norm(d)
+    eaves_h, rise = 3.45, 3.25
+    _broad_roof(batch, poly, base + eaves_h, rise, "tiles", TILE_BROWN, depth=3.4, overhang=.24)
+    for i, p in enumerate(pts):
+        q = pts[(i + 1) % len(pts)]
+        w = float(np.linalg.norm(q - p))
+        if w < .2:
+            continue
+        f = Frame(batch, p, q - p, base)
+        f.rect("brick_old", 0.0, w, -.8, 1.35, 0.0, (.78, .56, .46))
+        f.rect("wood", 0.0, w, 1.35, eaves_h, 0.0, (.14, .09, .06))
+        _eaves_trim(f, w, eaves_h, DARK_TIMBER)
+        if w >= 12.0:
+            # Wide timber wharf loading doors + warehouse windows.
+            for du in (w * .32, w * .68):
+                f.box("wood", du - 1.15, du + 1.15, 0.0, 2.55, 0.0, .06, (.11, .07, .05), "flrt")
+            _sash(f, w * .5 - .65, w * .5 + .65, 1.45, 2.65, WHITE, DARK_TIMBER, None, (2, 2), extra=0.0)
+    # Two moored narrowboats floating cleanly in the Godalming Wharf water basin (+9 m NE of the warehouse)!
+    out_basin = np.array([axis[1], -axis[0]])
+    for off_s, hcol, ccol in ((5.0, FOREST_GREEN, FOREST_GREEN), (17.5, BLACK, BURGUNDY)):
+        bxy = pts[1] + axis * off_s + out_basin * 9.0
+        wz = float(height.water(np.array([bxy]))[0]) if height is not None and hasattr(height, "water") else base - 1.25
+        _narrowboat(batch, bxy, axis, wz, hcol, ccol, (.32, .12, .10), length=11.0, beam=2.0)
+
+
+def river_features(batch, layout, height, tile):
+    """Custom riverside landmarks: Town Bridge Georgian brick arches & stone cutwaters (Geograph 8171198) and Catteshall Lock timber gates & narrowboats (Geograph 751623)."""
+    rails = []
+    # 1. Town Bridge (Bridge Road over River Wey, centre (302.8, 244.5), spans tile (1, 0) & (1, 1)):
+    #    Add Georgian pale-stone triangular cutwaters, brick arch soffits, circular brick spandrel roundels & pale-stone string course!
+    tb_p0 = np.array([298.8, 228.5])
+    tb_p1 = np.array([306.8, 260.5])
+    tb_mid = (tb_p0 + tb_p1) * .5
+    if tile.buffer(35).contains(Point(tb_mid)):
+        with batch.whole(tb_mid):
+            ax = (tb_p1 - tb_p0) / np.linalg.norm(tb_p1 - tb_p0)
+            side_v = np.array([ax[1], -ax[0]])  # Points ESE (downstream); -side_v points WNW (upstream)
+            L = float(np.linalg.norm(tb_p1 - tb_p0))
+            br = min(height.bridges, key=lambda b: b.path.distance(Point(tb_mid))) if getattr(height, "bridges", None) else None
+            deck_z = float(br.height(np.array([tb_mid]))[0]) if br is not None else float(height(np.array([tb_mid]))[0])
+            water_z = float(height.water(np.array([tb_mid]))[0]) if hasattr(height, "water") else deck_z - 3.35
+            h_spandrel = max(2.2, deck_z - water_z + .12)
+            half_w = (br.half + .04) if br is not None else 5.45
+            ang_r = np.linspace(0, 2 * np.pi, 13)[:-1]
+            for sgn in (1, -1):
+                p_a = tb_p0 + side_v * (sgn * half_w) if sgn > 0 else tb_p1 + side_v * (sgn * half_w)
+                d_f = ax if sgn > 0 else -ax
+                f = Frame(batch, p_a, d_f, water_z)
+                # Pale-stone string course / cornice band running full length below the red-brick parapet (Geograph 8171198!).
+                f.box("ashlar", 0.0, L, h_spandrel - .18, h_spandrel + .12, 0.0, .30, ASHLAR_TRIM, "flrtb")
+                # Three semicircular Georgian brick arches & dark recessed arch shadows + two triangular pale-stone cutwaters + brick roundels!
+                span = L / 3.0
+                for ai in range(3):
+                    cu = (ai + .5) * span
+                    ar = span * .38
+                    arch_h = min(ar * .48, max(.9, h_spandrel - 1.05))
+                    arch = [(cu + ar * np.cos(t), .65 + arch_h * np.sin(t)) for t in np.linspace(0, np.pi, 11)]
+                    # Dark recessed arch void + raised red-brick voussoir ring.
+                    f.polygon("inside", [(cu - ar, -.5), (cu + ar, -.5), *arch], .06, (.03, .035, .04))
+                    o_arch = [(cu + (ar + .42) * np.cos(t), .65 + (arch_h + .40) * np.sin(t)) for t in np.linspace(0, np.pi, 11)]
+                    for a0, a1, b0, b1 in zip(arch[:-1], arch[1:], o_arch[:-1], o_arch[1:]):
+                        f.quad("brick_red", [(a0[0], a0[1], .12), (a1[0], a1[1], .12), (b1[0], b1[1], .12), (b0[0], b0[1], .12)], (.86, .52, .42))
+                    if ai < 2:
+                        # Triangular projecting pale-stone cutwater pier rising from the river + circular brick roundel directly above!
+                        pu = (ai + 1) * span
+                        cw_h = max(.95, h_spandrel - 1.55)
+                        f.quad("ashlar", [(pu - .62, -.6, 0.0), (pu, -.6, 1.02), (pu, cw_h, 1.02), (pu - .62, cw_h, 0.0)], ASHLAR_TRIM)
+                        f.quad("ashlar", [(pu, -.6, 1.02), (pu + .62, -.6, 0.0), (pu + .62, cw_h, 0.0), (pu, cw_h, 1.02)], ASHLAR_TRIM)
+                        _outward_tri(batch, "ashlar", [f.at(pu - .64, cw_h, 0.0), f.at(pu, cw_h, 1.04), f.at(pu, cw_h + .78, .08)], f.w + f.v - f.u * .5, ASHLAR_TRIM)
+                        _outward_tri(batch, "ashlar", [f.at(pu, cw_h, 1.04), f.at(pu + .64, cw_h, 0.0), f.at(pu, cw_h + .78, .08)], f.w + f.v + f.u * .5, ASHLAR_TRIM)
+                        # Circular brick roundel above the cutwater (exact signature detail in Geograph 8171198!).
+                        ry = min(h_spandrel - .58, cw_h + .95)
+                        f.polygon("brick_red", [(pu + .52 * np.cos(t), ry + .52 * np.sin(t)) for t in ang_r], .14, (.82, .46, .36))
+                        f.polygon("ashlar", [(pu + .34 * np.cos(t), ry + .34 * np.sin(t)) for t in ang_r], .17, (.70, .66, .58))
+
+    # 2. Catteshall Lock (Wey Navigation, OSM lock line (1012.6, 616.5) -> (1033.1, 637.1), tile (3, 2)):
+    #    Brick lock chamber walls, heavy black-and-white oak balance-beam lock gates, footbridge, mooring bollards & moored narrowboat!
+    lk_p0 = np.array([1012.6, 616.5])
+    lk_p1 = np.array([1033.1, 637.1])
+    lk_mid = (lk_p0 + lk_p1) * .5
+    if tile.buffer(35).contains(Point(lk_mid)):
+        with batch.whole(lk_mid):
+            ax = (lk_p1 - lk_p0) / np.linalg.norm(lk_p1 - lk_p0)
+            perp = np.array([-ax[1], ax[0]])
+            L = float(np.linalg.norm(lk_p1 - lk_p0))
+            bank_z = float(height(np.array([lk_mid + perp * 4.5]))[0])
+            half_w = 2.75
+            # Weathered brick & pale-stone-coped lock chamber walls along both sides of the lock.
+            for sgn in (1, -1):
+                p_start = lk_p0 + perp * (sgn * half_w)
+                rails.append(LineString([p_start, p_start + ax * L]))
+                wf = Frame(batch, p_start, ax, bank_z)
+                _solid_box(wf, "brick_old", 0.0, L, -1.8, .22, -.28, .28, (.78, .58, .48))
+                _solid_box(wf, "ashlar", -.04, L + .04, .22, .34, -.32, .32, ASHLAR_TRIM)
+                # White-topped wooden mooring bollards along the towpath.
+                for bu in (3.0, 14.5, 26.0):
+                    _solid_box(wf, "wood", bu - .12, bu + .12, .20, .82, sgn * .85 - .12, sgn * .85 + .12, DARK_TIMBER)
+                    _solid_box(wf, "plain", bu - .13, bu + .13, .82, .92, sgn * .85 - .13, sgn * .85 + .13, WHITE)
+            # Upper & lower pairs of heavy dark-oak mitred lock gates with long WHITE-TIPPED BLACK BALANCE BEAMS (Geograph 751623!).
+            for gu in (2.4, L - 2.4):
+                gc = lk_p0 + ax * gu
+                gf = Frame(batch, gc, perp, bank_z)
+                # Gate leaves spanning across the chamber (v = -1.6..0.95).
+                _solid_box(gf, "wood", -half_w, half_w, -1.6, .95, -.14, .14, (.08, .07, .06))
+                # Iconic long black oak balance beams with bright WHITE counterweighted tips extending onto both banks!
+                _solid_box(gf, "wood", -half_w - 2.6, -.10, .88, 1.14, -.13, .13, (.06, .06, .06))
+                _solid_box(gf, "plain", -half_w - 2.6, -half_w - 1.4, .87, 1.15, -.14, .14, WHITE)
+                _solid_box(gf, "wood", .10, half_w + 2.6, .88, 1.14, -.13, .13, (.06, .06, .06))
+                _solid_box(gf, "plain", half_w + 1.4, half_w + 2.6, .87, 1.15, -.14, .14, WHITE)
+                # Cast-iron paddle gear racks & small white gate heel-posts!
+                for hu in (-half_w + .15, half_w - .15):
+                    _solid_box(gf, "plain", hu - .16, hu + .16, .25, 1.32, -.16, .16, WHITE)
+                _solid_box(gf, "metal", -.9, -.75, .95, 1.75, -.08, .08, CHARCOAL)
+                _solid_box(gf, "metal", .75, .9, .95, 1.75, -.08, .08, CHARCOAL)
+            # Narrow wooden lock-gate footbridge at the lower gate.
+            bf = Frame(batch, lk_p0 + ax * (L - 1.5), perp, bank_z)
+            _solid_box(bf, "wood", -half_w - .4, half_w + .4, .32, .44, -.45, .45, WEATHERED_OAK)
+            _solid_box(bf, "wood", -half_w - .4, half_w + .4, 1.25, 1.35, .40, .48, WEATHERED_OAK)
+            # Moored traditional narrowboat waiting just upstream of Catteshall Lock!
+            _narrowboat(batch, lk_p0 - ax * 10.5, ax, bank_z - .95, NAVY, FOREST_GREEN, (.40, .14, .10), length=12.0, beam=2.05)
+
+    return rails
+
+
+# ---------------------------------------------------------------------------
+# 7. Westbrook House (The Meath), Godalming College & Broadwater School
+# ---------------------------------------------------------------------------
+
+def westbrook_house_meath(batch, b, ground, height=None):
+    """Westbrook House / The Meath (Westbrook Rd, 385030712): grand 3-storey cream-stucco neoclassical mansion with quoined twin projecting pavilions, Diocletian thermal windows and stone balconies (Geograph 2892395)."""
+    poly, pts = _ccw_pts(b)
+    _, z_hi = _edge_ground(height, pts[26], pts[27], ground)
+    base = max(ground, z_hi - .35)
+    # Main Georgian south facade facing Westbrook Road & lawn: e26 (pts[26]->pts[27], L=38.40 m, out=-85.2 deg S!).
+    d = pts[27] - pts[26]
+    axis = d / np.linalg.norm(d)
+    eaves_h, rise = 9.85, 2.85
+    _broad_roof(batch, poly, base + eaves_h, rise, "slate", SLATE_DARK, depth=5.0, overhang=.18)
+    # Tall cream-stucco Regency chimney stacks with terracotta pots.
+    c = np.array(poly.centroid.coords[0])
+    for off in (-12.0, 4.0, 14.0):
+        _chimney(batch, c + axis * off, axis, base + eaves_h + rise, "render", (.96, .93, .83), w=1.18, d=.62, h=1.85, pots=3)
+
+    stucco = (.98, .94, .82)
+    for i, p in enumerate(pts):
+        q = pts[(i + 1) % len(pts)]
+        w = float(np.linalg.norm(q - p))
+        if w < .2:
+            continue
+        f = Frame(batch, p, q - p, base)
+        f.rect("render", 0.0, w, -1.6, eaves_h, 0.0, stucco)
+        # Classical projecting cornice & solid parapet band all round the mansion!
+        f.box("plain", -.08, w + .08, eaves_h - .78, eaves_h - .52, 0.0, .26, (.98, .97, .92), "flrtb")
+        f.box("plain", -.04, w + .04, eaves_h - .12, eaves_h + .08, 0.0, .14, (.98, .97, .92), "flrtb")
+
+        if i == 26:
+            # Grand 38.4 m South neoclassical elevation facing Westbrook Road lawn (Geograph 2892395!):
+            # Two projecting rusticated/quoined 3-storey end pavilions at u = [4.0..11.5] and u = [25.0..32.5]!
+            for pu0, pu1 in ((4.0, 11.5), (25.0, 32.5)):
+                pm = (pu0 + pu1) * .5
+                f.box("render", pu0, pu1, -1.4, eaves_h + .45, 0.0, .75, stucco, "flrt")
+                f.box("plain", pu0 - .12, pu1 + .12, eaves_h - .45, eaves_h - .15, .75, 1.02, WHITE, "flrtb")
+                # Alternating crisp white rusticated quoins on both pavilion corners!
+                for vq in np.arange(.2, eaves_h - .5, .52):
+                    ql = .48 if int(vq / .52) % 2 == 0 else .28
+                    f.box("plain", pu0, pu0 + ql, vq, min(vq + .40, eaves_h), .75, .82, WHITE, "frtb")
+                    f.box("plain", pu1 - ql, pu1, vq, min(vq + .40, eaves_h), .75, .82, WHITE, "fltb")
+                pf = f.shifted(0.0, 0.0, .75)
+                # Top floor: iconic semicircular Diocletian thermal window!
+                _sash(pf, pm - 1.25, pm + 1.25, 6.75, 8.45, WHITE, WHITE, WHITE, (3, 2), arched=True, extra=.15)
+                # 1st floor: Venetian/tripartite window behind a projecting stone-balustraded balcony!
+                _sash(pf, pm - 1.15, pm + 1.15, 3.65, 5.75, WHITE, WHITE, WHITE, (3, 3), extra=.15)
+                pf.box("plain", pm - 1.55, pm + 1.55, 3.25, 3.50, 0.0, .72, WHITE, "flrtb")
+                pf.box("plain", pm - 1.50, pm + 1.50, 4.18, 4.30, .62, .72, WHITE, "flrtb")
+                for bu in np.linspace(pm - 1.40, pm + 1.40, 7):
+                    pf.box("plain", bu - .06, bu + .06, 3.50, 4.20, .64, .70, WHITE, "flr")
+                # Ground floor: tall glazed French doors!
+                _sash(pf, pm - 1.15, pm + 1.15, .45, 2.75, WHITE, WHITE, WHITE, (3, 3), extra=0.0)
+            # Recessed 4-bay classical centre between the two pavilions (u = 11.5..25.0)!
+            for bi in range(4):
+                cu = 11.5 + 13.5 * (bi + .5) / 4.0
+                _sash(f, cu - .62, cu + .62, .65, 2.65, WHITE, WHITE, None, (2, 3), extra=.05)
+                _sash(f, cu - .62, cu + .62, 3.65, 5.65, WHITE, WHITE, None, (2, 3), extra=.15)
+                _sash(f, cu - .56, cu + .56, 6.85, 8.15, WHITE, WHITE, None, (2, 2), extra=.20)
+        elif w >= 12.0:
+            n_b = max(2, min(4, round(w / 6.0)))
+            for bi in range(n_b):
+                cu = w * (bi + .5) / n_b
+                _sash(f, cu - .58, cu + .58, .85, 2.55, WHITE, WHITE, None, (1, 2), extra=.15)
+                _sash(f, cu - .58, cu + .58, 3.75, 5.55, WHITE, WHITE, None, (1, 2), extra=.25)
+                _sash(f, cu - .55, cu + .55, 6.85, 8.15, WHITE, WHITE, None, (1, 1), extra=.25)
+
+
+def godalming_college_main(batch, b, ground, height=None):
+    """Godalming College 1930s Neo-Georgian main building (Tuesley Lane, 158722399): 3-storey red-brick facade with central stone-pedimented pavilion, oculi, flanking 2-storey hipped wings and large white Georgian sashes (Geograph 1976990)."""
+    poly, pts = _ccw_pts(b)
+    base = ground - .15
+    # Main long facade: e3 (47.2 m, out=71.7 deg ENE facing Tuesley Lane) & e1 (45.6 m, out=-109.5 deg WSW).
+    d = pts[0] - pts[3]
+    axis = d / np.linalg.norm(d)
+    eaves_h, rise = 10.25, 3.45
+    _poly_roof_ridge(batch, poly, base + eaves_h, rise, axis, "tiles", TILE_BROWN, hip=True)
+    # Tall square red-brick boiler chimney on the right wing (Geograph 1976990!).
+    _chimney(batch, pts[0] - axis * 6.5 - np.array([-axis[1], axis[0]]) * 6.0, axis, base + eaves_h + rise, "brick_red", RED_BRICK, w=1.45, d=1.45, h=3.45, pots=0)
+
+    for i, p in enumerate(pts):
+        q = pts[(i + 1) % len(pts)]
+        w = float(np.linalg.norm(q - p))
+        if w < .2:
+            continue
+        f = Frame(batch, p, q - p, base)
+        f.rect("brick_red", 0.0, w, -1.2, eaves_h, 0.0, RED_BRICK)
+        # Pale-stone classical cornice & coping parapet.
+        f.box("ashlar", -.06, w + .06, eaves_h - .55, eaves_h - .30, 0.0, .20, ASHLAR_TRIM, "flrtb")
+        f.box("ashlar", -.04, w + .04, eaves_h - .08, eaves_h + .12, 0.0, .14, ASHLAR_TRIM, "flrtb")
+
+        if i in (1, 3):
+            # Grand 46 m Neo-Georgian elevation with central stone-and-brick pedimented entrance pavilion (Geograph 1976990!):
+            cx = w * .5
+            pw = 8.4
+            f.box("brick_red", cx - pw * .5, cx + pw * .5, -1.0, eaves_h + .2, 0.0, .42, RED_BRICK, "flr")
+            f.polygon("brick_red", [(cx - pw * .5 - .2, eaves_h), (cx + pw * .5 + .2, eaves_h), (cx, eaves_h + 2.45)], .42, RED_BRICK)
+            for a0, a1 in (((cx - pw * .5 - .25, eaves_h - .05), (cx, eaves_h + 2.55)), ((cx, eaves_h + 2.55), (cx + pw * .5 + .25, eaves_h - .05))):
+                f.quad("ashlar", [(a0[0], a0[1] - .20, .54), (a1[0], a1[1] - .20, .54), (a1[0], a1[1] + .06, .54), (a0[0], a0[1] + .06, .54)], ASHLAR_TRIM)
+            pf = f.shifted(0.0, 0.0, .42)
+            # Stone-dressed entrance doorway + arched central 2nd-floor window flanked by two circular stone oculi!
+            pf.box("ashlar", cx - 1.65, cx + 1.65, 0.0, 3.15, 0.0, .12, ASHLAR_TRIM, "flrt")
+            pf.rect("inside", cx - 1.15, cx + 1.15, .04, 2.75, .13, (.08, .08, .09))
+            _sash(pf, cx - 1.15, cx + 1.15, 3.85, 5.85, WHITE, ASHLAR_TRIM, ASHLAR_TRIM, (3, 3), extra=.15)
+            _sash(pf, cx - 1.05, cx + 1.05, 6.75, 9.15, WHITE, ASHLAR_TRIM, ASHLAR_TRIM, (3, 3), arched=True, extra=.15)
+            oc_a = np.linspace(0, 2 * np.pi, 11)[:-1]
+            for ou in (cx - 2.65, cx + 2.65):
+                pf.polygon("ashlar", [(ou + .68 * np.cos(t), 7.95 + .68 * np.sin(t)) for t in oc_a], .04, ASHLAR_TRIM)
+                _glass_polygon(pf, [(ou + .50 * np.cos(t), 7.95 + .50 * np.sin(t)) for t in oc_a], .07, DARK_GLASS, extra=0.0)
+            pf.box("paint", cx - 2.6, cx + 2.6, 3.15, 3.65, .06, .12, NAVY, "flrtb")
+            _draw_sign(pf, "landmark:godalming_college", cx, 3.40, .14, 4.8, .32, WHITE)
+            # Rhythmic rows of large white multi-pane Georgian classroom windows on both wings (4 bays each side x 3 floors)!
+            for side_u0, side_u1 in ((1.8, cx - pw * .5 - .8), (cx + pw * .5 + .8, w - 1.8)):
+                n_b = 4
+                for bi in range(n_b):
+                    cu = side_u0 + (side_u1 - side_u0) * (bi + .5) / n_b
+                    for lv0, lv1 in ((.85, 2.85), (3.85, 5.95), (6.95, 9.05)):
+                        _sash(f, cu - .95, cu + .95, lv0, lv1, WHITE, ASHLAR_TRIM, ASHLAR_TRIM, (3, 3), extra=.15)
+        else:
+            n_b = max(3, int(w / 5.2))
+            for bi in range(n_b):
+                cu = w * (bi + .5) / n_b
+                for lv0, lv1 in ((.85, 2.75), (3.85, 5.85), (6.95, 8.95)):
+                    _sash(f, cu - .88, cu + .88, lv0, lv1, WHITE, ASHLAR_TRIM, None, (3, 3), extra=.2)
+
+
+def broadwater_school(batch, b, ground, height=None):
+    """Broadwater School (Summers Rd, Farncombe, 154777558): 1950s/60s 3-storey red-brick secondary school with continuous white classroom window ribbons, 4-storey stair tower and blue doors (Geograph 831843)."""
+    poly, pts = _ccw_pts(b)
+    base = ground - .15
+    eaves_h = 8.65
+    # Low-poly clean flat/parapet roof over the 6,107 m2 multi-wing campus so it stays well under 6,000 tris!
+    sp = poly.simplify(.6)
+    if not sp.exterior.is_ccw:
+        sp = Polygon(sp.exterior.coords[::-1])
+    spts = np.array(sp.exterior.coords)[:-1]
+    t = earcut.triangulate_float64(spts, np.array([len(spts)], "u4")).reshape(-1, 3)
+    v = np.column_stack([spts, np.full(len(spts), base + eaves_h)])
+    face = np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]])
+    t[face[:, 2] < 0] = t[face[:, 2] < 0][:, [0, 2, 1]]
+    batch.add("lead", v, [[0.0, 0.0, 1.0]] * len(spts), spts, t, (.32, .33, .35))
+
+    # Central 4-storey red-brick stair & lift tower rising above the campus (Geograph 831843!).
+    c = np.array(sp.centroid.coords[0])
+    tf = Frame(batch, c - [4.5, 3.5], (1, 0), base + eaves_h - .5)
+    _solid_box(tf, "brick_red", 0.0, 9.0, 0.0, 4.2, -3.5, 3.5, RED_BRICK)
+    _solid_box(tf, "ashlar", -.1, 9.1, 4.2, 4.45, -3.6, 3.6, ASHLAR_TRIM)
+
+    for i, p in enumerate(spts):
+        q = spts[(i + 1) % len(spts)]
+        w = float(np.linalg.norm(q - p))
+        if w < .4:
+            continue
+        f = Frame(batch, p, q - p, base)
+        f.rect("brick_red", 0.0, w, -1.0, eaves_h, 0.0, RED_BRICK)
+        f.box("plain", -.04, w + .04, eaves_h - .22, eaves_h + .08, 0.0, .14, WHITE, "ftb")
+        # Signature 1960s continuous horizontal white-framed classroom window ribbons across 3 floors!
+        if w >= 9.0:
+            for lv0, lv1 in ((.95, 2.45), (3.55, 5.15), (6.25, 7.85)):
+                f.rect("plain", .8, w - .8, lv0 - .08, lv1 + .08, .025, WHITE)
+                f.rect("glass", .92, w - .92, lv0, lv1, .042, (.76, .82, .88), [(0, 0), (1, 0), (1, 1), (0, 1)], 0.0)
+                f.rect("plain", .92, w - .92, lv0 + (lv1 - lv0) * .62 - .03, lv0 + (lv1 - lv0) * .62 + .03, .054, WHITE)
+                # Sparse crisp white vertical mullions every ~2.6 m (keeps triangle count lean!).
+                for mu in np.arange(2.2, w - 1.5, 2.8):
+                    f.rect("plain", mu - .035, mu + .035, lv0, lv1, .055, WHITE)
+            # Bright blue school double doors + sign on the long Summers Road north-east wing!
+            out_dir = np.array([(q - p)[1], -(q - p)[0]]) / w
+            if out_dir[1] > .4 and w > 30.0:
+                f.box("paint", w * .5 - 1.4, w * .5 + 1.4, 0.0, 2.55, 0.0, .06, NAVY, "flrt")
+                f.box("paint", w * .5 - 3.6, w * .5 + 3.6, 2.75, 3.35, 0.0, .08, NAVY, "flrtb")
+                _draw_sign(f, "landmark:broadwater_school", w * .5, 3.05, .10, 6.8, .36, WHITE)
+
+
 AREA_LANDMARKS = {
     385030710: godalming_station,
     1039919869: godalming_station_canopy,
@@ -688,4 +1491,16 @@ AREA_LANDMARKS = {
     954369783: phillips_memorial_cloister,
     154802922: godalming_bandstand,
     401296575: busbridge_church,
+    419752052: charterhouse_arms,
+    403694872: the_star_pub,
+    403382370: rose_and_crown_pub,
+    401690802: inn_on_the_lake,
+    1034175625: three_lions_pub,
+    403943772: catteshall_mill_tower,
+    403943774: catteshall_mill_range,
+    258076739: farncombe_boathouse,
+    952336130: godalming_wharf_building,
+    385030712: westbrook_house_meath,
+    158722399: godalming_college_main,
+    154777558: broadwater_school,
 }
