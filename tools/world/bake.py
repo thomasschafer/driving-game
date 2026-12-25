@@ -176,3 +176,31 @@ def bake(parts, around, height, rays, seed=0):
         e = light[start + inverse]
         parts[k]["light"] = np.column_stack([np.sqrt(np.clip(e / BAKE_SCALE, 0, 1)), np.clip((parts[k]["position"][:, 2] - height(parts[k]["position"][:, :2])) / WEATHER_HEIGHT, 0, 1)]).astype("f4")
     return len(points)
+
+
+# The share of the sky's light that one tree's crown keeps out, and the least that ever gets through a wood.
+CROWN, LEAST = .34, .30
+
+
+def shade(parts, crowns):
+    """Dim the light under trees, which are too fine to trace. `crowns` holds each tree's (x, y, foot, height, width)."""
+    if not crowns:
+        return
+    trees = np.array(crowns, float)
+    tree = cKDTree(trees[:, :2])
+    widest = trees[:, 4].max() * .62
+    for part in parts.values():
+        p = part["position"]
+        through = np.ones(len(p))
+        # A cell at a time, as few trees reach any one of them.
+        cell = np.floor(p[:, :2] / 8).astype(int)
+        order = np.lexsort(cell.T)
+        for some in np.split(order, np.flatnonzero(np.diff(cell[order], axis=0).any(1)) + 1):
+            near = tree.query_ball_point((cell[some[0]] + .5) * 8, widest + 5.7)
+            if not near:
+                continue
+            t = trees[near]
+            gap = np.linalg.norm(p[some, None, :2] - t[None, :, :2], axis=2) / (t[:, 4] / 2)
+            below = np.clip((t[:, 2] + t[:, 3] - p[some, 2, None]) / (t[:, 3] * .6), 0, 1)
+            through[some] = np.prod(1 - CROWN * below * np.clip(1.25 - gap, 0, 1) ** .5, axis=1)
+        part["light"][:, :3] *= np.sqrt(np.maximum(through, LEAST))[:, None].astype("f4")

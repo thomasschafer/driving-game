@@ -5,7 +5,7 @@ import shapely
 from shapely.geometry import Polygon
 
 from kit import Frame, polygons
-from landmarks import ASHLAR_TRIM, _gothic_window, _octagonal_prism
+from landmarks import ASHLAR_TRIM, _gothic_window, _octagonal_prism, _outward_tri
 from streets import seeded
 
 STONE, SMALL_STONE = (1.0, .88, .70), (.90, .80, .64)
@@ -79,7 +79,10 @@ def gable(batch, f, u, wide, eaves, rise, tint, roof, rng):
     for a, b in (((u - wide / 2 - .1, eaves - .15), (u, top + .1)), ((u, top + .1), (u + wide / 2 + .1, eaves - .15))):
         f.quad("ashlar", [(*a, .10), (*b, .10), (b[0], b[1] + .24, .10), (a[0], a[1] + .24, .10)], ASHLAR_TRIM)
     reach = rise * 1.05
-    f.quad(roof, [(u - wide / 2, eaves, .06), (u, top, .06), (u, top, -reach), (u, top, -reach)][::-1], CLAY), f.quad(roof, [(u + wide / 2, eaves, .06), (u, top, .06), (u, top, -reach), (u, top, -reach)], CLAY)
+    for side in (-1, 1):
+        corners = [f.at(u + side * (wide / 2 + .12), eaves - .12, .12), f.at(u, top + .06, .12), f.at(u, top + .06, -reach)]
+        long = float(np.hypot(wide / 2, rise))
+        _outward_tri(batch, roof, corners, f.u * side + f.v, CLAY, [(0, 0), (0, long), (reach, long)])
     mullioned(f, u, eaves - .5, wide * .36, min(1.5, rise * .52), rng)
 
 

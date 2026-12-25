@@ -86,7 +86,7 @@ def lay_out(batch, layout, height):
             count = max(1, int(turn.wide // 15.5))
             if sport == "tennis" and turn.long > 25:
                 for k in range(count):
-                    lines += court(batch, height, turn, turn.wide * ((k + .5) / count - .5), sport)
+                    lines += court(batch, height, turn, turn.wide * ((k + .5) / count - .5))
             lines += cage(batch, shape, height)
     return lines
 

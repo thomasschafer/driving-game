@@ -79,7 +79,7 @@ class Plan:
     def __init__(self, world, streets, surface, layout, context, fronts, atlases, signs, tiles):
         self.world, self.streets, self.surface, self.layout, self.context, self.fronts = world, streets, surface, layout, context, fronts
         self.atlases, self.signs, self.tiles = atlases, signs, tiles
-        self.plots, self.empty, self.trees, self.trunks, self.found, self.ends = [], [], {}, [], None, None
+        self.plots, self.empty, self.trees, self.trunks, self.crowns, self.found, self.ends = [], [], {}, [], [], None, None
 
     def window(self, i, j):
         """Everything that building one tile needs."""
@@ -89,7 +89,7 @@ class Plan:
         if self.found is None:
             # Where everything is, so that looking for what's near is quick.
             self.found = [shapely.STRtree(s) for s in ([Point(p.at((p.start + p.end) / 2)) for p in self.plots], [Polygon(b["poly"]) for b in self.world["buildings"]], [Point(p["p"]) for p in self.world["points"]],
-                                                       [LineString(r["pts"]) for r in self.world["roads"]], [substring(e.path, e.start, e.end) for e in self.empty], [Point(t[:2]) for t in self.trunks])]
+                                                       [LineString(r["pts"]) for r in self.world["roads"]], [substring(e.path, e.start, e.end) for e in self.empty], [Point(t[:2]) for t in self.trunks], [Point(t[:2]) for t in self.crowns])]
         pick = lambda k, things, shape: [things[n] for n in sorted(self.found[k].query(shape, predicate="intersects"))]
         homes = pick(1, self.world["buildings"], area)
         ids = {b["id"] for b in homes}
@@ -100,7 +100,7 @@ class Plan:
         if self.ends is None:
             self.ends = road_ends(self.layout.streets, unary_union([tile_box(*t) for t in self.tiles]))
         return dict(ends=[e for e in self.ends if tile.contains(Point(e[0]))], tile=(i, j), world=world, surface=self.surface.window(wide.bounds), layout=self.layout.window(area.bounds), triangles=triangles, context=houses.cut(self.context, area.bounds),
-                    fronts=[f for f in self.fronts if f["id"] in ids], plots=pick(0, self.plots, area), empty=pick(4, self.empty, area), trunks=pick(5, self.trunks, tile.buffer(1.5)))
+                    fronts=[f for f in self.fronts if f["id"] in ids], plots=pick(0, self.plots, area), empty=pick(4, self.empty, area), trunks=pick(5, self.trunks, tile.buffer(1.5)), crowns=pick(6, self.crowns, tile.buffer(12)))
 
 
 def _doors(job):
@@ -196,6 +196,7 @@ def make(jobs):
     say(f"{len(whole.plots)} plots, {len(layout.drives)} drives and paths")
     inside = lambda p: (p[:, 0] > area.bounds[0]) & (p[:, 1] > area.bounds[1]) & (p[:, 0] < area.bounds[2]) & (p[:, 1] < area.bounds[3])
     whole.trees, whole.trunks = trees.place(world["trees"], layout, lambda p: np.where(inside(p), surface(p), terrain.bare(p)))
+    whole.crowns = [t for kind in whole.trees.values() for t in kind]
     say(f"{len(whole.trunks)} trees")
     return whole
 

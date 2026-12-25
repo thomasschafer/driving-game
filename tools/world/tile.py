@@ -26,7 +26,7 @@ import sidewalls
 import signage
 import suburb
 import town
-from bake import bake, subdivide
+from bake import bake, shade, subdivide
 from furniture import furnish
 from ground import CELL, KERB, OPEN_SIDED, SETTS_FROM, SETTS_REACH, TILE, polylines
 from kit import BLOCK, SIZES, Batch, polygons
@@ -125,6 +125,7 @@ def build(window, atlases, signs, out, rays):
             break
     parts = cut
     samples = bake(parts, [*batch.parts(batch.around).items(), *blockers(cars).items()], height, rays, seed=(i + 50) * 1000 + j)
+    shade(parts, window["crowns"])
     merge(parts)
     for name, part in parts.items():
         part["uv"] = rounded(part["uv"], 1 / 16384 if name in ("cutout", "decal", "sign") else 1 / 1024 if name == "masonry" else 1 / 512)
