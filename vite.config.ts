@@ -7,10 +7,15 @@ import { defineConfig, type Plugin } from 'vite';
 
 const PUBLIC = 'public/assets';
 
-/** Sizes of the game's files, so that the loading bar knows the total before anything has downloaded. */
-function assetSizes(): Record<string, number> {
-  const files = readdirSync(PUBLIC, { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
-  return Object.fromEntries(files.map((f) => [relative(PUBLIC, join(f.parentPath, f.name)), statSync(join(f.parentPath, f.name)).size]));
+const fingerprint = (path: string): string => createHash('sha256').update(readFileSync(path)).digest('base64url').slice(0, 16);
+
+/**
+ * The game's files: their sizes, so that the loading bar knows the total before anything has downloaded, and fingerprints of
+ * their contents, which go into their addresses so that a browser never mixes this build with files kept from another.
+ */
+function assetList(): Record<string, readonly [size: number, version: string]> {
+  const files = readdirSync(PUBLIC, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name));
+  return Object.fromEntries(files.map((path) => [relative(PUBLIC, path), [statSync(path).size, fingerprint(path)]]));
 }
 
 const LOG = 'out/client.log';
@@ -71,8 +76,8 @@ const KINDS: Readonly<Record<string, { readonly type: string; readonly compress:
 };
 
 /**
- * Serves the built assets compressed, which nearly halves the models, and lets browsers keep them for as long as their
- * contents stay the same, however often the game is rebuilt.
+ * Serves the built assets compressed, which nearly halves the models. Browsers keep each version of a file for good, and a
+ * page that asks for a version that has since been replaced is told that it's gone.
  */
 function lightDownloads(): Plugin {
   let folder = '';
@@ -94,22 +99,29 @@ function lightDownloads(): Plugin {
       const tagOf = (path: string, changed: number): string => {
         const known = tags.get(path);
         if (known?.changed === changed) return known.tag;
-        const tag = `"${createHash('sha256').update(readFileSync(path)).digest('base64url').slice(0, 22)}"`;
+        const tag = fingerprint(path);
         tags.set(path, { changed, tag });
         return tag;
       };
       server.middlewares.use('/assets', (req, res, next) => {
         if (req.method !== 'GET' && req.method !== 'HEAD') return next();
-        const plain = resolve(folder, `.${decodeURI(new URL(req.url ?? '/', 'http://localhost').pathname)}`);
+        const url = new URL(req.url ?? '/', 'http://localhost');
+        const plain = resolve(folder, `.${decodeURI(url.pathname)}`);
         const kind = KINDS[extname(plain)];
         if (!kind || !plain.startsWith(folder + sep)) return next();
         const small = kind.compress && /\bbr\b/.test(String(req.headers['accept-encoding'] ?? ''));
         const path = small ? `${plain}.br` : plain;
         const stats = statSync(path, { throwIfNoEntry: false });
         if (!stats?.isFile()) return next();
-        const tag = tagOf(path, stats.mtimeMs);
+        const wanted = url.searchParams.get('version');
+        if (wanted !== null && wanted !== tagOf(plain, statSync(plain).mtimeMs)) {
+          res.statusCode = 410;
+          res.setHeader('Cache-Control', 'no-store');
+          return res.end();
+        }
+        const tag = `"${tagOf(path, stats.mtimeMs)}"`;
         res.setHeader('ETag', tag);
-        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Cache-Control', wanted === null ? 'no-cache' : 'max-age=31536000, immutable');
         res.setHeader('Vary', 'Accept-Encoding');
         if (req.headers['if-none-match'] === tag) {
           res.statusCode = 304;
@@ -127,7 +139,7 @@ function lightDownloads(): Plugin {
 
 export default defineConfig({
   plugins: [clientLog(), lightDownloads()],
-  define: { __ASSET_SIZES__: JSON.stringify(assetSizes()) },
+  define: { __ASSETS__: JSON.stringify(assetList()) },
   // Lets `tailscale serve` pass requests on under the machine's tailnet name.
   preview: { host: '127.0.0.1', allowedHosts: ['.ts.net'] },
 });
