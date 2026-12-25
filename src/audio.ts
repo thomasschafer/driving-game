@@ -23,8 +23,11 @@ interface Voice {
 
 const VOICES = 4;
 const HEARD_TO = 60;
+/** Setts are this long, in metres, and the recording of tyres crossing them has this many a second. */
+const SETT = 0.2;
+const SLAPS = 40;
 
-/** The player's electric car, synthesised as motor whine, tyre roar, wind, tyre squeal and bumps, and the cars that go past. */
+/** The player's electric car, synthesised as motor whine, tyre roar, wind, tyre squeal and bumps, with the cars that go past and the birds about. */
 export class CarAudio {
   private context: AudioContext | undefined;
   private motor!: { osc: OscillatorNode; gain: GainNode; ratio: number }[];
@@ -32,6 +35,9 @@ export class CarAudio {
   private roadTone!: BiquadFilterNode;
   private wind!: GainNode;
   private squeal!: GainNode;
+  private setts!: { readonly source: AudioBufferSourceNode; readonly level: GainNode };
+  private master!: AudioNode;
+  private nextBird = 0;
   private noise!: AudioBuffer;
   private voices: Voice[] = [];
   private silenced = false;
@@ -72,6 +78,12 @@ export class CarAudio {
     set(this.roadTone.frequency, 170 + v * 17);
     set(this.wind.gain, Math.min(v / 45, 1) ** 2 * 0.12);
     set(this.squeal.gain, Math.min(Math.max(...vehicle.wheels.map((w) => w.slip)) * 0.9, 0.16));
+    set(this.setts.source.playbackRate, Math.max(v / SETT / SLAPS, 0.05));
+    set(this.setts.level.gain, vehicle.cobbled ? Math.min(v / 9, 1.3) * 0.27 : 0);
+    if (now > this.nextBird) {
+      this.sing(now, 1 - Math.min(v / 14, 0.85));
+      this.nextBird = now + 1.5 + Math.random() * 7;
+    }
     if (vehicle.impact > 0.6) this.thump(Math.min(vehicle.impact / 9, 1));
     vehicle.impact = 0;
     this.passing(vehicle, others, set);
@@ -116,6 +128,7 @@ export class CarAudio {
     this.context = context;
     const master = context.createDynamicsCompressor();
     master.connect(context.destination);
+    this.master = master;
     this.noise = context.createBuffer(1, context.sampleRate * 3, context.sampleRate);
     const samples = this.noise.getChannelData(0);
     for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
@@ -138,6 +151,7 @@ export class CarAudio {
     this.roadTone = road.filter;
     this.wind = hiss('bandpass', 900, 0.5).gain;
     this.squeal = hiss('bandpass', 1150, 14).gain;
+    this.setts = this.cobbles(context, master);
     this.motor = [1, 2.02, 5.9].map((ratio) => {
       const osc = context.createOscillator();
       const gain = context.createGain();
@@ -148,6 +162,63 @@ export class CarAudio {
       return { osc, gain, ratio };
     });
     this.voices = Array.from({ length: VOICES }, () => this.voice(context, master));
+  }
+
+  /** Tyres slapping from sett to sett, to be played faster the faster the car goes. */
+  private cobbles(context: AudioContext, output: AudioNode): { source: AudioBufferSourceNode; level: GainNode } {
+    const seconds = 3;
+    const buffer = context.createBuffer(1, context.sampleRate * seconds, context.sampleRate);
+    const samples = buffer.getChannelData(0);
+    for (let slap = 0; slap < seconds * SLAPS; slap++) {
+      const start = Math.floor(((slap + Math.random() * 0.35) / SLAPS) * context.sampleRate);
+      const strength = 0.35 + Math.random() * 0.65;
+      let smooth = 0;
+      for (let i = 0; i < context.sampleRate * 0.03; i++) {
+        smooth += (Math.random() * 2 - 1 - smooth) * 0.09;
+        const at = (start + i) % samples.length;
+        samples[at] = samples[at]! + smooth * strength * Math.exp(-i / (context.sampleRate * 0.007)) * 2.2;
+      }
+    }
+    const source = context.createBufferSource();
+    const muffle = context.createBiquadFilter();
+    const level = context.createGain();
+    source.buffer = buffer;
+    source.loop = true;
+    muffle.type = 'lowpass';
+    muffle.frequency.value = 620;
+    level.gain.value = 0;
+    source.connect(muffle).connect(level).connect(output);
+    source.start();
+    return { source, level };
+  }
+
+  /** One bird somewhere about: a sparrow's few flat chirps, or a phrase of a blackbird's whistle. */
+  private sing(now: number, level: number): void {
+    const context = this.context!;
+    const pan = context.createStereoPanner();
+    pan.pan.value = Math.random() * 1.6 - 0.8;
+    pan.connect(this.master);
+    const blackbird = Math.random() < 0.35;
+    const loudness = level * (0.25 + Math.random() * 0.75) * (blackbird ? 0.022 : 0.016);
+    const notes = blackbird ? 4 + Math.floor(Math.random() * 4) : 2 + Math.floor(Math.random() * 5);
+    let at = now + 0.05;
+    for (let i = 0; i < notes; i++) {
+      const osc = context.createOscillator();
+      const gain = context.createGain();
+      const long = blackbird ? 0.12 + Math.random() * 0.22 : 0.05 + Math.random() * 0.04;
+      const pitch = blackbird ? 1700 + Math.random() * 1100 : 3300 + Math.random() * 900;
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(pitch * (blackbird ? 1 : 1.25), at);
+      osc.frequency.linearRampToValueAtTime(pitch * (blackbird ? 0.9 + Math.random() * 0.25 : 0.8), at + long);
+      gain.gain.setValueAtTime(0, at);
+      gain.gain.linearRampToValueAtTime(loudness, at + 0.012);
+      gain.gain.setTargetAtTime(0, at + long * 0.6, long * 0.18);
+      osc.connect(gain).connect(pan);
+      osc.start(at);
+      osc.stop(at + long * 1.8);
+      if (i === notes - 1) osc.onended = () => pan.disconnect();
+      at += long + (blackbird ? 0.03 + Math.random() * 0.1 : 0.12 + Math.random() * 0.25);
+    }
   }
 
   private voice(context: AudioContext, output: AudioNode): Voice {

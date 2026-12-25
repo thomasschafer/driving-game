@@ -24,6 +24,7 @@ KERB = .085
 DROPPED = .02                 # Kerb height at driveways and crossings.
 CROWN = .055                  # How much higher the middle of a road is than its edges.
 SETTS_FROM = 205.0            # Block paving starts where the High Street does.
+SETTS_REACH = 9.0             # It covers the road this far either side of the centre line.
 WIDTHS = {"primary": 6.8, "tertiary": 6.0, "unclassified": 5.4, "residential": 5.2, "service": 3.4, "living_street": 4.5}
 PAVEMENT = 1.9
 BANK = 5.0                    # Metres to either side of a bridge over which its height gives way to the ground's.
@@ -292,7 +293,7 @@ class Layout:
     def surfaces(self):
         """(shape, material, height above the ground, texture angle, whether it can be on a bridge, tint)."""
         lanes, walk = self.lanes, self.walk
-        setts = lanes.intersection(substring(self.town, SETTS_FROM, self.town.length).buffer(9, cap_style="flat"))
+        setts = lanes.intersection(substring(self.town, SETTS_FROM, self.town.length).buffer(SETTS_REACH, cap_style="flat"))
         channel = setts.boundary.intersection(lanes.boundary.buffer(.02)).buffer(.30).intersection(setts)
         brick = walk.intersection(substring(self.town, SETTS_FROM - 30, self.town.length).buffer(16, cap_style="flat"))
         # An island is paved in one material all over.

@@ -6,11 +6,11 @@ import { type Controls, Vehicle } from './vehicle';
 
 const coast: Controls = { throttle: 0, brake: 0, steer: 0, handbrake: false };
 
-function flat(walls: GroundMeta['walls'] = [], slope = 0): Ground {
+function flat(walls: GroundMeta['walls'] = [], slope = 0, setts: GroundMeta['setts'] = { line: [], reach: 0 }): Ground {
   const cols = 400;
   const heights = new Uint16Array(cols * cols);
   for (let r = 0; r < cols; r++) for (let c = 0; c < cols; c++) heights[r * cols + c] = 20000 + c * 5 * slope * 1000;
-  return new Ground({ x0: -1000, y0: -1000, cell: 5, cols, rows: cols, zMin: 0, zScale: 0.001, kerb: { height: 0, cell: 1000, cols: 3, rows: 3 }, walls, routes: {}, map: [], spawn: { x: 0, y: 0, heading: 0 } }, heights, new Uint8Array(9));
+  return new Ground({ x0: -1000, y0: -1000, cell: 5, cols, rows: cols, zMin: 0, zScale: 0.001, kerb: { height: 0, cell: 1000, cols: 3, rows: 3 }, walls, routes: {}, map: [], setts, spawn: { x: 0, y: 0, heading: 0 } }, heights, new Uint8Array(9));
 }
 
 function drive(car: Vehicle, seconds: number, controls: Partial<Controls>, until?: () => boolean): number {
@@ -48,6 +48,24 @@ describe('EX90 dynamics', () => {
     expect(g).toBeLessThan(1.02);
     expect(car.roll).toBeGreaterThan(0.015);
     expect(car.roll).toBeLessThan(0.09);
+  });
+
+  it('shakes more on setts than on tarmac, but only a little', () => {
+    const shake = (setts?: GroundMeta['setts']) => {
+      const car = new Vehicle(EX90, flat([], 0, setts), start);
+      car.forward = 11;
+      let moved = 0;
+      drive(car, 6, { throttle: 0.12 }, () => {
+        const before = car.z;
+        car.update(1 / 60, { ...coast, throttle: 0.12 });
+        moved = Math.max(moved, Math.abs(car.z - before) * 60);
+        return false;
+      });
+      return moved;
+    };
+    const [tarmac, setts] = [shake(), shake({ line: [[-10, 0], [500, 0]], reach: 20 })];
+    expect(setts).toBeGreaterThan(tarmac * 1.5);
+    expect(setts).toBeLessThan(0.12);
   });
 
   it('dives under braking and squats under power', () => {

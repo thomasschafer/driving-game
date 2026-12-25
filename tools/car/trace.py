@@ -9,7 +9,7 @@ from photos import Camera
 
 def hit(camera, uv):
     d = camera.ray(*uv)
-    t = np.linspace(3, 25, 9000)
+    t = np.linspace(1, 25, 12000)
     f = body(*(camera.eye + d * t[:, None]).T)
     inside = np.nonzero(f < 0)[0]
     return camera.eye + d * t[inside[0]] if len(inside) else None

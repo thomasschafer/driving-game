@@ -17,6 +17,8 @@ export interface GroundMeta {
   readonly routes: Readonly<Record<string, readonly (readonly [number, number])[]>>;
   /** Every road nearby, for the map. */
   readonly map: readonly (readonly (readonly [number, number])[])[];
+  /** Where the road is laid in setts: this far either side of a line. */
+  readonly setts: { readonly line: readonly (readonly [number, number])[]; readonly reach: number };
   readonly spawn: { readonly x: number; readonly y: number; readonly heading: number };
 }
 
@@ -67,6 +69,20 @@ export class Ground {
     const [across, up] = [(x - x0) / kerb.cell, (y - y0) / kerb.cell];
     if (across < 0 || up < 0 || across > kerb.cols - 1 || up > kerb.rows - 1) return false;
     return bilinear(this.raised, kerb.cols, kerb.rows, across, up) > 0.5;
+  }
+
+  /** Whether a point is on a road laid in setts. */
+  cobbled(x: number, y: number): boolean {
+    const { line, reach } = this.meta.setts;
+    for (let i = 1; i < line.length; i++) {
+      const [ax, ay] = line[i - 1]!;
+      const [bx, by] = line[i]!;
+      const [wx, wy] = [bx - ax, by - ay];
+      const along = ((x - ax) * wx + (y - ay) * wy) / (wx * wx + wy * wy);
+      if (along < 0 || along > 1) continue;
+      if (Math.hypot(x - ax - along * wx, y - ay - along * wy) < reach) return !this.paved(x, y);
+    }
+    return false;
   }
 
   /** Walls that might touch a circle of up to one bucket's radius. Each neighbourhood is worked out once, the first time. */

@@ -26,6 +26,7 @@ A photorealistic browser driving game on an M2 Pro MacBook (16 GB) in Chrome. On
 | Ordinary cars, parked and moving | `uv run python tools/car/traffic.py` | `parked.glb` (two minutes) |
 | Traffic lanes | `uv run python tools/world/traffic_data.py [--plot OUT.png]` | `traffic.json` (about a minute). Run it after rebuilding the streets, as the lanes go round the parked cars |
 | Pavement bricks | `uv run python tools/make_pavers.py` | `pavers_*.webp` |
+| People | `uv run python tools/world/people.py` | `people-vat.bin`, `people.json` (run it after rebuilding the streets, as people keep to the pavements); needs CC0 MakeHuman base mesh, targets and rig in `assets-src/mpfb2/` and `makehuman_system_assets_cc0.zip` extracted in `assets-src/makehuman-system-assets/` |
 | Streets, trees, ground, baked light | `uv run python tools/world/build_street.py [--draft]` | `street-*.glb`, `trees.*`, `ground.*`, `kerb.png`, `parked.json`, and `signs`, `cutout`, `decals` and `leaves.webp` (three minutes, or 90 s with `--draft`'s rough light). Run `small_textures.py` afterwards |
 
 Built assets are committed, so the game runs from a fresh clone without any of this.
@@ -36,7 +37,7 @@ World coordinates are metres east (x) and north (y) of British National Grid 497
 
 ## How it works
 
-- `tools/car/surface.py`: the car body is an implicit surface built from profile curves in `ex90.py`. Lamps, glass and shut lines are 2D outlines cut into the mesh, and normals come from the maths, so reflections stay clean.
+- `tools/car/surface.py`: the car body is an implicit surface built from profile curves in `ex90.py`. Lamps, glass and shut lines are 2D outlines cut into the mesh, and normals come from the maths, so reflections stay clean. `fittings.py` makes the lamps, badges, seats, mirrors and wheels, and `slim.mjs` thins the meshes without making glossy panels ripple.
 - `tools/car/photos.py` solves the camera position of three reference photos, using wheel sizes and left-right symmetry. `overlay.py` draws the model's outline over them, and `trace.py` says which point on the model lies under a pixel. Measure from these rather than by eye: a photo's perspective makes the tail look about 8% too wide. `look.sh OUT.jpg press,rear34 .014` renders check views.
 - `tools/world/facade.py` builds one street front from a `Style`. `styles.py` picks styles: `KNOWN` holds buildings matched to photos by OpenStreetMap id, and the rest are seeded random. Improving realism building by building means adding to `KNOWN`. `interiors.py` has a shop interior per trade, `landmarks.py` the Pepperpot and the parish church, and `mass.py` everything off the High Street.
 - `ground.py` lays out roads, pavements and water, and puts back the bridges that the LIDAR terrain has had removed. `suburb.py` adds street lights and parked cars outside the town.
@@ -52,6 +53,8 @@ World coordinates are metres east (x) and north (y) of British National Grid 497
 - `tools/world/traffic_data.py` works out the lanes: a smooth path for the rear axle along every road and every turn, clear of kerbs and parked cars, which it checks. It also lists the zones where two paths get in each other's way (narrow stretches and junctions) and what can be seen from where.
 - `src/traffic/simulation.ts` drives the cars along those paths and knows nothing of how they look. A car has to be let into a zone before it enters, and no two sides are ever let in at once, so cars can't meet in one. It isn't let in unless there's room beyond, which is what prevents jams. The player, and any car knocked off its line, is watched for by shape instead. Cars come and go only where the player can't see them.
 - `src/traffic/fleet.ts` draws them, and `src/world/cars.ts` has the models and materials that they share with the parked cars. Distant ones, parked or moving, are one draw for each type.
+- `tools/world/people.py` builds 8 varied adults from MakeHuman's CC0 base mesh, macrodetails targets, game-engine rig/weights (from `makehumancommunity/mpfb2`, CC0 1.0 Universal per `LICENSE.md` and `LICENSE.ASSETS.md`) and MakeHuman's CC0 system assets (`makehuman_system_assets_cc0.zip` — proxymeshes, eyes, clothes, shoes, hair, and skins, each carrying an explicit CC0 header). It simplifies each to ~5,600 triangles near and ~780 far, bakes a 2-bone-IK walk cycle and idle stand into a delta-compressed vertex animation texture (`people-vat.bin`), and extracts building-side pavement lanes, shop windows, bus stops and nearby tree trunks into `people.json`.
+- `src/people/` simulates pedestrians walking along pavements, standing at shop windows, bus stops and in pairs, avoiding furniture, trees, each other and cars (stopping the car like a wall if cornered), and draws everyone across all 8 characters in two instanced VAT draw calls (near and far) with per-instance muted clothing colours.
 
 - `src/quality.ts` picks high or low quality. Touch devices get low: a lighter car, small textures, shorter shadows, no ambient occlusion or bloom. `?quality=high` or `low` overrides it. Resolution drops by itself while frames are slow.
 
@@ -89,7 +92,7 @@ What matters most is the number of draws, then triangles. It draws about 1,300 o
 
 - Fronts with no photo are plausible inventions.
 - Side streets have roads and houses only. Collision ends 60 m from the loop.
-- No people. Traffic doesn't use the side streets, and drivers don't sound their horns.
+- Traffic doesn't use the side streets, and drivers don't sound their horns.
 - A player who drives the wrong way up a narrow street full of traffic has to wait while the queue backs up.
 
 ## Saving tokens
