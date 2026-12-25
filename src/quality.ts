@@ -1,14 +1,16 @@
 /** What to draw, by how powerful the device is likely to be. */
 export interface Quality {
   readonly carModel: string;
+  /** What only shows from close by: flakes in the paint, and tyres that swell at the road. */
+  readonly carDetail: boolean;
   readonly smallTextures: boolean;
   readonly anisotropy: number;
   readonly shadowSize: number;
   readonly shadowCascades: number;
   readonly shadowDistance: number;
   readonly reflectionSize: number;
-  /** How many times the end of each ray that the car reflects is corrected. */
-  readonly reflectionSteps: number;
+  /** Whether to follow the car's reflected rays step by step, which keeps things close by from looking torn. */
+  readonly reflectionWalk: boolean;
   /** Frames between redrawing faces of the reflection. */
   readonly reflectionInterval: number;
   /** Multiplies how far away small details are drawn. */
@@ -33,7 +35,7 @@ export type Level = (typeof LEVELS)[number];
 
 /** Things that can be set apart from each other, each with what it means at some levels. */
 const GROUPS = {
-  car: { low: { carModel: 'ex90-lite.glb' }, high: { carModel: 'ex90.glb' } },
+  car: { low: { carModel: 'ex90-lite.glb', carDetail: false }, high: { carModel: 'ex90.glb', carDetail: true } },
   textures: { low: { smallTextures: true, anisotropy: 4 }, high: { smallTextures: false, anisotropy: 8 } },
   shadows: {
     low: { shadowSize: 1024, shadowCascades: 2, shadowDistance: 80 },
@@ -42,10 +44,10 @@ const GROUPS = {
     ultra: { shadowSize: 4096, shadowCascades: 3, shadowDistance: 220 },
   },
   reflections: {
-    low: { reflectionSize: 128, reflectionSteps: 1, reflectionInterval: 2 },
-    medium: { reflectionSize: 256, reflectionSteps: 2, reflectionInterval: 2 },
-    high: { reflectionSize: 512, reflectionSteps: 4, reflectionInterval: 1 },
-    ultra: { reflectionSize: 1024, reflectionSteps: 5, reflectionInterval: 1 },
+    low: { reflectionSize: 128, reflectionWalk: false, reflectionInterval: 2 },
+    medium: { reflectionSize: 256, reflectionWalk: false, reflectionInterval: 2 },
+    high: { reflectionSize: 512, reflectionWalk: true, reflectionInterval: 1 },
+    ultra: { reflectionSize: 1024, reflectionWalk: true, reflectionInterval: 1 },
   },
   scenery: {
     low: { detailRange: 0.6, treeRange: 0.4, woodland: 0.45, peopleNear: 7, peopleRange: 115, peopleDetailRange: 22 },

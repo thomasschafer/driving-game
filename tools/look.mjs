@@ -11,6 +11,6 @@ await page.goto(`http://localhost:${process.env.PORT ?? 5173}/?still&ratio=${pro
 await page.waitForFunction(() => document.documentElement.dataset.complete === 'yes', null, { timeout: 90000 });
 await page.waitForTimeout(1500);
 if (process.env.RUN) { await page.evaluate(process.env.RUN); await page.waitForTimeout(700); }
-await page.evaluate(() => { for (const id of ['hud', 'help', 'credits']) document.getElementById(id).style.display = 'none'; });
+await page.evaluate(() => { for (const id of ['hud', 'help', 'credits', 'map', 'cog']) document.getElementById(id).style.display = 'none'; });
 await page.screenshot({ path: out });
 await browser.close();

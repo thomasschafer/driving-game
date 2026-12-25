@@ -61,7 +61,7 @@ async function play(): Promise<void> {
   const reflections = new Reflections(renderer, scene, quality.reflectionSize);
   const loadingCars = CarModels.load(assets, quality, reflections.texture);
   const spawn = parseSpawn(params.get('at') ?? takeResume()) ?? alongRoute(params.get('s'), ground.meta.routes[params.get('road') ?? 'town']) ?? ground.meta.spawn;
-  const [street, trees, cars, parked, roads, model, people] = await Promise.all([loadStreet(assets, quality, reflections.texture), loadTrees(assets, quality), loadingCars, loadParked(assets, quality, loadingCars), Roads.load(assets), CarModel.load(assets, quality.carModel, EX90, reflections.near(quality.reflectionSteps)), loadPeople(assets, ground, quality, reflections.texture, spawn, params.has('still'))]);
+  const [street, trees, cars, parked, roads, model, people] = await Promise.all([loadStreet(assets, quality, reflections.texture), loadTrees(assets, quality), loadingCars, loadParked(assets, quality, loadingCars), Roads.load(assets), CarModel.load(assets, EX90, reflections, sky.sunDirection, quality), loadPeople(assets, ground, quality, reflections.texture, spawn, params.has('still'))]);
   scene.add(street.root, trees.root, parked.root, cars.crowds.root, model.root, people.root);
 
   let vehicle = new Vehicle(EX90, ground, spawn);
@@ -92,7 +92,7 @@ async function play(): Promise<void> {
     sun.withShadowsHeld(() => reflections.refresh(place(), [model.solid]));
   };
   const audio = new CarAudio();
-  if (import.meta.env.DEV) Object.assign(window, { game: { THREE, audio, chase, camera: chase.camera, look: LOOK, brick: BRICK, sunlight: sun.light, scene, model, sun, renderer, people, get vehicle() { return vehicle; }, get traffic() { return others; } } });
+  if (import.meta.env.DEV) Object.assign(window, { game: { THREE, start, audio, chase, camera: chase.camera, look: LOOK, brick: BRICK, sunlight: sun.light, scene, model, sun, renderer, people, get vehicle() { return vehicle; }, get traffic() { return others; } } });
   const asked = params.get('ratio');
   let ratio = asked === null ? settings.resolution : Math.min(devicePixelRatio, Number(asked));
   if (!(ratio > 0)) throw new Error(`Bad ?ratio= value: ${asked}`);

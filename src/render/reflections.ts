@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { clearcoatRoughness, cubeTexture, float, Fn, int, Loop, mrt, output, pmremTexture, positionView, positionWorld, uniform, uniformArray, vec4 } from 'three/tsl';
+import { Break, clearcoatRoughness, cubeTexture, float, Fn, If, int, Loop, mrt, output, pmremTexture, positionView, positionWorld, uniform, uniformArray, vec3, vec4 } from 'three/tsl';
 
 type Vec3 = THREE.Node<'vec3'>;
 type Float = THREE.Node<'float'>;
@@ -12,6 +12,13 @@ interface Asked {
 
 /** Surfaces smoother than this reflect the cube map itself, and rougher ones a blurred copy. */
 const MIRROR = 0.2;
+/** How many times a guess at where a ray lands is corrected. */
+const GUESSES = 2;
+/** Walking a ray: how many strides, how long the first is in metres, and how much each grows, which reaches about 200 m. */
+const STRIDES = 13;
+const FIRST_STRIDE = 0.3;
+const STRIDE = 1.55;
+const HALVINGS = 5;
 /** Rays towards the road are followed at most this far to begin with, in metres. */
 const REACH = 60;
 
@@ -60,9 +67,12 @@ export class Reflections {
     return this.target.texture;
   }
 
-  /** The surroundings as an `envNode` for the car's materials. `steps` is how many times each ray's end is corrected. */
-  near(steps: number): THREE.Node {
-    return new Surroundings(this.target.texture as THREE.CubeTexture, this.size, uniformArray(this.origins, 'vec3'), this.ground, steps);
+  /**
+   * The surroundings as an `envNode` for the car's materials. `walk` follows each ray more
+   * carefully, and `clear` gives the share of the light along a ray that the car itself doesn't stop.
+   */
+  near(walk: boolean, clear?: (ray: Vec3) => Float): THREE.Node {
+    return new Surroundings(this.target.texture as THREE.CubeTexture, this.size, uniformArray(this.origins, 'vec3'), this.ground, walk, clear);
   }
 
   /** Draw all six faces now, for start-up and jumps. */
@@ -119,24 +129,73 @@ class Surroundings extends THREE.TempNode<'vec3'> {
     return 'Surroundings';
   }
 
-  constructor(private readonly cube: THREE.CubeTexture, private readonly size: number, private readonly origins: ReturnType<typeof uniformArray<'vec3'>>, private readonly ground: Float, private readonly steps: number) {
+  constructor(private readonly cube: THREE.CubeTexture, private readonly size: number, private readonly origins: ReturnType<typeof uniformArray<'vec3'>>, private readonly ground: Float, private readonly walk: boolean, private readonly clear?: (ray: Vec3) => Float) {
     super('vec3');
   }
 
-  /** The direction to look up in the cube map for a ray leaving this point of the car towards `ray`. */
-  private aim(ray: Vec3): Vec3 {
+  /** From where the cube map was drawn on the side that `way` points to, to a point. */
+  private seen(point: Vec3, way: Vec3): Vec3 {
+    return point.sub(this.origins.element(sideOf(way)));
+  }
+
+  /** How far away the cube map's picture is in a direction. */
+  private reach(way: Vec3): Float {
+    return cubeTexture(this.cube, way).level(float(1)).a;
+  }
+
+  /**
+   * The direction to look up in the cube map for a ray leaving this point of the car, guessing where it lands and correcting
+   * the guess a couple of times. It's cheap, but edges close by come out ragged.
+   */
+  private guessed(ray: Vec3): Vec3 {
     return Fn(() => {
       const from = positionWorld;
       const drop = from.y.sub(this.ground).max(0.02);
       const down = drop.div(ray.y.negate().max(1e-3)).min(REACH);
-      const start = from.add(ray.mul(down)).sub(this.origins.element(sideOf(ray)));
-      const aim = ray.y.lessThan(-0.005).select(start.normalize(), ray).toVar();
-      Loop({ start: 0, end: this.steps, type: 'int', condition: '<' }, () => {
-        const offset = from.sub(this.origins.element(sideOf(aim))).toVar();
-        const distance = cubeTexture(this.cube, aim).level(float(1.5)).a;
+      const landing = this.seen(from.add(ray.mul(down)), ray);
+      const aim = ray.y.lessThan(-0.005).select(landing.normalize(), ray).toVar();
+      Loop({ start: 0, end: GUESSES, type: 'int', condition: '<' }, () => {
+        const offset = this.seen(from, aim).toVar();
+        const distance = this.reach(aim);
         const along = offset.dot(ray).toVar();
         const further = along.mul(along).sub(offset.dot(offset)).add(distance.mul(distance)).max(0).sqrt().sub(along).max(0.01);
         aim.assign(offset.add(ray.mul(further)).normalize());
+      });
+      return aim;
+    })() as unknown as Vec3;
+  }
+
+  /** The same, found by walking along the ray in longer and longer strides until it goes behind something, then closing in on where. */
+  private walked(ray: Vec3): Vec3 {
+    return Fn(() => {
+      const from = positionWorld;
+      const past = (t: Float): Float => {
+        const point = this.seen(from.add(ray.mul(t)), this.seen(from.add(ray.mul(t)), ray)).toVar();
+        return point.length().sub(this.reach(point));
+      };
+      const near = float(0).toVar();
+      const far = float(0).toVar();
+      const found = float(0).toVar();
+      Loop({ start: 0, end: STRIDES, type: 'int', condition: '<' }, () => {
+        far.assign(near.mul(STRIDE).add(FIRST_STRIDE));
+        const behind = past(far).toVar();
+        // Much further behind means that it's passing at the back of something thin.
+        If(behind.greaterThan(0).and(behind.lessThan(far.sub(near).mul(1.1).add(0.3))), () => {
+          found.assign(1);
+          Break();
+        });
+        near.assign(far);
+      });
+      const aim = vec3(ray).toVar();
+      If(found.greaterThan(0), () => {
+        Loop({ start: 0, end: HALVINGS, type: 'int', condition: '<' }, () => {
+          const middle = near.add(far).mul(0.5).toVar();
+          const behind = past(middle).greaterThan(0);
+          far.assign(behind.select(middle, far));
+          near.assign(behind.select(near, middle));
+        });
+        const end = from.add(ray.mul(near.add(far).mul(0.5)));
+        aim.assign(this.seen(end, this.seen(end, ray)).normalize());
       });
       return aim;
     })() as unknown as Vec3;
@@ -153,6 +212,7 @@ class Surroundings extends THREE.TempNode<'vec3'> {
     // Neighbouring pixels say how much of the street is squeezed into this one.
     const spread = ray.dFdx().length().max(ray.dFdy().length()).max(rough.mul(rough));
     const level = spread.mul(this.size / 2).max(1).log2();
-    return cubeTexture(this.cube, this.aim(ray)).level(level).rgb;
+    const light = cubeTexture(this.cube, this.walk ? this.walked(ray) : this.guessed(ray)).level(level).rgb;
+    return this.clear ? light.mul(this.clear(ray)) : light;
   }
 }

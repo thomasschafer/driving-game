@@ -24,10 +24,10 @@ def view(place, eye, target, lens):
     return "/".join((place, ",".join(f"{q:.4f}" for q in eye), ",".join(f"{q:.4f}" for q in target), f"{lens:.3f}"))
 
 
-def chase(place, bearing=0., back=8.6, lens=34):
-    """The chase camera, swung round the car by some degrees, as when it lags behind in a corner."""
+def chase(place, bearing=0., back=8.6, lens=34, up=2.95, ahead=6):
+    """The chase camera, as src/camera.ts places it, swung round the car by some degrees, as when it lags behind in a corner."""
     a = np.radians(bearing)
-    return view(place, (-back * np.cos(a), back * np.sin(a), 1.92), (4 * np.cos(a), -4 * np.sin(a), 1.), lens)
+    return view(place, (-back * np.cos(a), back * np.sin(a), up), (ahead * np.cos(a), -ahead * np.sin(a), 1.), lens)
 
 
 CHASE = [chase(HIGH_STREET), chase(HIGH_STREET, 38), chase(HIGH_STREET, -38), chase(HIGH_STREET, 14), chase(SHADE), chase(OPEN), chase(OPEN, 38), chase(TREES), chase(TREES, -38)]

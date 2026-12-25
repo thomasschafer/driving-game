@@ -22,11 +22,8 @@ page.on('pageerror', (e) => console.log('pageerror', e.message.slice(0, 300)));
 await page.goto(`http://localhost:${process.env.PORT ?? 5173}/?still&ratio=1&road=town&s=300`);
 await page.waitForFunction(() => document.documentElement.dataset.complete === 'yes', null, { timeout: 180000 });
 await page.evaluate(async () => {
-  for (const id of ['hud', 'help', 'credits', 'map']) document.getElementById(id).style.display = 'none';
-  // Pressing R puts the car back at its starting point, so moving that point moves the car.
-  const { people, model, camera, THREE } = window.game;
-  const reset = people.reset.bind(people);
-  people.reset = (spawn) => { window.start = spawn; reset(spawn); };
+  for (const id of ['hud', 'help', 'credits', 'map', 'cog']) document.getElementById(id).style.display = 'none';
+  const { model, camera, THREE } = window.game;
   const update = model.update.bind(model);
   model.update = (vehicle, braking) => {
     update(vehicle, braking);
@@ -41,7 +38,6 @@ await page.evaluate(async () => {
   };
   window.routes = (await (await fetch('/assets/ground.json')).json()).routes;
 });
-await page.keyboard.press('KeyR');
 for (const [i, view] of views.entries()) {
   await page.evaluate(({ road, at, eye, target, lens }) => {
     const route = window.routes[road];
@@ -55,10 +51,10 @@ for (const [i, view] of views.entries()) {
     }
     const [[ax, ay], [bx, by]] = [route[k - 1], route[k]];
     const t = left / length(k);
-    Object.assign(window.start, { x: ax + (bx - ax) * t, y: ay + (by - ay) * t, heading: Math.atan2(by - ay, bx - ax) + (at < 0 || Object.is(at, -0) ? Math.PI : 0) });
+    const start = { x: ax + (bx - ax) * t, y: ay + (by - ay) * t, heading: Math.atan2(by - ay, bx - ax) + (at < 0 || Object.is(at, -0) ? Math.PI : 0) };
     window.pin = eye && { eye, target, lens };
+    window.game.start(start);
   }, view);
-  await page.keyboard.press('KeyR');
   const from = await page.evaluate(() => Number(document.documentElement.dataset.frames));
   await page.waitForFunction((n) => Number(document.documentElement.dataset.frames) > n + 20, from, { timeout: 60000 });
   await page.screenshot({ path: `${out}/${String(i).padStart(2, '0')}.png` });
