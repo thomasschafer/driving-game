@@ -82,7 +82,7 @@ async function start(): Promise<void> {
     others = new Traffic(roads, ground, traffic, playerOf(vehicle));
     sun.withShadowsHeld(() => reflections.refresh(place(), [model.root]));
   };
-  if (import.meta.env.DEV) Object.assign(window, { game: { look: LOOK, brick: BRICK, sunlight: sun.light, scene, model, sun, renderer, get vehicle() { return vehicle; }, get traffic() { return others; } } });
+  if (import.meta.env.DEV) Object.assign(window, { game: { THREE, camera: chase.camera, look: LOOK, brick: BRICK, sunlight: sun.light, scene, model, sun, renderer, get vehicle() { return vehicle; }, get traffic() { return others; } } });
   const asked = Number(params.get('ratio') ?? quality.pixelRatio);
   if (!(asked > 0)) throw new Error(`Bad ?ratio= value: ${params.get('ratio')}`);
   let ratio = Math.min(devicePixelRatio, asked);
