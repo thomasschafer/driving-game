@@ -62,7 +62,7 @@ export class Parked {
         const { car, group } = place;
         const distance = group.position.distanceTo(camera);
         group.visible = distance < DETAILED_TO * this.quality.detailRange;
-        const distant = !group.visible && distance < GONE_AT;
+        const distant = !group.visible && distance < GONE_AT * this.quality.detailRange;
         if (distant === place.distant) continue;
         place.distant = distant;
         if (distant) this.models.crowds.show(car, group.matrix);

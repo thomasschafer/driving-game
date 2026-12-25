@@ -251,7 +251,8 @@ export function wheelPlace({ radius, rear, base, hub }: CarSize, index: number, 
   return out.setPosition(rear + (index < 2 ? 0 : base), radius, right ? hub : -hub);
 }
 
-const CROWD = 128;
+/** The most distant cars of one type. A whole estate's can be in reach at the highest settings. */
+const CROWD = 512;
 const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
 
 /**
