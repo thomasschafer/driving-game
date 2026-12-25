@@ -464,7 +464,11 @@ def spare_draws(batch, before):
         if not items:
             continue
         had = {tuple(block_of(p[t].mean(1).mean(0))) for p, *_, t in items[:before.get(name, 0)]}
-        batch.data[name] = items[:before.get(name, 0)] + [i for i in items[before.get(name, 0):] if tuple(block_of(i[0].mean(0))) in had]
+        kept = items[:before.get(name, 0)] + [i for i in items[before.get(name, 0):] if tuple(block_of(i[0].mean(0))) in had]
+        if kept:
+            batch.data[name] = kept
+        else:
+            del batch.data[name]
 
 
 def dress(batch, world, height, driven):

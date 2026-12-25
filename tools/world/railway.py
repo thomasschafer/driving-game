@@ -114,7 +114,7 @@ def flyover(batch, layout, height, road):
             f.rect("concrete", 0, wide, -.8, .1, 0, STONE), f.box("concrete", 0, wide, .95, 1.10, -.2, .05, STONE, "ftb"), f.rect("brick_old", 0, wide, .1, .95, -.02, (.92, .86, .80)), f.shifted(w=-.2).rect("brick_old", 0, wide, 0, .95, 0, (.92, .86, .80))
         f = Frame(batch, p, q - p, a)
         f.u = np.array([*(q - p), b - a]) / wide
-        f.box("asphalt_old", 0, wide, -.01, 0, -half, half, (.8, .8, .8), "t"), f.box("concrete", 0, wide, -.8, -.79, -half, half, (.5, .48, .45), "b")
+        f.box("concrete", 0, wide, -.01, 0, -half, half, (.28, .28, .29), "t"), f.box("concrete", 0, wide, -.8, -.79, -half, half, (.5, .48, .45), "b")
 
 
 def track(batch, layout, height, crossings):
