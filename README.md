@@ -2,12 +2,13 @@
 
 A browser driving game that aims for photorealism. You drive a Volvo EX90, seen from behind, around Godalming and Farncombe in Surrey. More cars and places may follow.
 
-It's an early work in progress. The first stretch is Godalming High Street and Bridge Street.
+It's a work in progress. The drive so far is a loop of about 4 km, with traffic and people, on the real roads between the two towns.
 
 ## Running it
 
 ```sh
 npm install
+npm run assets   # downloads the built models and textures, about 70 MB
 npm run dev
 ```
 

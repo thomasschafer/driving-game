@@ -10,7 +10,7 @@ A photorealistic browser driving game on an M2 Pro MacBook (16 GB) in Chrome. On
 
 - The repo is public, so everything committed must be redistributable. Don't use Google Maps or Street View: their terms forbid deriving models or textures.
 - Reference photos go in `refs/` (ignored by git), with licences in `credits.json`. They're CC BY-SA, so model from them but don't bake their pixels into textures without adding attribution.
-- Keep committed assets small: no file over 50 MB.
+- Don't commit built files. `public/assets` is ignored by git, and `assets.lock` says which upload of it goes with each commit.
 
 ## Pipeline
 
@@ -29,7 +29,7 @@ A photorealistic browser driving game on an M2 Pro MacBook (16 GB) in Chrome. On
 | People | `uv run python tools/world/people.py` | `people-vat.bin`, `people.json` (run it after rebuilding the streets, as people keep to the pavements); needs CC0 MakeHuman base mesh, targets and rig in `assets-src/mpfb2/` and `makehuman_system_assets_cc0.zip` extracted in `assets-src/makehuman-system-assets/` |
 | Streets, trees, ground, baked light | `uv run python tools/world/build_street.py [--draft]` | `street-*.glb`, `trees.*`, `ground.*`, `kerb.png`, `parked.json`, and `signs`, `cutout`, `decals` and `leaves.webp` (about six minutes, or half that with `--draft`'s rough light). `trees.py --build` rebuilds only `trees.glb` and `leaves.webp` from CC0 ambientCG leaf photo sets (`LeafSet016`, `LeafSet019`, `LeafSet022`, `LeafSet023`, `LeafSet024`, CC0 1.0 Universal per `https://docs.ambientcg.com/license/`) extracted in `assets-src/leaf-sets/`. Run `small_textures.py` afterwards |
 
-Built assets are committed, so the game runs from a fresh clone without any of this.
+The game runs from a fresh clone without any of this: `npm run assets` downloads the built files that `assets.lock` names from the GitHub release called `assets`. After building something worth keeping, run `node tools/assets.mjs save` and commit `assets.lock`. `tools/worktree.sh BRANCH` makes a worktree that's ready to run and build in, with its own copy of them.
 
 Blender runs as a Python module (`bpy` 5.0.1, Python 3.11) in `.venv-bpy`; there's no GUI. Create it with `uv venv --python 3.11 .venv-bpy && uv pip install --python .venv-bpy/bin/python bpy==5.0.1 numpy pillow scipy shapely pyproj`. Only the sky and the car previews need it.
 
