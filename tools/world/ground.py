@@ -19,7 +19,7 @@ from frontage import load
 from routes import lines as route_lines
 
 FAR = 230.0                   # Metres from the driven roads that get proper ground.
-FINE, FINEST, STEP, COARSE = 42.0, 1.5, 3.0, 12.0
+FINE, FINEST, STEP, COARSE, TILE = 42.0, 1.5, 3.0, 12.0, 48.0     # TILE is a multiple of all the steps.
 KERB = .085
 DROPPED = .02                 # Kerb height at driveways and crossings.
 CROWN = .055                  # How much higher the middle of a road is than its edges.
@@ -200,6 +200,17 @@ def rounded(lanes):
     return lanes
 
 
+def measured(line):
+    """A line's corners, and how far along it each one is."""
+    corners = shapely.get_coordinates(line)
+    return corners, np.concatenate([[0], np.cumsum(np.hypot(*np.diff(corners, axis=0).T))])
+
+
+def walked(corners, along, stops):
+    """The points at the given distances along a measured line."""
+    return np.column_stack([np.interp(stops, along, corners[:, k]) for k in (0, 1)])
+
+
 def flowing(lanes, near, spread=3.5, step=.5):
     """
     Kerb lines as smooth as real ones: mapped roads turn at sharp points a few metres apart, and lean on the corners of
@@ -208,10 +219,8 @@ def flowing(lanes, near, spread=3.5, step=.5):
     def smooth(ring):
         if ring.length < 40 or ring.distance(near) > 16 or Polygon(ring).area < ISLAND:
             return ring
-        corners = shapely.get_coordinates(ring)
-        along = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(corners, axis=0).T))])
-        stops = np.linspace(0, along[-1], int(along[-1] / step), endpoint=False)
-        points = np.column_stack([np.interp(stops, along, corners[:, k]) for k in (0, 1)])
+        corners, along = measured(ring)
+        points = walked(corners, along, np.linspace(0, along[-1], int(along[-1] / step), endpoint=False))
         blur = lambda p: ndimage.gaussian_filter1d(p, spread / step, axis=0, mode="wrap")
         # Blurring what the first blur took away as well keeps bends from shrinking.
         once = blur(points)
@@ -350,6 +359,19 @@ def squares(bounds, step):
             yield box(x, y, x + step, y + step)
 
 
+def tiles(shape, size=TILE * 64):
+    """Cut a shape up along a grid of TILE squares, halving it again and again, as cutting small pieces out of a big outline is slow."""
+    shape = unary_union(polygons(shape))
+    if shape.is_empty:
+        return
+    x0, y0, x1, y1 = shape.bounds
+    if max(x1 - x0, y1 - y0) <= TILE or size == TILE:
+        yield shape
+        return
+    for square in squares(shape.bounds, size / 2):
+        yield from tiles(shape.intersection(square), size / 2)
+
+
 LOOKS = {"channel": ("concrete", (.66, .64, .60)), "footway": ("asphalt_old", (.80, .79, .78)), "ballast": ("asphalt_old", (1.05, .88, .72)), "gravel": ("asphalt_old", (1.75, 1.42, 1.02)),
          "bricks": ("pavers", (.80, .72, .68)), "tarmac": ("asphalt_old", (.55, .55, .56)), "slabs": ("asphalt_old", (1.35, 1.28, 1.15)), "blocks": ("pavers", (.95, .92, .90)), "blocks grey": ("pavers", (.62, .78, .92))}
 
@@ -370,18 +392,14 @@ def lay(batch, layout, terrain):
         level = terrain if bridged else terrain.bare
         raised = up if callable(up) else lambda p, up=up: up
         for zone, step in ((shape.intersection(close), FINEST if name == "asphalt" else STEP), (shape.difference(close), COARSE)):
-            shapes = polygons(zone)
-            if not shapes:
-                continue
-            prepare(shapes)
-            cells = np.array(list(squares(zone.bounds, step)))
-            which, inside = STRtree(shapes).query(cells, predicate="intersects")
-            order = np.lexsort((inside, which))
-            which, inside = cells[which[order]], np.array(shapes)[inside[order]]
-            whole = shapely.contains(inside, which)
-            which[~whole] = shapely.intersection(inside[~whole], which[~whole])
-            for piece in which[shapely.area(which) > 1e-3]:
-                flat_polygon(batch, material, piece, lambda p: level(p) + raised(p), tint, angle=angle)
+            for part in tiles(zone):
+                prepare(part)
+                cells = np.array(list(squares(part.bounds, step)))
+                cells = cells[shapely.intersects(part, cells)]
+                whole = shapely.contains(part, cells)
+                cells[~whole] = shapely.intersection(part, cells[~whole])
+                for piece in cells[shapely.area(cells) > 1e-3]:
+                    flat_polygon(batch, material, piece, lambda p: level(p) + raised(p), tint, angle=angle)
     for shape, surface in terrain.waters:
         flat_polygon(batch, "water", shape.buffer(.6).difference(layout.solid).segmentize(8), lambda p: np.full(len(p), surface))
     # Bare ground just underneath, which hides hairline gaps between surfaces and carries on to the edge of the data.
@@ -408,8 +426,8 @@ def kerbs(batch, layout, height):
         close = path.distance(layout.everything) < 14
         path = path.simplify(.012 if close else .05)
         drops = [path.project(Point(middle + d * a)) for middle, d, _, half in layout.ramps if path.distance(Point(middle)) < .5 for a in (-half - .75, -half, half, half + .75)]
-        path = LineString([path.interpolate(s) for s in sorted({*np.linspace(0, path.length, max(2, int(path.length / (1 if close else 4)) + 1)), *(path.project(Point(c)) for c in path.coords), *drops})])
-        pts = np.array(path.coords)
+        corners, along = measured(path)
+        pts = walked(corners, along, np.unique(np.round([*np.linspace(0, along[-1], max(2, int(along[-1] / (1 if close else 4)) + 1)), *along, *drops], 6)))
         z = height(pts)
         stand = layout.pavement(pts) + .012
         for p, q, zp, zq, up, uq in zip(pts[:-1], pts[1:], z[:-1], z[1:], stand[:-1], stand[1:]):

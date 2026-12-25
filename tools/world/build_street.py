@@ -34,7 +34,7 @@ from facade import front
 from frontage import frontages, load
 from furniture import furnish
 from ground import FAR, KERB, SETTS_FROM, SETTS_REACH, Layout, Terrain, add_bridges, lay, waters
-from kit import Batch, Frame
+from kit import BLOCK, Batch, Frame, block_of
 from landmarks import LANDMARKS
 from mass import flank_window, mass
 from parking import blockers, outline, park
@@ -114,16 +114,15 @@ def join_masonry(parts):
     parts["masonry"] = {k: np.concatenate([p[k] for p in joined]) for k in joined[0]}
 
 
-def blocks(part, ways, size=96.0):
+def blocks(part, ways):
     """
     Split a surface into square blocks, so that the game can skip what's out of view, and sort them into sections by the
     nearest driven road. Everything far away is one block of the "backdrop".
     """
-    centre = part["position"][part["index"]].mean(1)[:, :2]
-    cell = np.floor(centre / size).astype(int)
-    names, middle = list(ways), shapely.points((cell + .5) * size)
+    cell = block_of(part["position"][part["index"]].mean(1))
+    names, middle = list(ways), shapely.points((cell + .5) * BLOCK)
     gaps = np.stack([shapely.distance(middle, ways[n]) for n in names])
-    section, far = gaps.argmin(0), gaps.min(0) > FAR + size
+    section, far = gaps.argmin(0), gaps.min(0) > FAR + BLOCK
     cell[far], section[far] = 10_000, len(names)
     for key in np.unique(np.column_stack([section, cell]), axis=0):
         used, index = np.unique(part["index"][(section == key[0]) & (cell == key[1:]).all(1)], return_inverse=True)

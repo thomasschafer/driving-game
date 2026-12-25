@@ -17,7 +17,7 @@ from shapely.ops import unary_union
 
 import details
 import houses
-from kit import Frame, polygons
+from kit import Frame, block_of, polygons
 from mass import flank_window
 from plants import leafy
 from sprites import DECAL, corners
@@ -156,7 +156,10 @@ def survey(batch, height, driven, tracer, road):
     found, tree = fittings(batch)
     walls = []
     for group in joined(flat_pieces(batch, driven)):
-        if sum(np.ptp(p[:, 2]) * np.ptp(p[:, :2] @ [-n[1], n[0]]) for _, p, n, *_ in group) < 7:
+        # Sheds are clad all the way round, however narrow the wall.
+        shed = group[0][0] == "metal"
+        least = 1.0 if shed else 7.0
+        if sum(np.ptp(p[:, 2]) * np.ptp(p[:, :2] @ [-n[1], n[0]]) for _, p, n, *_ in group) < least:
             continue
         n = group[0][2]
         u = np.array([-n[1], n[0]])
@@ -168,7 +171,7 @@ def survey(batch, height, driven, tracer, road):
         whole = unary_union([s.buffer(.012, join_style="mitre") for s in flat if s.area > 1e-4])
         for shape in polygons(whole):
             u0, v0, u1, v1 = shape.bounds
-            if shape.area < 7 or u1 - u0 < 2.2 or v1 < 2.4 or v0 > 3.2:
+            if shape.area < least or u1 - u0 < (.3 if shed else 2.2) or v1 < 2.4 or v0 > 3.2:
                 continue
             things, glazed = [], 0
             a, b = f.at(u0, 0)[:2], f.at(u1, 0)[:2]
@@ -187,7 +190,7 @@ def survey(batch, height, driven, tracer, road):
             wall = Wall(batch, material, tint, shape, f, height, things)
             wall.glazed = glazed
             share = wall.look(tracer, road)
-            if share > LEAST_SEEN * (.25 if material == "metal" else 1) and (material == "metal" or wall.blank() >= 2.0):
+            if share > 0 if shed else share > LEAST_SEEN and wall.blank() >= 2.0:
                 walls.append((share, wall))
     return sorted(walls, key=lambda w: -w[0])
 
@@ -226,8 +229,11 @@ def side_door(wall, u, rng):
     details.wall_light(f, u + .85, foot + 2.0, rng.choice(("modern", "lantern")))
 
 
-def windows(wall, rng, sacred, trade):
-    """Columns of side windows, some of them filled in, and perhaps a door below. Returns how many were placed."""
+def windows(wall, rng, sacred, trade, low=False):
+    """
+    Columns of side windows, some of them filled in, and perhaps a door below. Returns how many were placed. With `low`, every
+    column has one on the ground floor.
+    """
     wide, placed = wall.u1 - wall.u0, 0
     columns = 1 if wide < 7.5 else (2 if wide < 13 else round(wide / 5.2))
     off = rng.uniform(-.12, .12)
@@ -242,7 +248,7 @@ def windows(wall, rng, sacred, trade):
         u = wall.u0 + wide * ((i + .5) / columns + off / columns)
         habit = rng.random()
         for level in range(4):
-            if level == 0 and rng.random() < (.6 if trade else .4):
+            if level == 0 and not low and rng.random() < (.6 if trade else .4):
                 continue
             # The nearest place that has room.
             spots = ((u + shift, wall.ground(u) + .95 + 2.75 * level + lift) for lift in (0, -.45) for shift in (0, .7, -.7, 1.4, -1.4, 2.1, -2.1))
@@ -420,14 +426,14 @@ def cladding(wall, rng):
     shade = tuple(c * .62 for c in wall.tint)
     for u in np.arange(wall.u0 + .45, wall.u1 - .1, .45):
         f.rect("metal", u - .035, u + .035, base + .07, wall.top_at(u) - .02, .008, shade)
-    for u in np.arange(wall.u0 + .3, wall.u1, max(7.0, wide / 4)):
+    for u in np.arange(wall.u0 + .3, wall.u1, max(7.0, wide / 4)) if wide > 3 else ():
         foot = wall.ground(u)
         if wall.free(u - .1, foot + .3, u + .1, wall.top - .4, .02, .5):
             f.box("metal", u - .055, u + .055, foot, wall.top - .1, .02, .14, (.09, .095, .10), "flr")
             wall.take(u - .1, foot, u + .1, wall.top)
     u = wall.u0 + wide * rng.uniform(.3, .7)
     foot = wall.ground(u)
-    if wall.free(u - .6, foot + .2, u + .6, foot + 2.2, .1, .5):
+    if wide > 3 and wall.free(u - .6, foot + .2, u + .6, foot + 2.2, .1, .5):
         f.box("paint", u - .5, u + .5, foot - .1, foot + 2.1, 0, .05, (.10, .13, .16), "flrt")
         details.wall_light(f, u, foot + 2.5, "modern")
         wall.take(u - .6, foot, u + .6, foot + 2.7)
@@ -446,8 +452,17 @@ def limewash(wall):
     wall.material, wall.tint = "render", (.90, .89, .84)
 
 
+def spare_draws(batch, before):
+    """Leave out stains and lamps in blocks that had none, as each would need a draw of its own."""
+    for name in ("decal", "lantern", "cutout"):
+        items = batch.data[name]
+        had = {tuple(block_of(p[t].mean(1).mean(0))) for p, *_, t in items[:before[name]]}
+        batch.data[name] = items[:before[name]] + [i for i in items[before[name]:] if tuple(block_of(i[0].mean(0))) in had]
+
+
 def dress(batch, world, height, driven):
     """Fill the blank walls that a driver sees most of."""
+    before = {name: len(items) for name, items in batch.data.items()}
     tracer = Tracer(batch)
     line = [shapely.line_interpolate_point(part, np.arange(0, part.length, 4)) for part in driven.geoms]
     at = shapely.get_coordinates(np.concatenate(line))
@@ -476,7 +491,7 @@ def dress(batch, world, height, driven):
             limewash(wall)
             done["limewashed"] += 1
             brick = False
-        if tall < 4.4 and wide > 9 or sacred:
+        if wall.top - wall.low < 5 and wide > 9 or sacred:
             piers(wall, rng)
         else:
             peak = wall.f.at((wall.u0 + wall.u1) / 2, 0, -.8)[:2]
@@ -491,10 +506,14 @@ def dress(batch, world, height, driven):
                     wall.decal("ghost sign", u - 1.7, v, u + 1.7, v + 2.5, .75)
                     wall.take(u - 1.7, v, u + 1.7, v + 2.5)
                     done["signs"] += 1
-            if wall.blank() >= (2.2 if wall.glazed < 3 else 3.0):
-                done["windows"] += windows(wall, rng, sacred, trade)
+            if wall.blank() >= (2.2 if wall.glazed < 3 else 2.6):
+                placed = windows(wall, rng, sacred, trade)
+                if placed < 2 and wall.blank() >= 2.8:
+                    placed += windows(wall, rng, sacred, trade, low=True)
+                done["windows"] += placed
         if not trade and wall.blank() >= 2.6 and rng.random() < .22 and ivy(wall, rng):
             done["ivy"] += 1
         services(wall, rng, trade or sacred)
         stains(wall, rng)
+    spare_draws(batch, before)
     print("side walls", len(walls), done)
