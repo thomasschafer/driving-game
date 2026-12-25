@@ -23,23 +23,33 @@ KINDS = ("lime", "oak", "birch", "conifer", "willow", "plum")
 GRID = 4
 CELL = 512
 SHEET = GRID * CELL
-# Cell (col, row) positions for each kind. Lime (row 0) and oak (row 1) mirror each other so far_lime can shift v by -0.25 for oak.
-CELLS = {
-    "lime": [(0, 0), (1, 0), (2, 0), (3, 0)],
-    "oak": [(0, 1), (1, 1), (2, 1), (3, 1)],
-    "conifer": [(0, 2), (1, 2)],
-    "birch": [(2, 2), (3, 2)],
-    "willow": [(0, 3), (1, 3)],
-    "plum": [(2, 3), (3, 3)],
+# Cell (col, row) positions for detailed sprays and whole-bough simple-model cells.
+# Row 0 (lime) and row 1 (oak) share identical columns so far_lime's -0.25 v shift maps directly to far_oak.
+NEAR_CELLS = {
+    "lime": [(0, 0), (1, 0)],
+    "oak": [(0, 1), (1, 1)],
+    "conifer": [(0, 2)],
+    "birch": [(2, 2)],
+    "willow": [(0, 3)],
+    "plum": [(2, 3)],
+}
+FAR_CELLS = {
+    "lime": [(2, 0), (3, 0)],
+    "oak": [(2, 1), (3, 1)],
+    "conifer": [(1, 2)],
+    "birch": [(3, 2)],
+    "willow": [(1, 3)],
+    "plum": [(3, 3)],
 }
 # CC0 ambientCG photographic leaf sets in assets-src/leaf-sets/: (assetId, rotate_deg_to_point_right, flip_h, narrow_y, target_rgb).
+# Graded to clear mid June greens matching the scene's sunlit brightness without yellow-olive or chalky-sage cast.
 PHOTO_SETS = {
-    "lime": ("LeafSet023", 0, False, 1.0, (80, 104, 46)),
-    "oak": ("LeafSet016", -90, False, 1.0, (72, 94, 42)),
-    "birch": ("LeafSet024", -90, False, 0.90, (92, 118, 52)),
-    "conifer": ("LeafSet019", 0, True, 1.0, (48, 72, 35)),
-    "willow": ("LeafSet022", -90, False, 0.44, (86, 108, 60)),
-    "plum": ("LeafSet024", -90, False, 0.85, (86, 40, 46)),
+    "lime": ("LeafSet023", 0, False, 1.0, (74, 103, 44)),
+    "oak": ("LeafSet016", -90, False, 1.0, (68, 96, 40)),
+    "birch": ("LeafSet024", -90, False, 0.90, (82, 112, 48)),
+    "conifer": ("LeafSet019", 0, True, 1.0, (44, 68, 34)),
+    "willow": ("LeafSet022", -90, False, 0.44, (82, 106, 56)),
+    "plum": ("LeafSet024", -90, False, 0.85, (88, 40, 46)),
 }
 
 
@@ -70,7 +80,7 @@ def _extract_photo_leaves(root, kind):
     else:
         graded = col * (tgt / mean)
         luma = graded[..., 0] * 0.299 + graded[..., 1] * 0.587 + graded[..., 2] * 0.114
-        sat = 0.86 if kind != "conifer" else 0.90
+        sat = 0.96 if kind != "conifer" else 0.95
         graded = np.clip(luma[..., None] + (graded - luma[..., None]) * sat, 0, 255)
     lbl, _ = ndimage.label(mask)
     objs = ndimage.find_objects(lbl)
@@ -107,9 +117,9 @@ def _paste_leaf(canvas, leaf_im, stalk_xy, angle_rad, length_px, rng, shade=1.0,
     nw, nh = max(4, int(round(im.width * scale))), max(4, int(round(im.height * scale)))
     im = im.resize((nw, nh), Image.LANCZOS)
     arr = np.asarray(im, "f4")
-    # Crisp vein/edge micro-contrast plus natural leaf-to-leaf variation.
-    warm = rng.uniform(-0.08, 0.09)
-    tint = np.array([1.0 + warm, 1.0 + warm * 0.35, 1.0 - warm * 0.75], "f4") * shade * rng.uniform(0.84, 1.16)
+    # Crisp vein/edge micro-contrast plus natural leaf-to-leaf sparkle without crushing the average tone.
+    warm = rng.uniform(-0.07, 0.08)
+    tint = np.array([1.0 + warm, 1.0 + warm * 0.35, 1.0 - warm * 0.70], "f4") * shade * rng.uniform(0.86, 1.15)
     arr[..., :3] = np.clip(arr[..., :3] * tint, 0, 255)
     tinted = Image.fromarray(arr.astype("u1"), "RGBA")
     pad = int(np.hypot(nw, nh)) + 6
@@ -119,8 +129,8 @@ def _paste_leaf(canvas, leaf_im, stalk_xy, angle_rad, length_px, rng, shade=1.0,
     dx, dy = int(round(stalk_xy[0] - pad)), int(round(stalk_xy[1] - pad))
     if shadow:
         s_a = rot.getchannel("A").filter(ImageFilter.GaussianBlur(max(1.0, length_px * 0.045)))
-        sh = Image.new("RGBA", rot.size, (8, 12, 5, 0))
-        sh.putalpha(s_a.point(lambda v: int(v * 0.42)))
+        sh = Image.new("RGBA", rot.size, (20, 32, 14, 0))
+        sh.putalpha(s_a.point(lambda v: int(v * 0.28)))
         x0, y0 = max(0, dx + 2), max(0, dy + 3)
         x1, y1 = min(canvas.width, dx + 2 + rot.width), min(canvas.height, dy + 3 + rot.height)
         if x1 > x0 and y1 > y0:
@@ -166,43 +176,44 @@ def spray(kind, variant, leaves, size=CELL, seed=23):
     placements = []
 
     if kind in ("lime", "oak", "plum"):
-        # Multi-forked asymmetrical branch filling ~88% of the cell tightly, with 140-200 SMALL leaves and real dappled gaps.
-        stem_x = s * rng.uniform(0.36, 0.64)
-        stem_y = s * rng.uniform(0.90, 0.95)
-        base_a = -np.pi / 2 + rng.uniform(-0.22, 0.22)
-        main_pts, _ = _grow_twig(rng, (stem_x, stem_y), base_a, s * rng.uniform(0.76, 0.84), 10, rng.uniform(-0.03, 0.03), 0.11)
-        twigs.append((main_pts, s * 0.0085, s * 0.0028))
+        # Multi-forked compact-rounded branch with 160-210 true-scale leaves (8-12 cm on a 12 m tree) and dappled sky gaps.
+        stem_x = s * rng.uniform(0.42, 0.58)
+        stem_y = s * rng.uniform(0.86, 0.90)
+        base_a = -np.pi / 2 + rng.uniform(-0.18, 0.18)
+        main_pts, _ = _grow_twig(rng, (stem_x, stem_y), base_a, s * rng.uniform(0.68, 0.74), 10, rng.uniform(-0.025, 0.025), 0.10)
+        twigs.append((main_pts, s * 0.0080, s * 0.0026))
         branches = [main_pts]
-        # 6-7 spreading lateral limbs + secondary forklets creating distinct sub-clusters with real air windows between them.
+        # 7 spreading lateral limbs + secondary forklets kept inside a balanced rounded-irregular envelope so no prong sticks out.
         n_lat = 7 if kind != "plum" else 6
         for i in range(n_lat):
             idx = max(1, min(len(main_pts) - 2, int(1 + i * (len(main_pts) - 2) / n_lat)))
             side = 1 if (i + variant) % 2 == 0 else -1
             seg_d = main_pts[idx] - main_pts[idx - 1]
             seg_a = np.arctan2(seg_d[1], seg_d[0])
-            ba = seg_a + side * rng.uniform(0.55, 1.15)
-            # Lower/middle branches reach wide across the cell; upper branches taper into a feathery asymmetrical tip.
-            reach_f = 0.95 - 0.55 * ((idx / len(main_pts)) ** 1.3)
-            blen = s * rng.uniform(0.34, 0.48) * reach_f
-            bpts, _ = _grow_twig(rng, main_pts[idx], ba, blen, 6, side * rng.uniform(-0.04, 0.05), 0.14)
-            twigs.append((bpts, s * 0.0052, s * 0.0018))
+            ba = seg_a + side * rng.uniform(0.55, 1.12)
+            reach_f = 0.92 - 0.50 * ((idx / len(main_pts)) ** 1.25)
+            blen = s * rng.uniform(0.30, 0.40) * reach_f
+            bpts, _ = _grow_twig(rng, main_pts[idx], ba, blen, 6, side * rng.uniform(-0.04, 0.04), 0.12)
+            twigs.append((bpts, s * 0.0048, s * 0.0018))
             branches.append(bpts)
             for fork_at in (2, 4):
-                if blen > s * 0.22 and fork_at < len(bpts) - 1:
+                if blen > s * 0.18 and fork_at < len(bpts) - 1:
                     s_side = -side if fork_at == 2 else side
-                    sa = ba + s_side * rng.uniform(0.45, 0.92)
-                    spts, _ = _grow_twig(rng, bpts[fork_at], sa, blen * rng.uniform(0.45, 0.68), 4, 0.0, 0.16)
-                    twigs.append((spts, s * 0.0032, s * 0.0013))
+                    sa = ba + s_side * rng.uniform(0.45, 0.88)
+                    spts, _ = _grow_twig(rng, bpts[fork_at], sa, blen * rng.uniform(0.45, 0.65), 4, 0.0, 0.14)
+                    twigs.append((spts, s * 0.0030, s * 0.0013))
                     branches.append(spts)
 
-        # Small crisp individual leaves so every tree reads as thousands of tiny leaves, NOT big flat paddles.
-        leaf_long = {"lime": (0.056, 0.088), "oak": (0.064, 0.098), "plum": (0.052, 0.082)}[kind]
-        density = {"lime": 18, "oak": 15, "plum": 15}[kind]
-        min_gap = s * {"lime": 0.024, "oak": 0.030, "plum": 0.025}[kind]
+        # True-scale leaves: on a 12 m tree (~1.30-1.36 m near card), 0.062-0.088 / 0.059-0.084 of cell yields 8-12 cm leaves.
+        leaf_long = {"lime": (0.062, 0.088), "oak": (0.059, 0.084), "plum": (0.056, 0.082)}[kind]
+        density = {"lime": 20, "oak": 18, "plum": 17}[kind]
+        min_gap = s * {"lime": 0.023, "oak": 0.026, "plum": 0.024}[kind]
         placed_centres = []
+        cell_centre = np.array([s * 0.5, s * 0.5])
+        max_rad = s * 0.455
         for bpts in branches:
             total_l = sum(np.linalg.norm(b - a) for a, b in zip(bpts[:-1], bpts[1:]))
-            count = max(5, int(round(density * (total_l / (s * 0.34)))))
+            count = max(6, int(round(density * (total_l / (s * 0.32)))))
             for j in range(count):
                 f = (j + rng.uniform(0.10, 0.90)) / count
                 seg_f = f * (len(bpts) - 1)
@@ -211,20 +222,22 @@ def spray(kind, variant, leaves, size=CELL, seed=23):
                 at = bpts[si] * (1 - u) + bpts[si + 1] * u
                 d = bpts[si + 1] - bpts[si]
                 ta = np.arctan2(d[1], d[0])
-                sides = (1, -1) if (f > 0.78 and rng.random() < 0.7) else (1 if j % 2 == 0 else -1,)
+                sides = (1, -1) if (f > 0.72 and rng.random() < 0.75) else (1 if j % 2 == 0 else -1,)
                 for side in sides:
                     la = ta + side * rng.uniform(0.32, 1.22) if f < 0.92 else ta + rng.uniform(-0.42, 0.42)
-                    lpx = s * rng.uniform(*leaf_long) * (0.80 + 0.30 * (1.0 - abs(f - 0.65)))
+                    lpx = s * rng.uniform(*leaf_long) * (0.86 + 0.22 * (1.0 - abs(f - 0.60)))
                     centre = at + np.array([np.cos(la), np.sin(la)]) * (lpx * 0.5)
                     tip = at + np.array([np.cos(la), np.sin(la)]) * lpx
                     if not (inside(at) and inside(tip)):
                         continue
-                    # Enforce spacing on the front layer so leaves stay distinct with tiny dappled air gaps instead of clumping into a solid blob!
+                    # Keep outer leaf tips within a soft rounded envelope so no lone prong juts out against the sky.
+                    if np.hypot(*(tip - cell_centre)) > max_rad * rng.uniform(0.92, 1.04):
+                        continue
                     if sum(1 for c in placed_centres if np.hypot(*(centre - c)) < min_gap) >= 2:
                         continue
                     placed_centres.append(centre)
                     depth = rng.random() * 0.65 + 0.35 * f
-                    shade = 0.62 + 0.52 * depth
+                    shade = 0.74 + 0.42 * depth
                     jitter = np.array([rng.gauss(0, s * 0.006), rng.gauss(0, s * 0.006)])
                     placements.append((depth, at + jitter, la, lpx, shade))
 
@@ -260,7 +273,7 @@ def spray(kind, variant, leaves, size=CELL, seed=23):
                     tip = at + np.array([np.cos(la), np.sin(la)]) * lpx
                     if inside(at) and inside(tip):
                         depth = rng.random() * 0.6 + 0.4 * f
-                        placements.append((depth, at, la, lpx, 0.70 + 0.42 * depth))
+                        placements.append((depth, at, la, lpx, 0.82 + 0.32 * depth))
 
     elif kind == "willow":
         # Lush arched top cluster breaking into 5-6 graceful drooping curved weeping tresses with staggered wispy tips and open gaps.
@@ -292,7 +305,7 @@ def spray(kind, variant, leaves, size=CELL, seed=23):
                     tip = at + np.array([np.cos(la), np.sin(la)]) * lpx
                     if inside(at) and inside(tip):
                         depth = 0.20 + 0.45 * rng.random() + 0.35 * f
-                        placements.append((depth, at, la, lpx, 0.66 + 0.44 * depth))
+                        placements.append((depth, at, la, lpx, 0.80 + 0.32 * depth))
 
     elif kind == "conifer":
         # Lush broad fanning cypress/fir bough pad filling ~85% width x 92% height, with dark shadowed base and crisp feathery needle tips.
@@ -325,7 +338,7 @@ def spray(kind, variant, leaves, size=CELL, seed=23):
                 tip = at + np.array([np.cos(la), np.sin(la)]) * fan_len
                 if inside(at) and inside(tip):
                     depth = 0.22 * rng.random() + 0.52 * f + (0.26 if bi > 0 else 0.0)
-                    shade = 0.58 + 0.54 * min(1.0, depth)
+                    shade = 0.74 + 0.40 * min(1.0, depth)
                     placements.append((depth, at, la, fan_len, shade))
 
     placements.sort(key=lambda item: item[0])
@@ -351,16 +364,279 @@ def spray(kind, variant, leaves, size=CELL, seed=23):
     return out
 
 
+def _rasterise_bough(kind, variant, sheet_arr, size=CELL):
+    """
+    Orthographically render an actual multi-lobed outer bough from the detailed tree model into a whole-bough cell
+    for the simple model. Preserves exact physical leaf scale, real branching gaps between sub-lobes, feathered
+    perimeter leaves, and two-scale 3D self-shadowing that stays crisp across mip levels 1-4.
+    """
+    cards, near_card, _, far_card = MODELS[kind]
+    kind_idx = KINDS.index(kind)
+    seed = (100 if variant == 0 else 200) + kind_idx
+    shape = variant if kind in ("lime", "oak") else 0
+    det_part, lobes = _build_tree(kind, seed, cards, near_card, detailed=True, shape=shape)
+
+    pos = det_part["position"]
+    uvs = det_part["uv"]
+    col = det_part["colour"]
+    idx = det_part["index"]
+    is_bark_v = col[:, 0] > 0.5
+    tri_is_bark = is_bark_v[idx[:, 0]]
+    bark_tris = idx[tri_is_bark]
+    leaf_tris = idx[~tri_is_bark]
+    n_quads = len(leaf_tris) // 2
+    leaf_quads = leaf_tris.reshape(n_quads, 2, 3)
+    quad_v = np.stack([leaf_quads[:, 0, 0], leaf_quads[:, 0, 1], leaf_quads[:, 0, 2], leaf_quads[:, 1, 2]], axis=1)
+    quad_pos = pos[quad_v]  # (Q, 4, 3)
+    quad_cen = quad_pos.mean(axis=1)
+    quad_lobe = np.arange(n_quads) % len(lobes)
+    q_fn = np.cross(quad_pos[:, 1] - quad_pos[:, 0], quad_pos[:, 2] - quad_pos[:, 0])
+    q_fn /= np.maximum(np.linalg.norm(q_fn, axis=1, keepdims=True), 1e-6)
+
+    uv_span = 1.0 - 2.0 * 0.0025 * GRID
+    aspect = 1.42 if kind == "willow" else 1.0
+    half_w = (far_card / uv_span) * 0.5
+    half_h = half_w * aspect
+    depth_mult = {"lime": 0.85, "oak": 0.85, "plum": 0.85, "conifer": 0.80, "birch": 0.82, "willow": 1.00}[kind]
+    depth_half = half_w * depth_mult
+
+    def _frame_for(centre):
+        v_raw = np.array([centre[0], centre[1], 0.22 if kind == "conifer" else 0.12], "f4")
+        vn = float(np.linalg.norm(v_raw))
+        v_axis = v_raw / vn if vn > 1e-4 else np.array([1.0, 0.0, 0.1], "f4")
+        v_axis /= float(np.linalg.norm(v_axis))
+        up_w = np.array([0.0, 0.0, 1.0], "f4")
+        u_axis = up_w - v_axis * float(np.dot(up_w, v_axis))
+        u_axis /= max(float(np.linalg.norm(u_axis)), 1e-5)
+        r_axis = np.cross(v_axis, u_axis)
+        return r_axis, u_axis, v_axis
+
+    # For lime/oak/plum, render a whole primary limb (its 3 branching sub-lobes) so real branching sky gaps & multi-tuft
+    # structure span ~85% of the cell rather than collapsing into a single solid puffball.
+    selected_lobes = None
+    if kind in ("lime", "oak", "plum"):
+        n_limbs = 4 if kind == "plum" else 5
+        limb_idx = (1 + variant * 2) % n_limbs
+        selected_lobes = {limb_idx * 3, limb_idx * 3 + 1, limb_idx * 3 + 2}
+        l_pts = np.array([lobes[li][0] for li in selected_lobes], "f4")
+        centre = l_pts.mean(axis=0)
+    elif kind == "conifer":
+        # Pick 3 adjacent mid-lower whorl lobes so the far cell shows a wide layered feathery conifer bough.
+        mid_lobes = [(li, np.asarray(lc, "f4")) for li, (lc, _, _, tag) in enumerate(lobes) if 0.18 <= float(tag) <= 0.50]
+        anchor = mid_lobes[len(mid_lobes) // 3][1]
+        anchor_ang = float(np.arctan2(anchor[1], anchor[0]))
+        near_w = [
+            (li, lc) for li, lc in mid_lobes
+            if abs(((np.arctan2(lc[1], lc[0]) - anchor_ang + np.pi) % (2 * np.pi)) - np.pi) < 0.95
+        ]
+        selected_lobes = {li for li, _ in near_w}
+        centre = np.mean([lc for _, lc in near_w], axis=0)
+    elif kind == "willow":
+        # Pick one outer weeping limb (its dome lobe + 2 cascading tress lobes).
+        selected_lobes = {0, 1, 2}
+        centre = np.mean([lobes[li][0] for li in selected_lobes], axis=0)
+        centre[2] = max(0.38, centre[2] - 0.14)
+    else:
+        # Birch: 3-4 adjacent mid-crown outer branchlets.
+        outer_b = [(li, np.asarray(lc, "f4")) for li, (lc, _, _, tag) in enumerate(lobes) if tag == "outer"]
+        anchor = outer_b[len(outer_b) // 2][1]
+        anchor_ang = float(np.arctan2(anchor[1], anchor[0]))
+        near_b = [
+            (li, lc) for li, lc in outer_b
+            if abs(((np.arctan2(lc[1], lc[0]) - anchor_ang + np.pi) % (2 * np.pi)) - np.pi) < 1.15
+        ]
+        selected_lobes = {li for li, _ in near_b}
+        centre = np.mean([lc for _, lc in near_b], axis=0)
+
+    R, U, V = _frame_for(centre)
+    lobe_mask = np.isin(quad_lobe, list(selected_lobes))
+    if lobe_mask.sum() >= 10:
+        rel_l = quad_cen[lobe_mask] - centre
+        centre = centre + R * float(np.median(rel_l @ R)) + U * float(np.median(rel_l @ U))
+        R, U, V = _frame_for(centre)
+
+    S = size * 2
+    margin = S * 0.022
+    rel_v = pos - centre
+    vx = (rel_v @ R) / half_w
+    vy = (rel_v @ U) / half_h
+    vz = rel_v @ V
+    px = (vx * 0.5 + 0.5) * S
+    py = (0.5 - vy * 0.5) * S
+
+    q_px = px[quad_v]
+    q_py = py[quad_v]
+    q_vz = vz[quad_v].mean(axis=1)
+    q_rx = vx[quad_v].mean(axis=1)
+    q_ry = vy[quad_v].mean(axis=1)
+    face_ok = np.abs(q_fn @ V) >= (0.26 if kind == "willow" else 0.34)
+    inside_cell = (q_px.min(axis=1) >= margin) & (q_px.max(axis=1) <= S - margin) & (q_py.min(axis=1) >= margin) & (q_py.max(axis=1) <= S - margin)
+    # Keep cards belonging to this primary limb's sub-lobes (plus immediate depth neighbours) with a wide organic silhouette.
+    if kind == "willow":
+        top_arch = 0.72 - 0.30 * (q_rx ** 2)
+        env_ok = (np.abs(q_rx) <= 0.86) & (q_ry <= top_arch) & (q_ry >= -0.88)
+    else:
+        q_ang = np.arctan2(q_ry, q_rx)
+        phase = kind_idx * 1.7 + variant * 2.5
+        max_rad = 0.84 + 0.12 * np.cos(3.0 * q_ang + phase) + 0.08 * np.sin(5.0 * q_ang - phase * 0.7)
+        env_ok = np.hypot(q_rx, q_ry) <= max_rad
+
+    in_bough = inside_cell & face_ok & env_ok & lobe_mask & (np.abs(q_vz) <= depth_half)
+    kept_quads = np.nonzero(in_bough)[0]
+    if len(kept_quads) < 18:
+        in_bough = inside_cell & face_ok & env_ok & (np.abs(q_vz) <= depth_half)
+        kept_quads = np.nonzero(in_bough)[0]
+
+    # Cap density per sub-lobe so natural dappled sky windows remain open inside the bough instead of filling solid.
+    max_cards = {"lime": 42, "oak": 40, "plum": 34, "conifer": 44, "birch": 24, "willow": 42}[kind]
+    if len(kept_quads) > max_cards:
+        # Spatial + depth stride keeps the wide multi-sub-lobe footprint while leaving internal dappled gaps.
+        order = np.lexsort((q_vz[kept_quads], np.round(q_rx[kept_quads] * 4), np.round(q_ry[kept_quads] * 4)))
+        pick = np.linspace(0, len(order) - 1, max_cards).round().astype(int)
+        kept_quads = kept_quads[order[pick]]
+
+    # Collect interior woody branch twigs deep inside the bough so they peek through gaps without protruding past the foliage edge.
+    if kind == "birch":
+        kept_bark = np.array([], dtype=int)
+    else:
+        b_px = px[bark_tris]
+        b_py = py[bark_tris]
+        b_vz = vz[bark_tris].mean(axis=1)
+        b_r = np.hypot(vx[bark_tris].mean(axis=1), vy[bark_tris].mean(axis=1))
+        kept_bark = np.nonzero(
+            (b_px.min(axis=1) >= margin * 4) & (b_px.max(axis=1) <= S - margin * 4)
+            & (b_py.min(axis=1) >= margin * 4) & (b_py.max(axis=1) <= S - margin * 4)
+            & (np.abs(b_vz) <= depth_half * 0.75) & (b_r <= 0.42)
+        )[0]
+
+    out_rgb = np.zeros((S, S, 3), "f4")
+    out_a = np.zeros((S, S), "f4")
+    zbuf = np.full((S, S), -1e9, "f4")
+    bark_base = np.array([76.0, 64.0, 50.0], "f4")
+    sh_h, sh_w = sheet_arr.shape[:2]
+
+    def _draw_tri(v0, v1, v2, is_bark_tri, card_jitter=1.0):
+        x0, y0 = px[v0], py[v0]
+        x1, y1 = px[v1], py[v1]
+        x2, y2 = px[v2], py[v2]
+        denom = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)
+        if abs(denom) < 1e-4:
+            return
+        bx0 = max(0, int(np.floor(min(x0, x1, x2))))
+        bx1 = min(S, int(np.ceil(max(x0, x1, x2))) + 1)
+        by0 = max(0, int(np.floor(min(y0, y1, y2))))
+        by1 = min(S, int(np.ceil(max(y0, y1, y2))) + 1)
+        if bx1 <= bx0 or by1 <= by0:
+            return
+        gx = np.arange(bx0, bx1, dtype="f4") + 0.5
+        gy = np.arange(by0, by1, dtype="f4") + 0.5
+        inv_d = 1.0 / denom
+        w0 = ((y1 - y2) * (gx[None, :] - x2) + (x2 - x1) * (gy[:, None] - y2)) * inv_d
+        w1 = ((y2 - y0) * (gx[None, :] - x2) + (x0 - x2) * (gy[:, None] - y2)) * inv_d
+        w2 = 1.0 - w0 - w1
+        inside = (w0 >= -1e-4) & (w1 >= -1e-4) & (w2 >= -1e-4)
+        if not inside.any():
+            return
+        z = w0 * vz[v0] + w1 * vz[v1] + w2 * vz[v2]
+        z_slice = zbuf[by0:by1, bx0:bx1]
+        front = inside & (z > z_slice)
+        if not front.any():
+            return
+        d_norm = np.clip((z / max(depth_half, 1e-4)) * 0.5 + 0.5, 0.0, 1.0)
+        u_norm = np.clip(1.0 - (gy[:, None] / S), 0.0, 1.0)
+        if is_bark_tri:
+            shade = (0.64 + 0.30 * d_norm + 0.10 * u_norm)[front]
+            z_slice[front] = z[front]
+            out_rgb[by0:by1, bx0:bx1][front] = np.clip(bark_base * shade[:, None], 0, 255)
+            out_a[by0:by1, bx0:bx1][front] = 1.0
+            return
+        tu = w0 * uvs[v0, 0] + w1 * uvs[v1, 0] + w2 * uvs[v2, 0]
+        tv = w0 * uvs[v0, 1] + w1 * uvs[v1, 1] + w2 * uvs[v2, 1]
+        sx = np.clip(tu[front] * (sh_w - 1), 0.0, sh_w - 1.001)
+        sy = np.clip((1.0 - tv[front]) * (sh_h - 1), 0.0, sh_h - 1.001)
+        ix, iy = sx.astype("i4"), sy.astype("i4")
+        fx, fy = (sx - ix)[:, None], (sy - iy)[:, None]
+        c00 = sheet_arr[iy, ix]
+        c10 = sheet_arr[iy, ix + 1]
+        c01 = sheet_arr[iy + 1, ix]
+        c11 = sheet_arr[iy + 1, ix + 1]
+        samp = (c00 * (1.0 - fx) + c10 * fx) * (1.0 - fy) + (c01 * (1.0 - fx) + c11 * fx) * fy
+        pass_a = samp[:, 3] >= 0.44
+        if not pass_a.any():
+            return
+        fy_idx, fx_idx = np.nonzero(front)
+        fy_idx, fx_idx = fy_idx[pass_a], fx_idx[pass_a]
+        dn = d_norm[fy_idx, fx_idx]
+        un = u_norm[fy_idx, 0]
+        # Distinct depth-layered light and shade between sunlit outer sub-clusters and recessed inner clusters.
+        bough_shade = ((0.56 + 0.46 * dn + 0.18 * un) * card_jitter)[:, None]
+        warm = np.stack([1.0 + 0.05 * (dn - 0.5), 1.0 + 0.02 * (dn - 0.5), 1.0 - 0.06 * (dn - 0.5)], axis=1)
+        z_slice[fy_idx, fx_idx] = z[fy_idx, fx_idx]
+        out_rgb[by0:by1, bx0:bx1][fy_idx, fx_idx] = np.clip(samp[pass_a, :3] * bough_shade * warm, 0, 255)
+        out_a[by0:by1, bx0:bx1][fy_idx, fx_idx] = 1.0
+
+    for bi in kept_bark:
+        _draw_tri(int(bark_tris[bi, 0]), int(bark_tris[bi, 1]), int(bark_tris[bi, 2]), True)
+    b_rng = random.Random(700 + kind_idx * 31 + variant * 13)
+    for qi in kept_quads:
+        cj = b_rng.uniform(0.80, 1.20)
+        t0, t1 = leaf_quads[qi, 0], leaf_quads[qi, 1]
+        _draw_tri(int(t0[0]), int(t0[1]), int(t0[2]), False, cj)
+        _draw_tri(int(t1[0]), int(t1[1]), int(t1[2]), False, cj)
+
+    # Two-scale 3D bough self-shadowing from the z-buffer:
+    # 1) Sub-cluster tuft scale (sigma=26 px) survives mip 2-4 so distant crowns keep crisp sunlit/shaded leafy clumping.
+    # 2) Fine leaf-pocket scale (sigma=6 px) adds crisp local crevice depth close up.
+    opaque = out_a > 0.5
+    if opaque.any():
+        z_min = float(np.percentile(zbuf[opaque], 5))
+        z_fill = np.where(opaque, zbuf, z_min)
+        z_tuft = ndimage.gaussian_filter(z_fill, sigma=26.0)
+        z_fine = ndimage.gaussian_filter(z_fill, sigma=6.0)
+        z_sun = ndimage.gaussian_filter(np.roll(np.roll(z_fill, 14, axis=0), -10, axis=1), sigma=9.0)
+        occ_tuft = np.clip((z_tuft - zbuf) / max(depth_half * 0.75, 1e-4), 0.0, 1.0)
+        occ_fine = np.clip((z_fine - zbuf) / max(depth_half * 0.45, 1e-4), 0.0, 1.0)
+        occ_sun = np.clip((z_sun - zbuf) / max(depth_half * 0.65, 1e-4), 0.0, 1.0)
+        protrude = np.clip((zbuf - z_tuft) / max(depth_half * 0.65, 1e-4), 0.0, 1.0)
+        cav = np.clip(1.0 + 0.14 * protrude - 0.36 * occ_tuft - 0.24 * occ_fine - 0.30 * occ_sun, 0.44, 1.20)
+        # Keep recessed pockets lush deep green rather than grey-black.
+        cav_rgb = np.stack([cav * (0.91 + 0.09 * cav), cav, cav * (0.88 + 0.12 * cav)], axis=2)
+        out_rgb[opaque] = np.clip(out_rgb[opaque] * cav_rgb[opaque], 0, 255)
+
+        # Match luminance of visible bough pixels to the near spray cells (slightly -4% deeper on broadleaves to match
+        # the extra self-shadowing of 1,000-card detailed crowns).
+        b_lum = float((out_rgb[opaque] @ np.array([0.2126, 0.7152, 0.0722], "f4")).mean())
+        nc, nr = NEAR_CELLS[kind][0]
+        near_tile = sheet_arr[nr * size:(nr + 1) * size, nc * size:(nc + 1) * size]
+        nm = near_tile[..., 3] >= 0.44
+        n_lum = float((near_tile[nm, :3] @ np.array([0.2126, 0.7152, 0.0722], "f4")).mean()) if nm.any() else b_lum
+        match_ratio = 0.96 if kind in ("lime", "oak") else 1.0
+        gain = float(np.clip((n_lum * match_ratio) / max(b_lum, 1.0), 0.85, 1.32))
+        out_rgb[opaque] = np.clip(out_rgb[opaque] * gain, 0, 255)
+
+    rgba_hi = np.concatenate([np.clip(out_rgb, 0, 255), np.clip(out_a * 255.0, 0, 255)[..., None]], axis=2).astype("u1")
+    out = Image.fromarray(rgba_hi, "RGBA").resize((size, size), Image.LANCZOS)
+    rgb = out.convert("RGB").filter(ImageFilter.UnsharpMask(radius=1.1, percent=85, threshold=2))
+    return Image.merge("RGBA", (*rgb.split(), out.getchannel("A")))
+
+
 def leaf_texture(path, root=None):
-    """Compose all 16 photographic spray cells onto a 2048 x 2048 sheet, bleeding colour per cell so mipmaps never fringe or cross-bleed."""
+    """Compose all 16 cells onto a 2048 x 2048 sheet: photographic detailed sprays first, then far whole-bough cells rendered from detailed boughs."""
     root = Path(root) if root is not None else Path(__file__).resolve().parent.parent.parent
     sheet = Image.new("RGBA", (SHEET, SHEET), (0, 0, 0, 0))
     for kind in KINDS:
         photos = _extract_photo_leaves(root, kind)
         fallback = PHOTO_SETS[kind][4]
-        for v_idx, (col, row) in enumerate(CELLS[kind]):
+        for v_idx, (col, row) in enumerate(NEAR_CELLS[kind]):
             tile = bled(spray(kind, v_idx, photos, size=CELL), fallback)
             sheet.paste(tile, (col * CELL, row * CELL))
+    sheet_arr = np.asarray(sheet, "f4")
+    sheet_arr[..., 3] /= 255.0
+    for kind in KINDS:
+        fallback = PHOTO_SETS[kind][4]
+        for v_idx, (col, row) in enumerate(FAR_CELLS[kind]):
+            bough = bled(_rasterise_bough(kind, v_idx, sheet_arr, size=CELL), fallback)
+            sheet.paste(bough, (col * CELL, row * CELL))
     sheet.save(path, quality=92, method=6, exact=True)
 
 
@@ -493,7 +769,7 @@ def _skeleton(kind, shape, rng, detailed, bark):
             branch_tube(bark, t_pts_near, [thick * 1.38, thick * 1.02, thick * 0.88, thick * 0.48], sides=8, flare=0.36, ao_ends=(0.48, 0.34))
         else:
             t_pts_far = [up(0, 0, -0.02), up(lean[0] * 0.55, lean[1] * 0.55, f_z), up(lean[0], lean[1], trunk_top + 0.05)]
-            branch_tube(bark, t_pts_far, [thick * 1.34, thick * 0.88, thick * 0.14], sides=6, flare=0.18, ao_ends=(0.48, 0.34))
+            branch_tube(bark, t_pts_far, [thick * 1.34, thick * 0.88, thick * 0.14], sides=5, flare=0.18, ao_ends=(0.48, 0.34))
 
         n_limbs = params["limbs"]
         base_angles = np.linspace(0, 2 * np.pi, n_limbs, endpoint=False) + rng.uniform(0, 0.6)
@@ -517,7 +793,7 @@ def _skeleton(kind, shape, rng, detailed, bark):
             if detailed:
                 branch_tube(bark, [p0, p1, p2], [r0 * 1.14, r0 * 0.58, 0.0045], sides=5, ao_ends=(0.34, 0.44))
             elif i < (2 if kind == "plum" else 3):
-                branch_tube(bark, [p0, p2 * 0.85 + p0 * 0.15], [r0, 0.005], sides=4, ao_ends=(0.34, 0.44))
+                branch_tube(bark, [p0, p2 * 0.85 + p0 * 0.15], [r0, 0.005], sides=3, ao_ends=(0.34, 0.44))
 
             for sub in (-1, 1):
                 sa = a + sub * rng.uniform(0.42, 0.78)
@@ -644,16 +920,17 @@ def _add_card(leaves, shade, p, x, y, w, h, soft, uv_corner, uv_span, inner, fli
     shade.extend((lo, lo, hi, hi))
 
 
-def tree(kind, seed, cards, card, detailed=True, shape=0):
-    """Build one tree model (1 m tall, ~0.7 m nominal crown width) with hierarchical limbs, volumetric shading and photographic UVs."""
+def _build_tree(kind, seed, cards, card, detailed=True, shape=0):
+    """Build one tree model (1 m tall, ~0.7 m nominal crown width), returning (mesh_part, lobes)."""
     rng = np.random.default_rng(seed)
     bark = {k: [] for k in ("position", "normal", "uv", "index", "ao")}
     leaves = {k: [] for k in ("position", "normal", "uv", "index")}
     lobes = _skeleton(kind, shape, rng, detailed, bark)
     shade = []
-    # For far_oak, generate UV coordinates in lime's row so far_lime's shader shifts v by -0.25 for oak seamlessly.
+    # For far_oak, generate UV coordinates in far_lime's cells so far_lime's shader shifts v by -0.25 to far_oak seamlessly.
     uv_kind = "lime" if (not detailed and kind == "oak") else kind
-    uv_cells = [cell_uv(c, r) for c, r in CELLS[uv_kind]]
+    cell_table = NEAR_CELLS if detailed else FAR_CELLS
+    uv_cells = [cell_uv(c, r) for c, r in cell_table[uv_kind]]
     crown_mid = np.array([0.0, 0.0, 0.56 if kind != "conifer" else 0.44], "f4")
     max_r = max((np.hypot(c[0], c[1]) + rxy for c, rxy, _, _ in lobes), default=0.35)
 
@@ -667,62 +944,67 @@ def tree(kind, seed, cards, card, detailed=True, shape=0):
             dir_xy = np.array([c[0], c[1], 0.0], "f4")
             r_c = float(np.hypot(c[0], c[1]))
             out = dir_xy / max(r_c, 1e-4) if r_c > 0.02 else np.array([np.cos(k * 2.4), np.sin(k * 2.4), 0.0], "f4")
-            radial = rng.uniform(0.32, 1.06) if detailed else rng.uniform(0.28, 0.92)
-            jitter = np.array([rng.normal(0, rxy * 0.42), rng.normal(0, rxy * 0.42), rng.normal(0, 0.022)], "f4")
+            radial = rng.uniform(0.32, 1.04) if detailed else rng.uniform(0.24, 0.78)
+            jitter = np.array([rng.normal(0, rxy * (0.40 if detailed else 0.25)), rng.normal(0, rxy * (0.40 if detailed else 0.25)), rng.normal(0, 0.020)], "f4")
             p = np.array([c[0] * radial, c[1] * radial, c[2]], "f4") + jitter
-            p[2] = float(np.clip(p[2], 0.04, 0.97))
-            # Mix sweeping tiered fan boughs and angled exterior pads so the spire is full and layered from every view angle.
+            p[2] = float(np.clip(p[2], 0.05, 0.95))
             if k % 2 == 0:
                 y = out * rng.uniform(0.55, 0.85) + np.array([0.0, 0.0, -0.35 + 0.58 * tier_f], "f4")
                 y /= max(float(np.linalg.norm(y)), 1e-5)
                 x = np.cross(y, np.array([0.0, 0.0, 1.0]) + rng.normal(0, 0.22, 3))
             else:
-                y = np.array([out[0] * 0.25 + rng.normal(0, 0.18), out[1] * 0.25 + rng.normal(0, 0.18), 1.0], "f4")
+                y = np.array([out[0] * 0.25 + rng.normal(0, 0.16), out[1] * 0.25 + rng.normal(0, 0.16), 1.0], "f4")
                 y /= float(np.linalg.norm(y))
-                x = np.cross(y, out + rng.normal(0, 0.40, 3))
+                x = np.cross(y, out + rng.normal(0, 0.35, 3))
             x /= max(float(np.linalg.norm(x)), 1e-5)
-            w = card * rng.uniform(0.78, 1.20) * (1.12 - 0.50 * tier_f) * 0.5
-            h = w * rng.uniform(0.95, 1.22)
+            w = card * rng.uniform(0.82, 1.16) * (1.12 - 0.50 * tier_f) * 0.5
+            h = w * rng.uniform(0.95, 1.18)
             soft = out * 0.72 + np.array([0.0, 0.0, 0.45 + 0.25 * tier_f], "f4")
-            rad_share = np.clip(np.hypot(p[0], p[1]) / max(r_c * 1.10, 0.08), 0.0, 1.0)
-            inner = float(np.clip(0.16 + 0.62 * (rad_share ** 1.1) + 0.24 * tier_f, 0.10, 1.0))
+            rad_share = np.clip(np.hypot(p[0], p[1]) / max(r_c * 1.08, 0.08), 0.0, 1.0)
+            inner = float(np.clip(0.26 + 0.54 * (rad_share ** 1.05) + 0.22 * tier_f, 0.22, 1.0))
 
         elif kind == "willow":
             d = rng.normal(size=3)
             d /= max(float(np.linalg.norm(d)), 1e-5)
             if tag == "dome":
-                p = c + d * np.array([rxy, rxy, rz * 0.72]) * (rng.uniform(0.2, 1.0) ** 0.55)
-                hang_mult = rng.uniform(1.05, 1.38)
+                scale_f = rng.uniform(0.2, 0.92) ** 0.55 if detailed else rng.uniform(0.12, 0.62) ** 0.60
+                p = c + d * np.array([rxy, rxy, rz * 0.72]) * scale_f
+                hang_mult = rng.uniform(1.05, 1.35) if detailed else rng.uniform(1.22, 1.48)
             else:
                 drop = (rng.random() ** 1.12) * max(0.05, c[2] - 0.18)
-                p = np.array([c[0] + rng.normal(0, rxy * 0.60), c[1] + rng.normal(0, rxy * 0.60), c[2] - drop], "f4")
-                hang_mult = rng.uniform(1.30, 1.75)
+                spread_f = 0.58 if detailed else 0.36
+                p = np.array([c[0] + rng.normal(0, rxy * spread_f), c[1] + rng.normal(0, rxy * spread_f), c[2] - drop], "f4")
+                hang_mult = rng.uniform(1.30, 1.72) if detailed else rng.uniform(1.32, 1.56)
             out = np.array([p[0], p[1], 0.0], "f4")
             r_xy_p = float(np.hypot(p[0], p[1]))
             out = out / max(r_xy_p, 1e-4)
-            y = np.array([out[0] * rng.uniform(-0.14, 0.08) + rng.normal(0, 0.08), out[1] * rng.uniform(-0.14, 0.08) + rng.normal(0, 0.08), 1.0], "f4")
+            y = np.array([out[0] * rng.uniform(-0.12, 0.08) + rng.normal(0, 0.07), out[1] * rng.uniform(-0.12, 0.08) + rng.normal(0, 0.07), 1.0], "f4")
             y /= float(np.linalg.norm(y))
             az = rng.uniform(0, np.pi)
             x_dir = np.array([np.cos(az), np.sin(az), 0.0], "f4")
             x = np.cross(y, np.cross(x_dir, y))
             x /= max(float(np.linalg.norm(x)), 1e-5)
-            w = card * rng.uniform(0.80, 1.18) * 0.5
+            w = card * rng.uniform(0.84, 1.14) * 0.5
             h = w * hang_mult
             if p[2] - h < 0.10:
                 p[2] = 0.10 + h
             soft = out * 0.72 + np.array([0.0, 0.0, 0.52], "f4")
             rad_share = np.clip(r_xy_p / max(max_r * 0.92, 0.15), 0.0, 1.0)
             z_share = np.clip((p[2] - 0.16) / 0.72, 0.0, 1.0)
-            inner = float(np.clip(0.18 + 0.54 * (rad_share ** 1.1) + 0.30 * z_share, 0.12, 1.0))
+            inner = float(np.clip(0.28 + 0.48 * (rad_share ** 1.05) + 0.26 * z_share, 0.24, 1.0))
 
         elif kind == "birch":
             d = rng.normal(size=3)
             d /= max(float(np.linalg.norm(d)), 1e-5)
-            far = rng.uniform(0.25, 1.0) ** 0.55 if detailed else rng.uniform(0.18, 0.90) ** 0.60
+            far = rng.uniform(0.22, 0.94) ** 0.55 if detailed else rng.uniform(0.12, 0.60) ** 0.62
             p = c + d * np.array([rxy, rxy, rz]) * far
-            n = d * 0.55 + rng.normal(0, 0.55, 3) + np.array([0.0, 0.0, 0.25])
+            crown_out = (p - crown_mid) / max(float(np.linalg.norm(p - crown_mid)), 1e-4)
+            if detailed:
+                n = d * 0.52 + crown_out * 0.25 + rng.normal(0, 0.48, 3) + np.array([0.0, 0.0, 0.22])
+            else:
+                n = crown_out * 0.70 + d * 0.30 + rng.normal(0, 0.30, 3) + np.array([0.0, 0.0, 0.18])
             n /= max(float(np.linalg.norm(n)), 1e-5)
-            y = np.array([rng.normal(0, 0.35), rng.normal(0, 0.35), 1.0], "f4")
+            y = np.array([rng.normal(0, 0.30), rng.normal(0, 0.30), 1.0], "f4")
             y /= float(np.linalg.norm(y))
             x = np.cross(y, n)
             if float(np.linalg.norm(x)) < 1e-3:
@@ -730,19 +1012,30 @@ def tree(kind, seed, cards, card, detailed=True, shape=0):
             x /= float(np.linalg.norm(x))
             y = np.cross(n, x)
             y /= max(float(np.linalg.norm(y)), 1e-5)
-            w = card * rng.uniform(0.76, 1.22) * 0.5
-            h = w * rng.uniform(0.95, 1.20)
-            crown_out = (p - crown_mid) / max(float(np.linalg.norm(p - crown_mid)), 1e-4)
+            w = card * rng.uniform(0.84, 1.14) * 0.5
+            h = w * rng.uniform(0.95, 1.15)
             soft = crown_out * 0.62 + d * 0.38 + np.array([0.0, 0.0, 0.22], "f4")
-            inner = float(np.clip(0.24 + 0.42 * np.clip((p[2] - 0.24) / 0.68, 0, 1) + 0.36 * far * max(0.0, d[2] * 0.5 + 0.5), 0.18, 1.0))
+            inner = float(np.clip(0.32 + 0.38 * np.clip((p[2] - 0.24) / 0.68, 0, 1) + 0.32 * far * max(0.0, d[2] * 0.5 + 0.5), 0.28, 1.0))
 
         else:
             d = rng.normal(size=3)
             d /= max(float(np.linalg.norm(d)), 1e-5)
-            # Match far's outer lobe envelope tightly without letting lone peripheral cards stick out past the crown.
-            far = rng.uniform(0.28, 1.0) ** 0.48 if detailed else rng.uniform(0.18, 0.80) ** 0.55
+            # Keep far card centres pulled gently inward so far_card radius + offset matches near's silhouette without protruding cards.
+            far = rng.uniform(0.22, 0.94) ** 0.52 if detailed else rng.uniform(0.14, 0.62) ** 0.58
             p = c + d * np.array([rxy, rxy, rz]) * far
-            n = d * 0.60 + rng.normal(0, 0.54, 3) + np.array([0.0, 0.0, 0.22])
+            if not detailed:
+                inward = p - crown_mid
+                in_len = float(np.linalg.norm(inward))
+                if in_len > 0.10:
+                    p = p - (inward / in_len) * min(in_len * 0.12, 0.036)
+                p[2] = float(np.clip(p[2], 0.30, 0.92))
+            crown_out = (p - crown_mid) / max(float(np.linalg.norm(p - crown_mid)), 1e-4)
+            # Bias peripheral card normals outward so cards wrap the crown surface instead of jutting edge-on into the sky.
+            if detailed:
+                out_bias = 0.20 + 0.45 * max(0.0, (far - 0.55) / 0.45)
+                n = crown_out * out_bias + d * (0.62 - 0.22 * out_bias) + rng.normal(0, 0.46 - 0.12 * out_bias, 3) + np.array([0.0, 0.0, 0.20])
+            else:
+                n = crown_out * 0.68 + d * 0.32 + rng.normal(0, 0.34, 3) + np.array([0.0, 0.0, 0.18])
             n /= max(float(np.linalg.norm(n)), 1e-5)
             ref = rng.normal(size=3)
             x = np.cross(n, ref)
@@ -750,19 +1043,19 @@ def tree(kind, seed, cards, card, detailed=True, shape=0):
                 x = np.cross(n, np.array([0.0, 0.0, 1.0]))
             x /= float(np.linalg.norm(x))
             y = np.cross(n, x)
-            # Smaller, finer cards on the outer perimeter for feathery sky silhouettes; fuller cards deeper inside for volume.
-            edge_scale = (1.14 - 0.26 * far) if detailed else 1.0
-            w = card * edge_scale * rng.uniform(0.80, 1.20) * 0.5
-            h = w * rng.uniform(0.90, 1.12)
-            crown_out = (p - crown_mid) / max(float(np.linalg.norm(p - crown_mid)), 1e-4)
-            soft = crown_out * 0.55 + d * 0.45 + np.array([0.0, 0.0, 0.22], "f4")
+            # Finer cards on the outer perimeter for feathery sky silhouettes; fuller cards deeper inside for volume.
+            edge_scale = (1.12 - 0.30 * far) if detailed else 1.0
+            w = card * edge_scale * rng.uniform(0.86, 1.12) * 0.5
+            h = w * rng.uniform(0.92, 1.08)
+            soft = crown_out * 0.58 + d * 0.42 + np.array([0.0, 0.0, 0.22], "f4")
+            if not detailed:
+                soft = soft + rng.normal(0, 0.18, 3).astype("f4")
             crown_dist = np.clip(np.hypot(p[0], p[1]) / max(max_r * 0.95, 0.18), 0.0, 1.0)
             z_open = np.clip((p[2] - 0.26) / 0.64, 0.0, 1.0)
             lobe_open = far * (0.45 + 0.55 * max(0.0, d[2] * 0.5 + 0.5))
-            core_pen = 0.72 if tag == "inner" else 1.0
-            # Per-card subtle brightness flutter keeps shaded undersides lively instead of flat.
-            flutter = rng.uniform(0.88, 1.12)
-            inner = float(np.clip((0.14 + 0.34 * crown_dist + 0.32 * z_open + 0.28 * lobe_open) * core_pen * flutter, 0.12, 1.0))
+            core_pen = 0.84 if tag == "inner" else 1.0
+            flutter = rng.uniform(0.92, 1.08) if detailed else rng.uniform(0.84, 1.16)
+            inner = float(np.clip((0.28 + 0.30 * crown_dist + 0.26 * z_open + 0.22 * lobe_open) * core_pen * flutter, 0.26, 1.0))
 
         _add_card(leaves, shade, p, x, y, w, h, soft, uv_c, uv_s, inner, flip_u=flip_u)
 
@@ -778,17 +1071,23 @@ def tree(kind, seed, cards, card, detailed=True, shape=0):
     whole["colour"][:count, 1] = float(kind == "birch")
     whole["colour"][:count, 2] = bark_ao
     whole["colour"][count:, 2] = shade
+    return whole, lobes
+
+
+def tree(kind, seed, cards, card, detailed=True, shape=0):
+    """Build one tree model (1 m tall, ~0.7 m nominal crown width) with hierarchical limbs, volumetric shading and photographic UVs."""
+    whole, _ = _build_tree(kind, seed, cards, card, detailed=detailed, shape=shape)
     return {"tree": whole}
 
 
 # Cards and their size, near to and far away. Budgets keep detailed trees <= +20% of baseline and simple trees <= baseline.
 MODELS = {
-    "lime": (1060, 0.114, 56, 0.315),
-    "oak": (1120, 0.122, 56, 0.325),
-    "birch": (660, 0.115, 64, 0.255),
-    "conifer": (920, 0.152, 62, 0.280),
-    "willow": (760, 0.114, 60, 0.270),
-    "plum": (700, 0.116, 46, 0.305),
+    "lime": (1060, 0.112, 61, 0.285),
+    "oak": (1120, 0.118, 61, 0.295),
+    "birch": (660, 0.114, 64, 0.245),
+    "conifer": (920, 0.150, 62, 0.265),
+    "willow": (760, 0.114, 60, 0.260),
+    "plum": (700, 0.114, 50, 0.280),
 }
 TRUNK = {"lime": .021 * 1.25, "oak": .027 * 1.25, "birch": .0165, "conifer": .022, "willow": .028 * 1.25, "plum": .022 * 1.25}
 SOLID_WITHIN = 60.0

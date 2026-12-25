@@ -113,36 +113,71 @@ function coverageMipmaps(source: THREE.Texture, anisotropy: number): THREE.DataT
       }
     }
 
-    // Preserve per-cell alpha-test coverage while each cell still has at least 2 x 2 texels.
+    // Preserve per-cell alpha-test coverage while each cell still has at least 2 x 2 texels, using an alpha histogram for speed.
     const cellSize = nextSize / ATLAS_GRID;
     if (cellSize >= 2) {
+      const hist = new Uint32Array(256);
       for (let cy = 0; cy < ATLAS_GRID; cy++) {
         for (let cx = 0; cx < ATLAS_GRID; cx++) {
           const target = targetCoverage[cy * ATLAS_GRID + cx]!;
           if (target <= 0) continue;
           const y0 = cy * cellSize;
           const x0 = cx * cellSize;
-          const total = cellSize * cellSize;
+          const targetCount = target * cellSize * cellSize;
+          hist.fill(0);
+          for (let y = y0; y < y0 + cellSize; y++) {
+            const row = y * nextSize;
+            for (let x = x0; x < x0 + cellSize; x++) hist[next[(row + x) * 4 + 3]!]!++;
+          }
           let lo = 0.6;
           let hi = 2.4;
           for (let stepIdx = 0; stepIdx < 12; stepIdx++) {
             const mid = (lo + hi) * 0.5;
+            const minA = Math.max(14, Math.ceil(threshold / mid));
             let covered = 0;
-            for (let y = y0; y < y0 + cellSize; y++) {
-              for (let x = x0; x < x0 + cellSize; x++) {
-                const a = next[(y * nextSize + x) * 4 + 3]!;
-                if (a >= 14 && a * mid >= threshold) covered++;
-              }
-            }
-            if (covered / total < target) lo = mid;
+            for (let a = minA; a < 256; a++) covered += hist[a]!;
+            if (covered < targetCount) lo = mid;
             else hi = mid;
           }
           const scale = (lo + hi) * 0.5;
           for (let y = y0; y < y0 + cellSize; y++) {
+            const row = y * nextSize;
             for (let x = x0; x < x0 + cellSize; x++) {
-              const idx = (y * nextSize + x) * 4 + 3;
+              const idx = (row + x) * 4 + 3;
               const a = next[idx]!;
               next[idx] = a < 14 ? 0 : Math.min(255, Math.round(a * scale));
+            }
+          }
+          // Preserve leafy RGB micro-contrast across mid-distance mip levels (box downsampling otherwise averages tufts into flat clay).
+          if (cellSize >= 16 && cellSize <= 128) {
+            const copy = new Uint8Array(cellSize * cellSize * 3);
+            for (let ly = 0; ly < cellSize; ly++) {
+              const row = (y0 + ly) * nextSize;
+              for (let lx = 0; lx < cellSize; lx++) {
+                const p = (row + x0 + lx) * 4;
+                const d = (ly * cellSize + lx) * 3;
+                copy[d] = next[p]!;
+                copy[d + 1] = next[p + 1]!;
+                copy[d + 2] = next[p + 2]!;
+              }
+            }
+            const amount = cellSize <= 64 ? 0.38 : 0.28;
+            for (let ly = 1; ly < cellSize - 1; ly++) {
+              const row = (y0 + ly) * nextSize;
+              for (let lx = 1; lx < cellSize - 1; lx++) {
+                const p = (row + x0 + lx) * 4;
+                if (next[p + 3]! < 32) continue;
+                const c = (ly * cellSize + lx) * 3;
+                const l = c - 3;
+                const r = c + 3;
+                const u = c - cellSize * 3;
+                const b = c + cellSize * 3;
+                for (let ch = 0; ch < 3; ch++) {
+                  const mid = copy[c + ch]!;
+                  const avg = (copy[l + ch]! + copy[r + ch]! + copy[u + ch]! + copy[b + ch]!) * 0.25;
+                  next[p + ch] = Math.max(0, Math.min(255, Math.round(mid + (mid - avg) * amount)));
+                }
+              }
             }
           }
         }
@@ -249,7 +284,7 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
   ]);
   barkMap.wrapS = barkMap.wrapT = THREE.RepeatWrapping;
   barkMap.anisotropy = quality.anisotropy;
-  const leafMap = coverageMipmaps(rawLeafMap, quality.anisotropy);
+  const leafMap = coverageMipmaps(rawLeafMap, Math.min(4, quality.anisotropy));
 
   /** Build the shared bark + leaf material for 1, 2, or 4 crown-shape variants per draw call. */
   const makeMaterial = (variants: 1 | 2 | 4): THREE.MeshStandardNodeMaterial => {
@@ -319,30 +354,25 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
     const isSimple = step(1.5, share);
     const shown = mix(step(speckle.add(0.001), share), step(share.sub(2), speckle), isSimple);
 
-    // Sunlit outside, deeply shadowed interior cavities; slight warm tint on outer sunlit tips and world-space dapple.
+    // Sunlit outside, green shaded interior (light transmits and bounces between leaves instead of crushing to black).
     const worldN = vWorldNorm.normalize();
-    const sunDot = worldN.dot(SUN_DIR);
-    // Simple (far) trees have far fewer cards and no shadow maps beyond 140 m, so apply analytic self-shadowing to match near brightness.
-    const farSelfShade = mix(float(0.58), float(0.88), sunDot.smoothstep(-0.35, 0.58).mul(vOpenness.smoothstep(0.08, 0.88)));
-    const selfShade = mix(float(1.0), farSelfShade, isSimple);
-    const dapple = mx_noise_float(positionWorld.mul(1.8)).mul(0.08).add(1.0);
-    const depth = vOpenness.pow(1.15).mul(0.76).add(0.26).mul(selfShade).mul(dapple);
-    const outerWarm = mix(vec3(0.90, 0.96, 1.02), vec3(1.05, 1.02, 0.90), vOpenness);
+    const depth = vOpenness.mul(0.74).add(0.36);
+    const outerWarm = mix(vec3(0.95, 0.99, 0.98), vec3(1.03, 1.01, 0.94), vOpenness);
     const green = leaf.rgb.mul(depth).mul(outerWarm);
     material.colorNode = mix(green, trunk, isBark);
-    material.aoNode = mix(vOpenness.pow(1.10).mul(0.68).add(0.22).mul(selfShade), vOpenness.mul(0.70).add(0.26), isBark);
+    material.aoNode = mix(vOpenness.mul(0.46).add(0.30), vOpenness.mul(0.65).add(0.28), isBark);
     material.opacityNode = mix(leaf.a.mul(clearOfCamera), 1, isBark).mul(shown);
 
     // Leaves are lit as part of their crown lobes while guarded against grazing sky-mirror glints.
     const viewN = worldN.transformDirection(cameraViewMatrix).normalize();
-    material.normalNode = viewN.add(positionViewDirection.mul(viewN.dot(positionViewDirection).oneMinus().mul(0.46))).normalize();
-    material.roughnessNode = mix(float(0.88), float(0.95), isBark);
+    material.normalNode = viewN.add(positionViewDirection.mul(viewN.dot(positionViewDirection).oneMinus().mul(0.55))).normalize();
+    material.roughnessNode = mix(float(0.80), float(0.95), isBark);
 
-    // Warm chlorophyll-filtered translucency where thin sunlit leaves lie between the camera and the sun, kept below HDR white-out.
-    const backlit = positionWorld.sub(cameraPosition).normalize().dot(SUN_DIR).max(0).pow(3.5);
-    const thin = vOpenness.smoothstep(0.15, 0.88);
-    const backStrength = mix(float(0.28), float(0.14), isSimple);
-    material.emissiveNode = green.mul(vec3(0.95, 1.15, 0.25)).mul(backlit.mul(backStrength).mul(thin)).mul(isBark.oneMinus());
+    // Warm chlorophyll-filtered translucency towards the sun plus subtle green multi-scatter bounce in shaded crowns.
+    const backlit = positionWorld.sub(cameraPosition).normalize().dot(SUN_DIR).max(0).pow(2.4);
+    const thin = vOpenness.smoothstep(0.18, 0.90);
+    const scatter = vec3(0.95, 1.12, 0.32).mul(backlit.mul(0.26).mul(thin)).add(vec3(0.025, 0.038, 0.016));
+    material.emissiveNode = green.mul(scatter).mul(isBark.oneMinus());
 
     material.positionNode = Fn(() => {
       positionPrevious.assign(worldPos);
@@ -427,6 +457,8 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
   }));
   const ahead = new THREE.Vector3();
   const reach = DETAILED_TO * quality.treeRange;
+  // Low quality has no temporal smoothing over static screen-space dither, so swap cleanly at reach (hysteresis via SLACK avoids flicker).
+  const blend = quality.effects ? BLEND : 0;
   return {
     root,
     update(camera) {
@@ -444,7 +476,7 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
           writePose(det, tree.detail, tree.at, true, 0, variantOf(tree.kind, tree.at, false));
           det.mesh.instanceMatrix.needsUpdate = det.mesh.instanceColor!.needsUpdate = true;
         }
-        const share = close ? Math.min(1, Math.max(0, (reach - gap) / BLEND)) : 0;
+        const share = close ? (blend > 0 ? Math.min(1, Math.max(0, (reach - gap) / blend)) : 1) : 0;
         if (tree.detail !== undefined && (share !== tree.share || share === 0)) {
           det.instMeta.setZ(tree.detail, share);
           det.instMeta.needsUpdate = true;
@@ -499,8 +531,8 @@ const NOWHERE = new THREE.Matrix4().makeScale(0, 0, 0);
 function tone([x, y]: Placement): THREE.Color {
   const a = (((x * 0.618 + y * 0.387) % 1) + 1) % 1;
   const b = (((x * 0.293 + y * 0.719) % 1) + 1) % 1;
-  const bright = 0.86 + 0.24 * a;
-  return new THREE.Color(bright * (0.94 + 0.12 * b), bright * (0.97 + 0.06 * b), bright * (0.96 - 0.10 * b));
+  const bright = 0.88 + 0.22 * a;
+  return new THREE.Color(bright * (0.95 + 0.10 * b), bright * (0.98 + 0.05 * b), bright * (0.96 - 0.08 * b));
 }
 
 function placement([x, y, z, height, width]: Placement): THREE.Matrix4 {
