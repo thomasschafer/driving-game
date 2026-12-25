@@ -32,7 +32,7 @@ OPEN_SIDED = ("roof", "carport")     # Buildings with nothing below the roof but
 ISLAND = 420.0                # Square metres below which ground with road all round it is a traffic island.
 GREEN_USES = ("grass", "recreation_ground", "village_green", "cemetery", "meadow", "churchyard")
 # How far the ground's triangles may stray from the survey, by metres from the middle of the nearest road.
-ALLOWED = ((0, .010), (9, .018), (16, .035), (45, .07), (120, .12))
+ALLOWED = ((0, .010), (8, .018), (14, .05), (45, .09), (120, .15))
 
 
 class Bridge:
@@ -98,7 +98,7 @@ class Terrain:
         z, self.x0, self.y1 = data["z"] / 100.0, float(data["x0"]), float(data["y1"])
         # Fields are smoothed more than what's beside a road, where banks and steps matter.
         gap = self.gap_from([s.line for s in streets])
-        share = np.clip((gap - 18) / 25, 0, 1)
+        share = np.clip((gap - 10) / 18, 0, 1)
         self.z = ndimage.gaussian_filter(z, 1.5) * (1 - share) + ndimage.gaussian_filter(z, 3.5) * share
         self.bridges, self.flyovers, self.roads, self.waters, self.cuts = [], [], None, [], []
         self.level = np.zeros(z.shape, "f4")
@@ -470,7 +470,10 @@ class Layout:
         blocks = STRtree([p for p in homes if p.is_valid and p.area > 12])
         roads += turning_places(world, streets, blocks, area) + passing_places(streets, blocks)
         lanes = rounded(unary_union(roads)).buffer(1.2).buffer(-1.2).difference(self.solid.buffer(.9)).buffer(-.9).buffer(1.8).buffer(-.9)
-        self.lanes = lanes = flowing(lanes).difference(self.solid.buffer(.6)).buffer(-1).buffer(1.8).buffer(-.8).simplify(.02).intersection(area)
+        lanes = flowing(lanes).difference(self.solid.buffer(.6)).buffer(-1).buffer(1.8).buffer(-.8)
+        # However close the buildings are, every road that's open to traffic stays wide enough for a car.
+        least = unary_union([path.difference(flown).buffer(min(w / 2, 1.5)) for path, w, r in zip(paths, widths, ways) if public(r) and path.intersects(area)])
+        self.lanes = lanes = lanes.union(least.difference(self.solid.buffer(.12))).simplify(.02).intersection(area)
         beside = unary_union([p for s in streets for p in paved_beside(s)])
         walk = unary_union([lanes.buffer(PAVEMENT).intersection(beside), self.town.buffer(4.6), self.shops(14), self.decks]).difference(lanes).difference(self.solid.buffer(-.4)).intersection(area)
         # Scraps left by a corner aren't worth a kerb.

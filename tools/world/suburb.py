@@ -14,7 +14,7 @@ from streets import WIDTHS, frame_at, seeded
 
 STEEL = (.20, .215, .22)
 # Oncoming traffic needs somewhere to pull in: this many metres of road with nobody parked on either side, and how often.
-ROOM, STEEPEST_PARKED = 2.9, .14
+ROOM, STEEPEST_PARKED = 2.9, .135
 PASSING_PLACE, PASSING_EVERY = 15.0, 55.0
 
 

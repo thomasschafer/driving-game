@@ -109,7 +109,7 @@ def _doors(job):
     houses.use(context), use_atlases(atlases)
     houses.DOORS.clear()
     homes = dict(world, buildings=[b for b in world["buildings"] if tile.contains(Polygon(b["poly"]).centroid) and b["id"] not in LANDMARKS and b["id"] not in context["slabs_ids"]])
-    town.buildings(Batch(), homes, surface, {}, context["all_routes"])
+    town.buildings(Batch(), homes, surface, {})
     return [tuple(map(float, d)) for d in houses.DOORS]
 
 

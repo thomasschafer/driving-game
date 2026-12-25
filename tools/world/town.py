@@ -129,13 +129,13 @@ def look(batch, before):
     return [mean(0, [.30, .16, .11]), mean(1, [.21, .10, .065])]
 
 
-def buildings(batch, world, height, slabs, streets):
+def buildings(batch, world, height, slabs):
     """Everything that isn't a front on the High Street. Returns how those in the tile look from afar, by id."""
     looks, driven = {}, houses.get_context()["driven"]
     for b in world["buildings"]:
         batch.fine = Polygon(b["poly"]).distance(driven) < CLOSE
         before = {name: len(items) for name, items in batch.data.items()}
-        building(batch, b, height, slabs, streets)
+        building(batch, b, height, slabs)
         if batch.holds(*Polygon(b["poly"]).centroid.coords[0]):
             looks[b["id"]] = look(batch, before)
     batch.fine = True
@@ -171,7 +171,7 @@ def canopy(batch, poly, height, top):
         spin(batch, "metal", p, z, [(.12, -.1), (.12, top - z)], (.55, .55, .53), 8)
 
 
-def building(batch, b, height, slabs, streets):
+def building(batch, b, height, slabs):
     poly = Polygon(b["poly"])
     if not poly.is_valid:
         return
@@ -193,4 +193,4 @@ def building(batch, b, height, slabs, streets):
                 if g.area > 4:
                     mass(batch, Polygon(g.exterior).simplify(.05), ground, eaves, ridge, b["ridge_angle"], wall, "slate" if rng.random() < .4 else "tiles", tint, seed=b["id"])
         else:
-            mass(batch, poly.simplify(.05), ground, eaves, ridge, b["ridge_angle"], wall, "slate" if rng.random() < .35 else "tiles", tint, windows=poly.distance(streets) < 120, seed=b["id"])
+            mass(batch, poly.simplify(.05), ground, eaves, ridge, b["ridge_angle"], wall, "slate" if rng.random() < .35 else "tiles", tint, windows=True, seed=b["id"])

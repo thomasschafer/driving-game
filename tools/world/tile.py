@@ -87,7 +87,7 @@ def build(window, atlases, signs, out, rays):
     tile = shapely.box(i * TILE, j * TILE, (i + 1) * TILE, (j + 1) * TILE)
     batch = Batch(tile)
     houses.use(window["context"])
-    looks = town.buildings(batch, world, height, town.shops(batch, world, window["fronts"], signs), layout.everything)
+    looks = town.buildings(batch, world, height, town.shops(batch, world, window["fronts"], signs))
     rails = lay(batch, layout, height, window["triangles"], tile)
     cars, bays = park(batch, layout.town, height)
     gives = roads.junctions(world, layout)
@@ -113,8 +113,10 @@ def build(window, atlases, signs, out, rays):
         points = shapely.points(centres[:, :2])
         near, busy = shapely.distance(points, streets), shapely.distance(points, loop)
         return np.select([busy < 13, near < 10, busy < 40, near < 30], [2.3, 4.0, 6.0, 10.0], 25.0)
+    # Open ground is lit evenly enough to do with fewer.
+    ease = {"grass": 2.2, "asphalt_old": 1.4}
     for coarser in (1, 1.35, 1.8, 2.6, 4, 8):
-        cut = {name: subdivide(part | {"normal": part["normal"].copy()}, lambda c: detail(c) * coarser) if name not in PLAIN else part for name, part in parts.items()}
+        cut = {name: subdivide(part | {"normal": part["normal"].copy()}, lambda c: detail(c) * coarser * ease.get(name, 1)) if name not in PLAIN else part for name, part in parts.items()}
         if sum(len(part["index"]) for part in cut.values()) < MOST:
             break
     parts = cut
