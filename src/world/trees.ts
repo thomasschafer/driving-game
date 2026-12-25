@@ -28,6 +28,8 @@ const [NEAR_BLOCK, FAR_BLOCK] = [240, 400];
 const ALPHA_TEST = 0.44;
 /** Cells across each axis of leaves.webp (4 x 4 grid of power-of-two tiles). */
 const ATLAS_GRID = 4;
+/** The share of the sun that reaches the outermost leaves through others. */
+const FILTERED = 0.5;
 /** Sun direction matching src/render/sky.ts, for backlit leaf translucency. */
 const SUN_DIR = vec3(0.41, 0.74, 0.53);
 
@@ -356,10 +358,12 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
 
     // Sunlit outside, green shaded interior (light transmits and bounces between leaves instead of crushing to black).
     const worldN = vWorldNorm.normalize();
-    const depth = vOpenness.mul(0.74).add(0.36);
+    const depth = vOpenness.mul(0.64).add(0.34);
     const outerWarm = mix(vec3(0.95, 0.99, 0.98), vec3(1.03, 1.01, 0.94), vOpenness);
     const green = leaf.rgb.mul(depth).mul(outerWarm);
     material.colorNode = mix(green, trunk, isBark);
+    // Sun filters through a crown, so leaves in its shade keep some, more of it further out. All or nothing would pick out single cards.
+    material.receivedShadowNode = Fn(([shade]: [THREE.Node<'vec3'>]) => mix(shade, vec3(1), vOpenness.mul(FILTERED).mul(isBark.oneMinus()))) as unknown as typeof material.receivedShadowNode;
     material.aoNode = mix(vOpenness.mul(0.46).add(0.30), vOpenness.mul(0.65).add(0.28), isBark);
     material.opacityNode = mix(leaf.a.mul(clearOfCamera), 1, isBark).mul(shown);
 

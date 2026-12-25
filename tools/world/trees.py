@@ -906,12 +906,18 @@ def _skeleton(kind, shape, rng, detailed, bark):
     return lobes
 
 
+# How far the direction a card is lit from turns for each metre across it, on a tree 1 m tall.
+LIGHT_CURVE = 1.9
+
+
 def _add_card(leaves, shade, p, x, y, w, h, soft, uv_corner, uv_span, inner, flip_u=False):
     """Append one leaf quad with subtle per-corner openness gradient for micro-volume."""
     base = len(leaves["position"]) * 4
-    n = soft / max(float(np.linalg.norm(soft)), 1e-6)
+    # Turn the light gradually across the card, as over the rounded crown it's part of, so its edges don't show.
+    n = soft[None] + LIGHT_CURVE * np.array([-x * w - y * h, x * w - y * h, x * w + y * h, -x * w + y * h])
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-6)
     leaves["position"].append(np.array([p - x * w - y * h, p + x * w - y * h, p + x * w + y * h, p - x * w + y * h], "f4"))
-    leaves["normal"].append(np.repeat(n[None], 4, 0).astype("f4"))
+    leaves["normal"].append(n.astype("f4"))
     u0, u1 = (1.0, 0.0) if flip_u else (0.0, 1.0)
     leaves["uv"].append((uv_corner + uv_span * np.array([[u0, 0.0], [u1, 0.0], [u1, 1.0], [u0, 1.0]])).astype("f4"))
     leaves["index"].append(np.array([[0, 1, 2], [0, 2, 3]], "u4") + base)
@@ -1047,14 +1053,12 @@ def _build_tree(kind, seed, cards, card, detailed=True, shape=0):
             edge_scale = (1.12 - 0.30 * far) if detailed else 1.0
             w = card * edge_scale * rng.uniform(0.86, 1.12) * 0.5
             h = w * rng.uniform(0.92, 1.08)
-            soft = crown_out * 0.58 + d * 0.42 + np.array([0.0, 0.0, 0.22], "f4")
-            if not detailed:
-                soft = soft + rng.normal(0, 0.18, 3).astype("f4")
+            soft = crown_out * 0.80 + d * 0.20 + np.array([0.0, 0.0, 0.22], "f4")
             crown_dist = np.clip(np.hypot(p[0], p[1]) / max(max_r * 0.95, 0.18), 0.0, 1.0)
             z_open = np.clip((p[2] - 0.26) / 0.64, 0.0, 1.0)
             lobe_open = far * (0.45 + 0.55 * max(0.0, d[2] * 0.5 + 0.5))
             core_pen = 0.84 if tag == "inner" else 1.0
-            flutter = rng.uniform(0.92, 1.08) if detailed else rng.uniform(0.84, 1.16)
+            flutter = rng.uniform(0.92, 1.08)
             inner = float(np.clip((0.28 + 0.30 * crown_dist + 0.26 * z_open + 0.22 * lobe_open) * core_pen * flutter, 0.26, 1.0))
 
         _add_card(leaves, shade, p, x, y, w, h, soft, uv_c, uv_s, inner, flip_u=flip_u)
