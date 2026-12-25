@@ -426,6 +426,35 @@ def cabin():
     return out
 
 
+def driver():
+    """Whoever is at the wheel, seen only through tinted glass."""
+    y0 = -.385
+    seg = lambda q, a, b, r, wide=1.: _segment(q, np.array(a), np.array(b), wide) - r
+
+    def f(x, y, z):
+        q = np.stack([x, y - y0, z], -1)
+        head = (np.sqrt(((q - [-.205, 0, 1.345]) ** 2 / np.array([.098, .078, .120]) ** 2).sum(-1)) - 1) * .085
+        body = seg(q, (-.12, 0, .68), (-.235, 0, 1.00), .118, 1.45)
+        shoulders = seg(q, (-.235, -.150, 1.085), (-.235, .150, 1.085), .066)
+        d = smin(smin(body, shoulders, .06), seg(q, (-.225, 0, 1.10), (-.215, 0, 1.28), .054), .03)
+        d = smin(d, head, .018)
+        for s in (1, -1):
+            elbow = (.02, s * .265, .875)
+            d = smin(d, seg(q, (-.23, s * .185, 1.075), elbow, .050), .03)
+            d = smin(d, seg(q, elbow, (.455, s * .165, 1.02), .038), .02)
+        return d
+
+    return {"driver": [Surface(f, (-.42, y0 - .36, .55), (.52, y0 + .36, 1.50), .016, "x").parts()["x"]]}
+
+
+def _segment(q, a, b, wide):
+    """Distance from points to a line between a and b, with sideways distances counting for less if it's `wide`."""
+    k = np.array([1, 1 / wide, 1])
+    p, d = (q - a) * k, (b - a) * k
+    t = np.clip((p @ d) / (d @ d), 0, 1)
+    return np.linalg.norm(p - t[..., None] * d, axis=-1)
+
+
 def underside():
     """The rear subframe, suspension arms and tray that show between the wheels."""
     out = {"trim": [block((-1.49, 0, .30), (.62, .70, .16), .05), block((-2.12, 0, .315), (.56, .92, .10), .04), block((.0, 0, .235), (2.0, 1.30, .09), .03)], "satin": []}

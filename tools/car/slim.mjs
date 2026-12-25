@@ -6,6 +6,9 @@ import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { meshopt, prune, weld } from '@gltf-transform/functions';
 import { MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 
+/** How many metres of error going from full light to none counts as. */
+const SHADE_CARE = 0.008;
+
 const [input, output, table] = process.argv.slice(2);
 const limits = JSON.parse(table);
 if (!limits.default) throw new Error('No default limits');
@@ -20,8 +23,12 @@ for (const mesh of doc.getRoot().listMeshes()) {
     const [error, care] = limits[prim.getMaterial().getName()] ?? limits.default;
     const indices = new Uint32Array(prim.getIndices().getArray());
     const positions = new Float32Array(prim.getAttribute('POSITION').getArray());
-    const normals = new Float32Array(prim.getAttribute('NORMAL').getArray());
-    const [kept] = MeshoptSimplifier.simplifyWithAttributes(indices, positions, 3, normals, 3, [care, care, care], null, 0, error, ['ErrorAbsolute']);
+    const normals = prim.getAttribute('NORMAL').getArray();
+    const colours = prim.getAttribute('COLOR_0')?.getArray();
+    // Each vertex's normal, then how much light and dust it gets.
+    const surface = new Float32Array((positions.length / 3) * 5);
+    for (let i = 0; i < positions.length / 3; i++) surface.set([...normals.subarray(i * 3, i * 3 + 3), colours?.[i * 4] ?? 0, colours?.[i * 4 + 1] ?? 0], i * 5);
+    const [kept] = MeshoptSimplifier.simplifyWithAttributes(indices, positions, 3, surface, 5, [care, care, care, SHADE_CARE, SHADE_CARE / 2], null, 0, error, ['ErrorAbsolute']);
     prim.getIndices().setArray(new Uint32Array(kept));
   }
 }

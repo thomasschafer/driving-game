@@ -22,7 +22,7 @@ page.on('pageerror', (e) => console.log('pageerror', e.message.slice(0, 300)));
 await page.goto(`http://localhost:${process.env.PORT ?? 5173}/?still&ratio=1&road=town&s=300`);
 await page.waitForFunction(() => document.documentElement.dataset.complete === 'yes', null, { timeout: 180000 });
 await page.evaluate(async () => {
-  for (const id of ['hud', 'help', 'credits']) document.getElementById(id).style.display = 'none';
+  for (const id of ['hud', 'help', 'credits', 'map', 'cog']) document.getElementById(id).style.display = 'none';
   window.routes = (await (await fetch('/assets/ground.json')).json()).routes;
 });
 for (const [i, view] of views.entries()) {

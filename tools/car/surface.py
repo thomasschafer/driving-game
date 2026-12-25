@@ -53,8 +53,9 @@ def polyline_sdf(points, line, width):
 class Surface:
     """A triangle mesh on f = 0 whose triangles carry a material label."""
 
-    def __init__(self, f, lo, hi, cell, label):
-        self.f = f
+    def __init__(self, f, lo, hi, cell, label, ease=1.5e-3):
+        """`ease` is the distance in metres over which a sudden change of bend is spread, as far as light can tell."""
+        self.f, self.ease = f, ease
         axes = [np.arange(a, b + cell, cell) for a, b in zip(lo, hi)]
         volume = np.stack([f(*np.meshgrid([x], axes[1], axes[2], indexing="ij"))[0] for x in axes[0]]).astype("f4")
         v, t, _, _ = marching_cubes(volume, 0.0, spacing=(cell,) * 3)
@@ -76,7 +77,7 @@ class Surface:
                          self.f(x, y, z + h) - self.f(x, y, z - h)], 1) / (2 * h)
 
     def normals(self, p):
-        g = self.gradient(p)
+        g = self.gradient(p, self.ease)
         return g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-9)
 
     def cut(self, field):
@@ -123,9 +124,20 @@ class Surface:
         self.label = np.concatenate([self.label[keep], self.label[crossed][parent]])
         self.depth = np.concatenate([self.depth[keep], self.depth[crossed][parent]])
 
-    def refine(self, field, size, sealed=False):
+    def refine_bends(self, angle, size, where):
+        """Split triangles whose middles satisfy `where` until none turns through more than `angle` radians, down to edges of `size`, so that reflections don't zigzag where the shape bends tightly."""
+        def bend(p):
+            chosen = where(p.mean(1))
+            n = self.normals(p[chosen].reshape(-1, 3)).reshape(-1, 3, 3)
+            chosen[chosen] = np.minimum(np.minimum((n[:, 0] * n[:, 1]).sum(1), (n[:, 1] * n[:, 2]).sum(1)), (n[:, 2] * n[:, 0]).sum(1)) < np.cos(angle)
+            return chosen
+
+        self.refine(None, size, True, bend)
+
+    def refine(self, field, size, sealed=False, chosen=None):
         """
         Split triangles inside an outline until their edges are shorter than `size`, for features finer than the base mesh.
+        Instead of an outline, `chosen` can say which triangles to split, given their corners.
         `sealed` also splits their neighbours to match, without which parts() can't find some of the walls between depths, and
         lays the new corners on the surface instead of on the old triangles.
         """
@@ -133,7 +145,8 @@ class Surface:
         while True:
             p = self.v[self.t]
             longest = np.linalg.norm(p - np.roll(p, -1, 1), axis=2).max(1)
-            big = (longest > size) & (field(p.mean(1)) < longest)
+            big = longest > size
+            big[big] = chosen(p[big]) if chosen else field(p[big].mean(1)) < longest[big]
             if not big.any():
                 break
             tri = self.t[big]
