@@ -117,7 +117,7 @@ def parked(batch, world, layout, height, clearway):
             car = Fleet(rng, HOMES, HOME_PLATES).car(kind, at, heading, height, KERB if up else 0, side * facing, space.plate)
             shape = Polygon(outline(car))
             # Nobody blocks a drive, another road or the way past.
-            if not clearway.intersects(shape) and not len(drives.query(shape.buffer(1.2), predicate="intersects")) and passable(layout, road, s, shape) and not across(others, tree, line, shape):
+            if abs(car["pitch"]) < STEEPEST_PARKED and not clearway.intersects(shape) and not len(drives.query(shape.buffer(1.2), predicate="intersects")) and passable(layout, road, s, shape) and not across(others, tree, line, shape):
                 cars.append(car)
     return cars
 

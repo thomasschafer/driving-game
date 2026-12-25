@@ -9,7 +9,7 @@ from landmarks import ASHLAR_TRIM, _gothic_window, _octagonal_prism, _outward_tr
 from streets import seeded
 
 STONE, SMALL_STONE = (1.0, .88, .70), (.90, .80, .64)
-CLAY, LEAD = (.62, .46, .40), (.50, .53, .56)
+CLAY, LEAD = (.50, .38, .34), (.50, .53, .56)
 # The school's grounds, and its towers as the survey sees them: (where, how high, how wide, whether it has a spire).
 GROUNDS = Polygon([(-1190, 1150), (-1010, 1090), (-560, 1085), (-470, 1150), (-520, 1330), (-560, 1460), (-1190, 1500)])
 TOWERS = {151308932: ((-752.5, 1227.5, 27, 5.6, True), (-726.5, 1235.5, 19, 4.4, True)), 151308949: ((-695.5, 1200.5, 36, 6.4, True),), 151308939: ((-619.5, 1175.5, 26, 5.4, True),),

@@ -541,6 +541,8 @@ def between(fence, plots, layout):
             ends.append(middle + d * sign * hit.distance(Point(middle)))
         if len(ends) == 2 and np.linalg.norm(ends[1] - ends[0]) > .6:
             line = LineString(ends)
+            if line.intersects(layout.lanes):
+                continue
             pts = np.array([line.interpolate(k, normalized=True).coords[0] for k in np.linspace(0, 1, max(2, int(round(line.length / 1.8)) + 1))])
             fence.rails(pts, 1.8, "boards"), fence.walls.append(line)
 

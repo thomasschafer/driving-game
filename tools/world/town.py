@@ -107,6 +107,9 @@ def shops(batch, world, fronts, signs):
             u = (b - a) / np.linalg.norm(b - a)
             back = np.array([-u[1], u[0]]) * f["deep"] * 2
             slabs.setdefault(f["id"], []).append(Polygon([a, b, b + back, a + back]))
+            if f["style"].arch is not None:
+                # The passage behind an archway needs something underfoot, as there's no ground indoors.
+                flat_polygon(batch, "asphalt_old", slabs[f["id"]][-1], lambda p, z=f["ground"]: np.full(len(p), z - .015), (.62, .60, .58))
             flanks(batch, a, b, f, others)
     return slabs
 

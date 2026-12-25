@@ -112,8 +112,8 @@ def hedge(batch, points, ground, tall, rng, deep=.36, sprite="hedge", tone=1.0):
 def bramble(batch, at, z, wide, tall, rng):
     """A mound of brambles or a leafy sapling: a few big sprays, dark inside and lighter on top."""
     shade = rng.uniform(.52, .82)
-    for k in range(5 if wide < 1.6 else 7):
+    for k in range(int(4 + 1.9 * (wide + tall))):
         a, h = k * 2.4 + rng.uniform(-.4, .4), rng.uniform(.18, .72)
-        reach = wide * rng.uniform(.10, .34)
+        reach = wide * rng.uniform(.12, .42)
         out = bearing(a) * .9 + UP * h
-        leafy(batch, "shrub" if rng.random() < .7 else "hedge", [at[0] + np.cos(a) * reach, at[1] + np.sin(a) * reach, z + tall * h], out, max(wide, tall) * rng.uniform(.55, .85), rng, np.array([shade * .92, shade, shade * .74]) * (.72 + .45 * h))
+        leafy(batch, "shrub" if rng.random() < .7 else "hedge", [at[0] + np.cos(a) * reach, at[1] + np.sin(a) * reach, z + tall * h], out, min(max(wide, tall) * .7, 1.2) * rng.uniform(.75, 1.1), rng, np.array([shade * .92, shade, shade * .74]) * (.72 + .45 * h))

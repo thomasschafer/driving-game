@@ -302,7 +302,7 @@ def rounded(lanes):
     Islands and the gaps between roads stay as they are.
     """
     islands = unary_union([Polygon(r) for g in polygons(lanes) for r in g.interiors if Polygon(r).area < ISLAND]).buffer(-.05)
-    for radius, most in ((6.0, 70.0), (18.0, 7.0)):
+    for radius, most in ((7.5, 100.0), (18.0, 7.0)):
         corners = polygons(lanes.buffer(radius).buffer(-radius).difference(lanes))
         lanes = unary_union([lanes, *(c.buffer(.01) for c in corners if c.area < most and not c.intersects(islands))])
     return lanes
