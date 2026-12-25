@@ -46,7 +46,7 @@ const GROUPS = {
   reflections: {
     low: { reflectionSize: 128, reflectionWalk: false, reflectionInterval: 2 },
     medium: { reflectionSize: 256, reflectionWalk: false, reflectionInterval: 2 },
-    high: { reflectionSize: 512, reflectionWalk: true, reflectionInterval: 1 },
+    high: { reflectionSize: 768, reflectionWalk: true, reflectionInterval: 1 },
     ultra: { reflectionSize: 1024, reflectionWalk: true, reflectionInterval: 1 },
   },
   scenery: {
