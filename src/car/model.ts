@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { float, mix, mx_noise_float, normalView, positionGeometry, positionViewDirection, pmremTexture, uniform, uv, vec2, vec3 } from 'three/tsl';
+import { float, mix, mx_noise_float, normalView, positionGeometry, positionViewDirection, uniform, uv, vec2, vec3 } from 'three/tsl';
 import { dequantised } from '../render/geometry';
 import type { Assets } from '../assets';
 import { DETAIL_LAYER, SHADOW_LAYER } from '../render/layers';
@@ -69,8 +69,7 @@ function tread<M extends THREE.MeshPhysicalNodeMaterial>(m: M): M {
   return m;
 }
 
-function materials(environment: THREE.Texture, lamps: Lamps, smear: Glow): Record<string, THREE.Material> {
-  const reflections = pmremTexture(environment);
+function materials(reflections: THREE.Node, lamps: Lamps, smear: Glow): Record<string, THREE.Material> {
   const make = (options: THREE.MeshPhysicalNodeMaterialParameters) => {
     const m = new THREE.MeshPhysicalNodeMaterial(options);
     m.envNode = reflections;
@@ -185,6 +184,8 @@ function smeared<M extends THREE.MeshPhysicalNodeMaterial>(m: M, smear: Glow): M
 /** The visible car, posed from the physics each frame. */
 export class CarModel {
   readonly root = new THREE.Group();
+  /** Everything but the shading on the road, which the car's reflections need to show too. */
+  readonly solid = new THREE.Group();
   private readonly body = new THREE.Group();
   private readonly wheels: { steer: THREE.Group; spin: THREE.Object3D; index: number }[] = [];
   private readonly blades: THREE.Object3D[] = [];
@@ -201,8 +202,8 @@ export class CarModel {
     this.shade = CarModel.underside(spec);
     this.spill = this.brakeSpill();
     this.shade.add(this.spill);
-    this.root.add(this.body, this.shade);
-    this.shade.layers.set(DETAIL_LAYER);
+    this.solid.add(this.body);
+    this.root.add(this.solid, this.shade);
     this.spill.layers.set(DETAIL_LAYER);
   }
 
@@ -232,7 +233,7 @@ export class CarModel {
     return mesh;
   }
 
-  static async load(assets: Assets, file: string, spec: CarSpec, environment: THREE.Texture): Promise<CarModel> {
+  static async load(assets: Assets, file: string, spec: CarSpec, environment: THREE.Node): Promise<CarModel> {
     const { scene } = await assets.model(file);
     scene.updateMatrixWorld(true);
     const car = new CarModel(spec);
@@ -284,7 +285,7 @@ export class CarModel {
         if (!found) throw new Error(`${file}'s wheel has no ${name}`);
         list.push(found);
       }
-      car.root.add(steer);
+      car.solid.add(steer);
       car.wheels.push({ steer, spin, index });
     }
     return car;

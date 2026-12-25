@@ -55,7 +55,7 @@ async function start(): Promise<void> {
   const reflections = new Reflections(renderer, scene, quality.reflectionSize);
   const loadingCars = CarModels.load(assets, quality, reflections.texture);
   const spawn = parseSpawn(params.get('at')) ?? alongRoute(params.get('s'), ground.meta.routes[params.get('road') ?? 'town']) ?? ground.meta.spawn;
-  const [street, trees, cars, parked, roads, model, people] = await Promise.all([loadStreet(assets, quality, reflections.texture), loadTrees(assets, quality), loadingCars, loadParked(assets, quality, loadingCars), Roads.load(assets), CarModel.load(assets, quality.carModel, EX90, reflections.texture), loadPeople(assets, ground, quality, reflections.texture, spawn, params.has('still'))]);
+  const [street, trees, cars, parked, roads, model, people] = await Promise.all([loadStreet(assets, quality, reflections.texture), loadTrees(assets, quality), loadingCars, loadParked(assets, quality, loadingCars), Roads.load(assets), CarModel.load(assets, quality.carModel, EX90, reflections.near(quality.reflectionSteps)), loadPeople(assets, ground, quality, reflections.texture, spawn, params.has('still'))]);
   scene.add(street.root, trees.root, parked.root, cars.crowds.root, model.root, people.root);
 
   let vehicle = new Vehicle(EX90, ground, spawn);
@@ -75,14 +75,14 @@ async function start(): Promise<void> {
 
   const pipeline = createPipeline(renderer, scene, chase.camera, quality.effects);
   const probe = new THREE.Vector3();
-  const place = () => probe.set(vehicle.x, vehicle.z + 1.1, -vehicle.y);
+  const place = () => probe.set(vehicle.x, vehicle.z + Reflections.HEIGHT, -vehicle.y);
 
   const reset = () => {
     vehicle = new Vehicle(EX90, ground, spawn);
     chase.follow(vehicle);
     others = new Traffic(roads, ground, traffic, playerOf(vehicle));
     people.reset(spawn);
-    sun.withShadowsHeld(() => reflections.refresh(place(), [model.root]));
+    sun.withShadowsHeld(() => reflections.refresh(place(), [model.solid]));
   };
   const audio = new CarAudio();
   if (import.meta.env.DEV) Object.assign(window, { game: { THREE, audio, camera: chase.camera, look: LOOK, brick: BRICK, sunlight: sun.light, scene, model, sun, renderer, people, get vehicle() { return vehicle; }, get traffic() { return others; } } });
@@ -119,7 +119,7 @@ async function start(): Promise<void> {
   // The shadows follow whichever camera renders first, so the main view has to.
   sun.update();
   pipeline.render();
-  sun.withShadowsHeld(() => reflections.refresh(place(), [model.root]));
+  sun.withShadowsHeld(() => reflections.refresh(place(), [model.solid]));
 
   const speed = element('speed');
   element('message').hidden = true;
@@ -160,7 +160,7 @@ async function start(): Promise<void> {
     for (const part of [street, parked]) part.update(chase.camera.position);
     pipeline.render();
     pipeline.meter(dt);
-    if (frames % quality.reflectionInterval === 0) sun.withShadowsHeld(() => reflections.step(place(), [model.root]));
+    if (frames % quality.reflectionInterval === 0) sun.withShadowsHeld(() => reflections.step(place(), [model.solid]));
     minimap.update(vehicle, dt);
     speed.textContent = String(Math.round(Math.abs(vehicle.forward) * MPH));
     document.documentElement.dataset.frames = String(++frames);

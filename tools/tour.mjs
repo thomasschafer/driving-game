@@ -22,7 +22,7 @@ page.on('pageerror', (e) => console.log('pageerror', e.message.slice(0, 300)));
 await page.goto(`http://localhost:${process.env.PORT ?? 5173}/?still&ratio=1&road=town&s=300`);
 await page.waitForFunction(() => document.documentElement.dataset.complete === 'yes', null, { timeout: 180000 });
 await page.evaluate(async () => {
-  for (const id of ['hud', 'help', 'credits']) document.getElementById(id).style.display = 'none';
+  for (const id of ['hud', 'help', 'credits', 'map']) document.getElementById(id).style.display = 'none';
   // Pressing R puts the car back at its starting point, so moving that point moves the car.
   const { people, model, camera, THREE } = window.game;
   const reset = people.reset.bind(people);

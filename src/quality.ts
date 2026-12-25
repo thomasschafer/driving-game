@@ -8,6 +8,8 @@ export interface Quality {
   readonly shadowCascades: number;
   readonly shadowDistance: number;
   readonly reflectionSize: number;
+  /** How many times the end of each ray that the car reflects is corrected. */
+  readonly reflectionSteps: number;
   /** Frames between redrawing faces of the reflection. */
   readonly reflectionInterval: number;
   /** Multiplies how far away small details are drawn. */
@@ -29,13 +31,13 @@ export interface Quality {
 
 const HIGH: Quality = {
   carModel: 'ex90.glb', pixelRatio: 1.5, smallTextures: false, anisotropy: 8, shadowSize: 2048, shadowCascades: 3, shadowDistance: 170,
-  reflectionSize: 512, reflectionInterval: 1, detailRange: 1, treeRange: 1, woodland: 1, effects: true, traffic: 19,
+  reflectionSize: 512, reflectionSteps: 4, reflectionInterval: 1, detailRange: 1, treeRange: 1, woodland: 1, effects: true, traffic: 19,
   people: 60, peopleNear: 24, peopleRange: 120, peopleDetailRange: 25,
 };
 
 const LOW: Quality = {
   carModel: 'ex90-lite.glb', pixelRatio: 1.5, smallTextures: true, anisotropy: 4, shadowSize: 1024, shadowCascades: 2, shadowDistance: 80,
-  reflectionSize: 128, reflectionInterval: 2, detailRange: 0.6, treeRange: 0.4, woodland: 0.45, effects: false, traffic: 11,
+  reflectionSize: 256, reflectionSteps: 2, reflectionInterval: 2, detailRange: 0.6, treeRange: 0.4, woodland: 0.45, effects: false, traffic: 11,
   people: 25, peopleNear: 7, peopleRange: 115, peopleDetailRange: 22,
 };
 
