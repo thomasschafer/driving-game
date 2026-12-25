@@ -201,7 +201,7 @@ def buildings(batch, world, height, slabs, roads):
             mass(batch, poly.simplify(.05), ground, eaves, ridge, b["ridge_angle"], wall, "slate" if rng.random() < .35 else "tiles", tint, windows=poly.distance(roads) < 120, seed=b["id"])
     for key, make in LANDMARKS.items():
         b = next(b for b in world["buildings"] if b["id"] == key)
-        make(batch, b, float(height(np.array(b["poly"])).min()) + KERB)
+        make(batch, b, float(height(np.array(b["poly"])).min()) + KERB, height)
 
 
 def drivable(world, layout, height, posts, cars, rails):

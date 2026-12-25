@@ -18,6 +18,7 @@ from shapely.ops import unary_union
 import details
 import houses
 from kit import Frame, block_of, polygons
+from landmarks import LANDMARKS
 from mass import flank_window
 from plants import leafy
 from sprites import DECAL, corners
@@ -468,8 +469,8 @@ def dress(batch, world, height, driven):
     at = shapely.get_coordinates(np.concatenate(line))
     road = np.column_stack([at, height(at) + EYE])
     tags = houses.get_context()["eff_tags"]
-    footprints = [(Polygon(b["poly"]), tags.get(b["id"], b["tags"])) for b in world["buildings"]]
-    tree = STRtree([p for p, _ in footprints])
+    footprints = [(Polygon(b["poly"]), tags.get(b["id"], b["tags"]), b["id"]) for b in world["buildings"]]
+    tree = STRtree([p for p, _, _ in footprints])
     roofs = STRtree([Point(p.mean(0)) for name in WALLS for p, *_ in batch.data.get(name, ()) if len(p) == 4])
     tops = np.array([p[:, 2].max() for name in WALLS for p, *_ in batch.data.get(name, ()) if len(p) == 4])
     walls = survey(batch, height, driven, tracer, road)
@@ -477,7 +478,10 @@ def dress(batch, world, height, driven):
     for share, wall in walls:
         rng = random.Random(int(abs(wall.f.o[0]) * 97 + abs(wall.f.o[1]) * 389 + wall.u1 * 13))
         behind = wall.f.at((wall.u0 + wall.u1) / 2, 0, -.6)[:2]
-        owner = next((footprints[i][1] for i in tree.query(Point(behind), predicate="intersects")), {})
+        hit = next(((footprints[i][1], footprints[i][2]) for i in tree.query(Point(behind), predicate="intersects")), ({}, None))
+        owner, owner_id = hit
+        if owner_id in LANDMARKS:
+            continue
         sacred = owner.get("amenity") == "place_of_worship"
         trade = bool(owner.get("shop") or owner.get("amenity") or owner.get("building") in ("retail", "commercial", "industrial", "warehouse"))
         wide, tall = wall.u1 - wall.u0, wall.eaves - wall.low

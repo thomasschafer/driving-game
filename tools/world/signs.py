@@ -339,9 +339,12 @@ def atlas(names, path):
         if key in EXTRA_PARTS:
             out[key]["parts"] = {slot: put(t, n) for slot, (t, n) in EXTRA_PARTS[key].items()}
 
-    # Pack suburban shop, pub, station and church names from houses.py.
+    # Pack suburban shop, pub, station and church names from houses.py, plus custom landmark signs.
     from houses import sign_names as suburban_sign_names
+    from landmarks import LANDMARK_SIGNS
     buildings = {key: put(text, number, pt_override=36) for key, (text, number) in suburban_sign_names().items()}
+    for key, (text, number) in LANDMARK_SIGNS.items():
+        buildings[key] = put(text, number, pt_override=40)
 
     # Pack hanging-sign lettering and trade/heraldic icons into the remaining atlas space.
     hanging_texts = {}
