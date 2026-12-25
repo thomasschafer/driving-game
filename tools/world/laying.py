@@ -84,7 +84,7 @@ class Draped:
         odd = (edges < CELL * 1.5) & (folds[r, c] > FOLD)
         out = [triangles[~odd]]
         for k in np.flatnonzero(odd):
-            n = 2 if folds[r[k], c[k]] < FOLD * 4 else 3
+            n = min(max(int(np.ceil(np.sqrt(folds[r[k], c[k]] / (FOLD * 1.5)))), 2), 5)
             a, b, d = triangles[k]
             grid = {(i, j): a + (b - a) * i / n + (d - a) * j / n for i in range(n + 1) for j in range(n + 1 - i)}
             out.append(np.array([t for i in range(n) for j in range(n - i) for t in ([grid[i, j], grid[i + 1, j], grid[i, j + 1]], *([[grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]]] if i + j < n - 1 else ()))]))
