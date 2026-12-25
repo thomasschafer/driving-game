@@ -1,5 +1,6 @@
 // Check built tiles against the agreement: node tools/check_world.mjs [I,J ...] [--points 4000] [--worst 5]
 //   - the ground that's drawn is as high as the ground that's driven on, at random points
+//   - a car can get past everything solid on every road of the map, and nobody has parked on a steep slope
 //   - neighbouring tiles have the same heights along their shared edge
 //   - no tile, nor all of them, is over budget
 // Points within a cell of a kerb are left out, as the game ramps kerbs over one cell, and so are buildings, the railway and rivers,
@@ -14,6 +15,8 @@ const option = (name, otherwise) => (args.includes(name) ? Number(args[args.inde
 const [POINTS, WORST] = [option('--points', 4000), option('--worst', 5)];
 const WORLD = new URL('../public/assets/world/', import.meta.url).pathname;
 const [SIZE, N, M, CLOSE] = [256, 129, 513, 0.03];
+/** Metres that a car needs between kerbs, walls and parked cars, how far from the middle of the road to look for them, and the steepest that anybody parks, in radians. */
+const [GAP, ACROSS, STEEPEST] = [2.25, 3.5, 0.14];
 // As in src/world/materials.ts.
 const KNOWN = new Set(['asphalt', 'asphalt_old', 'cutout', 'decal', 'field', 'glass', 'grass', 'inside', 'lamp', 'lantern', 'marking', 'masonry', 'pavers', 'paving', 'setts', 'shopglass', 'sign', 'solid', 'under', 'water']);
 const LAID = new Set(['asphalt', 'asphalt_old', 'grass', 'setts', 'pavers', 'paving']);
@@ -26,7 +29,7 @@ function driven(i, j) {
   const name = `${WORLD}${i}_${j}`;
   if (!existsSync(`${name}.bin`)) return undefined;
   const bytes = readFileSync(`${name}.bin`);
-  const { z } = JSON.parse(readFileSync(`${name}.json`));
+  const { z, walls, parked } = JSON.parse(readFileSync(`${name}.json`));
   const heights = Float64Array.from({ length: N * N }, (_, k) => z + bytes.readUInt16LE(k * 2) * 0.001);
   const bit = (c, r) => (bytes[N * N * 2 + ((r * M + c) >> 3)] >> (7 - ((r * M + c) & 7))) & 1;
   const between = (at, size, u, v) => {
@@ -35,7 +38,8 @@ function driven(i, j) {
     return a + (b - a) * (v - r);
   };
   return {
-    heights,
+    heights, walls, parked,
+    raised: (x, y) => bit(Math.min(Math.round(x * 2), M - 1), Math.min(Math.round(y * 2), M - 1)) === 1,
     height: (x, y) => between((c, r) => heights[r * N + c], N, x / 2, y / 2) + between(bit, M, x * 2, y * 2) * 0.085,
     /** Whether a kerb runs within a cell of here. */
     kerb(x, y) {
@@ -114,6 +118,49 @@ const indoors = (near, x, y) => near.some(({ poly, x0, x1, y0, y1 }) => {
   return inside;
 });
 
+const roads = JSON.parse(readFileSync(`${WORLD}map.json`)).roads.flatMap(({ line, name }) => line.slice(1).map((p, k) => ({ a: line[k], b: p, name })));
+
+/** Places on the roads of a tile where there's no way past, as [metres to spare, x, y, name]. */
+function tight(ground, i, j) {
+  const found = [];
+  const inside = (x, y) => x >= i * SIZE && x < (i + 1) * SIZE && y >= j * SIZE && y < (j + 1) * SIZE;
+  for (const { a, b, name } of roads) {
+    const long = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const [dx, dy] = [(b[0] - a[0]) / long, (b[1] - a[1]) / long];
+    for (let s = 0.5; s < long; s += 1.5) {
+      const [x, y] = [a[0] + dx * s, a[1] + dy * s];
+      if (!inside(x, y)) continue;
+      // What's in the way in a slice across the road, as spans to the right (-) and left (+) of its middle.
+      const spans = [[-Infinity, -ACROSS], [ACROSS, Infinity]];
+      for (const side of [-1, 1]) {
+        for (let k = 0.5; k < ACROSS; k += 0.25) {
+          const [u, v] = [x - dy * k * side, y + dx * k * side];
+          if (!inside(u, v) || !ground.raised(u - i * SIZE, v - j * SIZE)) continue;
+          spans.push(side > 0 ? [k, Infinity] : [-Infinity, -k]);
+          break;
+        }
+      }
+      for (const [x1, y1, x2, y2] of ground.walls) {
+        const [s1, s2] = [(x1 - x) * dx + (y1 - y) * dy, (x2 - x) * dx + (y2 - y) * dy];
+        if (Math.min(s1, s2) > 0.75 || Math.max(s1, s2) < -0.75) continue;
+        const [t1, t2] = [(y1 - y) * dx - (x1 - x) * dy, (y2 - y) * dx - (x2 - x) * dy];
+        if (Math.min(t1, t2) > ACROSS || Math.max(t1, t2) < -ACROSS) continue;
+        const at = (e) => (s1 === s2 ? undefined : t1 + ((t2 - t1) * (e - s1)) / (s2 - s1));
+        const ends = [s1 >= -0.75 && s1 <= 0.75 ? t1 : at(Math.sign(s1) * 0.75), s2 >= -0.75 && s2 <= 0.75 ? t2 : at(Math.sign(s2) * 0.75)];
+        spans.push([Math.min(...ends), Math.max(...ends)]);
+      }
+      spans.sort((p, q) => p[0] - q[0]);
+      let [reach, most] = [-Infinity, 0];
+      for (const [from, to] of spans) {
+        if (from > reach && reach > -Infinity) most = Math.max(most, from - reach);
+        reach = Math.max(reach, to);
+      }
+      if (most < GAP) found.push([most, x, y, name]);
+    }
+  }
+  return found.sort((p, q) => p[0] - q[0]);
+}
+
 let seed = 1;
 const random = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
 let [failed, bytes, all, draws] = [0, 0, 0, 0];
@@ -129,6 +176,10 @@ for (const tile of tiles) {
     const other = driven(i + di, j + dj);
     if (other && Array.from({ length: N }, (_, k) => Math.abs(ground.heights[mine(k)] - other.heights[theirs(k)])).some((d) => d > 1e-6)) problems.push(`edge differs from ${i + di},${j + dj}`);
   }
+  const blocked = tight(ground, i, j);
+  if (blocked.length) problems.push(`no way past at ${blocked.length} places, such as ${blocked.slice(0, WORST).map(([gap, x, y, name]) => `${name ?? 'a road'} ${x.toFixed(0)},${y.toFixed(0)} (${gap.toFixed(1)} m)`).join('; ')}`);
+  const tilted = ground.parked.filter((c) => Math.max(Math.abs(c.pitch), Math.abs(c.roll)) > STEEPEST);
+  if (tilted.length) problems.push(`${tilted.length} cars parked on steep slopes, such as at ${tilted[0].x},${tilted[0].y}`);
   const near = homes.filter((h) => h.x1 > i * SIZE && h.x0 < (i + 1) * SIZE && h.y1 > j * SIZE && h.y0 < (j + 1) * SIZE);
   const tracks = rails.filter(([a, b]) => Math.max(a[0], b[0]) > i * SIZE - 6 && Math.min(a[0], b[0]) < (i + 1) * SIZE + 6 && Math.max(a[1], b[1]) > j * SIZE - 6 && Math.min(a[1], b[1]) < (j + 1) * SIZE + 6);
   const off = [];

@@ -8,6 +8,7 @@ import shapely
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import split
 
+import college
 import details
 from eras import era_of
 from facade import BLACK, CREAM, GOLD, WHITE, Style, _hanging_sign, _draw_sign_quad, front as build_front
@@ -77,6 +78,8 @@ VALID_ARCHETYPES = (
     "estate_modern",
     "villa",
     "cottage",
+    "college",
+    "grand",
     "modern_townhouse",
     "bungalow",
     "flats",
@@ -308,6 +311,11 @@ def _classify_archetype(ctx, bid, poly, b, tags, street_name, cluster):
 
     if btype == "train_station":
         return "station"
+    if college.belongs(bid, poly) and area > 60:
+        return "college"
+    if area > 230 and amenity != "place_of_worship" and btype not in ("industrial", "warehouse", "retail", "commercial", "office", "church", "apartments") and not shop and b.get("pitched", 0) > .42 and rg_h - ev_h > 2.2:
+        # Big old houses, and schools from before the war.
+        return "grand"
     if btype == "garages" or (area < 24.0 and rg_h < 4.0 and not shop and not amenity):
         return "garage"
     if amenity == "place_of_worship" or btype in ("church", "chapel") or "Church" in name or "Chapel" in name:
@@ -437,7 +445,7 @@ def _classify_edges(ctx, bid, poly, pts):
 
     def edge_faces(idx, target_line):
         p, q, w, mid, out = edges[idx]
-        if party[idx] or w < 1.8:
+        if party[idx] or w < 1.8 or target_line.is_empty:
             return -1.0, 999.0, False
         foot = np.array(target_line.interpolate(target_line.project(Point(mid))).coords[0])
         vec = foot - mid
@@ -2190,7 +2198,9 @@ def build(batch, poly, ground, eaves, ridge, angle, seed):
             return True
         archetype = "victorian_terrace"
 
-    if archetype == "pub":
+    if archetype in ("college", "grand"):
+        college.build(batch, seed, sp, pts, ground, eaves, ridge, angle, stone=archetype == "college")
+    elif archetype == "pub":
         _build_pub(batch, seed, sp, pts, info, tags, ground, eaves, ridge, angle)
     elif archetype == "church":
         _build_church(batch, seed, sp, pts, info, tags, ground, eaves, ridge, angle)

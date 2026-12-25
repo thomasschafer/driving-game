@@ -7,14 +7,13 @@ from downloaded assets: all data files are parsed directly here.
 
 Generates 8 varied British summer adults, simplifies each to ~5,600 triangles (near) and ~780 triangles (far),
 bakes an exact 2-bone-IK foot-locked walk cycle plus a subtle idle stand into a compact vertex animation
-texture (VAT), and extracts building-side pavement lanes, shop-window spots, bus stops, and tree trunks.
+texture (VAT). Where they walk and stand is worked out in pedestrians.py, and kept with each tile.
 """
 from __future__ import annotations
 
 import gzip
 import json
 import math
-import struct
 import subprocess
 import sys
 import tempfile
@@ -23,9 +22,6 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
-from scipy.spatial import cKDTree
-from shapely.geometry import LineString, Point, Polygon
-from shapely.ops import unary_union
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools")]
@@ -1559,266 +1555,6 @@ def bake_character_frames(
 # Pavement lanes, shop windows, bus stops, chat spots, and tree obstacles
 # ---------------------------------------------------------------------------
 
-def load_kerb_mask() -> tuple[dict, np.ndarray]:
-    meta = json.loads((ASSETS / "ground.json").read_text())
-    im = Image.open(ASSETS / "kerb.png").convert("L")
-    raised = (np.asarray(im) > 127)
-    return meta, raised
-
-
-def extract_world_places() -> dict:
-    """
-    Extract building-side pavement walking lanes, shop-window spots, bus stops, chat spots,
-    and nearby tree trunks from the built ground/kerb/trees assets and data/world.json.
-    """
-    meta, raised = load_kerb_mask()
-    kerb = meta["kerb"]
-    x0, y0, cell = float(meta["x0"]), float(meta["y0"]), float(kerb["cell"])
-    cols, rows = int(kerb["cols"]), int(kerb["rows"])
-
-    def is_paved(x: float, y: float) -> bool:
-        ci = int(round((x - x0) / cell))
-        ri = int(round((y - y0) / cell))
-        if ci < 0 or ri < 0 or ci >= cols or ri >= rows:
-            return False
-        return bool(raised[ri, ci])
-
-    # Spatial index over wall segments (buildings, fences, lamp posts, bollards, bins, benches, parked cars).
-    walls_arr = np.asarray(meta["walls"], dtype=np.float64)
-    w_mid = 0.5 * (walls_arr[:, :2] + walls_arr[:, 2:4])
-    w_len = np.hypot(walls_arr[:, 2] - walls_arr[:, 0], walls_arr[:, 3] - walls_arr[:, 1])
-    w_tree = cKDTree(w_mid)
-    max_half_w = float(w_len.max() * 0.5) if len(w_len) else 10.0
-
-    def wall_dist(x: float, y: float) -> float:
-        idxs = w_tree.query_ball_point([x, y], r=max_half_w + 2.5)
-        if not idxs:
-            return 99.0
-        seg = walls_arr[idxs]
-        wx = seg[:, 2] - seg[:, 0]
-        wy = seg[:, 3] - seg[:, 1]
-        denom = np.maximum(wx * wx + wy * wy, 1e-9)
-        t = np.clip(((x - seg[:, 0]) * wx + (y - seg[:, 1]) * wy) / denom, 0.0, 1.0)
-        dx = x - (seg[:, 0] + t * wx)
-        dy = y - (seg[:, 1] + t * wy)
-        return float(np.hypot(dx, dy).min())
-
-    # Nearby tree trunks (within 18 m of driven routes).
-    routes_lines = {name: LineString(pts) for name, pts in meta["routes"].items()}
-    all_routes = unary_union(list(routes_lines.values()))
-    trees_raw = json.loads((ASSETS / "trees.json").read_text())["near"]
-    trees_out: list[list[float]] = []
-    for kind_list in trees_raw.values():
-        for tx, ty, _tz, th, tw in kind_list:
-            if all_routes.distance(Point(tx, ty)) < 18.0:
-                trunk_r = round(float(np.clip(tw * 0.09, 0.18, 0.45)), 2)
-                trees_out.append([round(float(tx), 2), round(float(ty), 2), trunk_r])
-    tree_xy = np.asarray([[t[0], t[1]] for t in trees_out], dtype=np.float64) if trees_out else np.zeros((0, 2))
-    tree_r = np.asarray([t[2] for t in trees_out], dtype=np.float64) if trees_out else np.zeros((0,))
-    tree_kd = cKDTree(tree_xy) if len(tree_xy) else None
-
-    def tree_gap(x: float, y: float) -> float:
-        if tree_kd is None:
-            return 99.0
-        idxs = tree_kd.query_ball_point([x, y], r=3.0)
-        if not idxs:
-            return 99.0
-        d = np.hypot(tree_xy[idxs, 0] - x, tree_xy[idxs, 1] - y) - tree_r[idxs]
-        return float(d.min())
-
-    def kerb_margin(x: float, y: float) -> float:
-        """Approximate distance inside pavement before stepping off into the road."""
-        if not is_paved(x, y):
-            return -1.0
-        for r in (0.35, 0.55, 0.80, 1.10):
-            for ang in range(0, 360, 45):
-                rad = math.radians(ang)
-                if not is_paved(x + r * math.cos(rad), y + r * math.sin(rad)):
-                    return r - 0.15
-        return 1.2
-
-    def spot_ok(x: float, y: float, min_wall: float = 0.42, min_kerb: float = 0.35) -> bool:
-        return is_paved(x, y) and kerb_margin(x, y) >= min_kerb and wall_dist(x, y) >= min_wall and tree_gap(x, y) >= 0.40
-
-    # 1. Building-side pavement walking lanes along every driven route.
-    # Density weight: busy on High Street (town s in 170..610), moderate on Bridge St & Farncombe, sparse elsewhere.
-    lanes: list[dict] = []
-    for rname, line in routes_lines.items():
-        length = line.length
-        for side in (+1, -1):
-            current: list[tuple[float, float, float]] = []  # (x, y, density)
-            s = 3.0
-            while s < length - 3.0:
-                p0 = line.interpolate(max(0.0, s - 0.5))
-                p1 = line.interpolate(min(length, s + 0.5))
-                dx, dy = p1.x - p0.x, p1.y - p0.y
-                dl = max(math.hypot(dx, dy), 1e-6)
-                nx, ny = (-dy / dl) * side, (dx / dl) * side
-                pm = line.interpolate(s)
-
-                # Scan outward across the pavement strip to find kerb edge and building/back edge.
-                paved_offs: list[float] = []
-                for off in np.arange(2.0, 9.5, 0.25):
-                    qx, qy = pm.x + nx * off, pm.y + ny * off
-                    if is_paved(qx, qy):
-                        paved_offs.append(float(off))
-                    elif paved_offs:
-                        break  # Reached the back edge of this pavement strip
-
-                chosen = None
-                if len(paved_offs) >= 3:
-                    # Prefer the building side (~70% across the pavement from the kerb),
-                    # while keeping clear of walls, trees, and the kerb itself.
-                    kerb_off = paved_offs[0]
-                    back_off = paved_offs[-1]
-                    preferred = kerb_off + (back_off - kerb_off) * 0.68
-                    for off in sorted(paved_offs, key=lambda o: abs(o - preferred)):
-                        if off < kerb_off + 0.45:
-                            continue
-                        qx, qy = pm.x + nx * off, pm.y + ny * off
-                        if wall_dist(qx, qy) >= 0.42 and tree_gap(qx, qy) >= 0.42 and is_paved(qx, qy):
-                            chosen = (qx, qy)
-                            break
-
-                if chosen is not None:
-                    # Break segment if there's a big lateral jump (e.g. across a junction mouth).
-                    if current and math.hypot(chosen[0] - current[-1][0], chosen[1] - current[-1][1]) > 4.2:
-                        if len(current) >= 4:
-                            lanes.append(_pack_lane(rname, current))
-                        current = []
-                    if rname == "town":
-                        dens = 4.5 if 170.0 <= s <= 600.0 else 2.2
-                    elif rname == "farncombe" and s > length * 0.55:
-                        dens = 1.6
-                    elif rname == "flambard":
-                        dens = 0.9
-                    else:
-                        dens = 0.45
-                    current.append((chosen[0], chosen[1], dens))
-                else:
-                    if len(current) >= 4:
-                        lanes.append(_pack_lane(rname, current))
-                    current = []
-                s += 2.2
-            if len(current) >= 4:
-                lanes.append(_pack_lane(rname, current))
-
-    # 2. Real shop-window spots (High Street & Farncombe shops) and OSM bus stops.
-    world = json.loads((ROOT / "data" / "world.json").read_text())
-    town_line = routes_lines["town"]
-    shop_spots: list[dict] = []
-    seen_shops: list[tuple[float, float]] = []
-
-    for b in world["buildings"]:
-        tags = b.get("tags", {})
-        is_shop = bool(tags.get("shop")) or tags.get("amenity") in ("cafe", "restaurant", "pub", "bank", "pharmacy", "post_office", "fast_food")
-        poly = Polygon(b["poly"])
-        if not poly.is_valid:
-            continue
-        # Include tagged shops near routes AND High Street frontages (which all have shop windows).
-        dist_route = poly.distance(all_routes)
-        on_high_st = poly.distance(town_line) < 12.0
-        if not (is_shop and dist_route < 14.0) and not on_high_st:
-            continue
-        coords = list(poly.exterior.coords)
-        best = None
-        for a, c in zip(coords[:-1], coords[1:]):
-            el = math.hypot(c[0] - a[0], c[1] - a[1])
-            if el < 2.5:
-                continue
-            mx, my = 0.5 * (a[0] + c[0]), 0.5 * (a[1] + c[1])
-            tx, ty = (c[0] - a[0]) / el, (c[1] - a[1]) / el
-            for sgn in (+1.0, -1.0):
-                nx, ny = -ty * sgn, tx * sgn
-                if poly.contains(Point(mx + nx * 0.25, my + ny * 0.25)):
-                    continue
-                sx, sy = mx + nx * 0.85, my + ny * 0.85
-                if spot_ok(sx, sy, min_wall=0.45, min_kerb=0.40):
-                    d_r = all_routes.distance(Point(sx, sy))
-                    if d_r < 11.0 and (best is None or d_r < best[0]):
-                        # Face inward toward the shop window: (-nx, -ny)
-                        heading = math.atan2(-ny, -nx)
-                        best = (d_r, sx, sy, heading, 3.5 if on_high_st else 1.5)
-        if best is not None:
-            _, sx, sy, heading, weight = best
-            if all(math.hypot(sx - px, sy - py) > 3.0 for px, py in seen_shops):
-                seen_shops.append((sx, sy))
-                shop_spots.append(dict(x=round(sx, 2), y=round(sy, 2), heading=round(heading, 3), kind="shop", weight=weight))
-
-    bus_spots: list[dict] = []
-    for pt in world["points"]:
-        tags = pt.get("tags", {})
-        if tags.get("highway") != "bus_stop" and tags.get("public_transport") != "platform":
-            continue
-        bx, by = float(pt["p"][0]), float(pt["p"][1])
-        if all_routes.distance(Point(bx, by)) > 14.0:
-            continue
-        # Find nearest clear pavement point near this bus stop, facing the nearest road.
-        best_r = min(routes_lines.values(), key=lambda l: l.distance(Point(bx, by)))
-        rp = best_r.interpolate(best_r.project(Point(bx, by)))
-        found = None
-        for r in (0.0, 0.6, 1.2, 1.8, 2.5):
-            for ang in range(0, 360, 45):
-                qx = bx + r * math.cos(math.radians(ang))
-                qy = by + r * math.sin(math.radians(ang))
-                if spot_ok(qx, qy, min_wall=0.45, min_kerb=0.40):
-                    found = (qx, qy)
-                    break
-            if found:
-                break
-        if found:
-            qx, qy = found
-            heading = math.atan2(rp.y - qy, rp.x - qx)
-            bus_spots.append(dict(x=round(qx, 2), y=round(qy, 2), heading=round(heading, 3), kind="bus", weight=2.5))
-
-    # 3. Talking pairs on wide stretches of High Street & town pavements.
-    chat_pairs: list[dict] = []
-    used_chat: list[tuple[float, float]] = []
-    for lane in lanes:
-        if lane["density"] < 1.5:
-            continue
-        pts = lane["points"]
-        for i in range(2, len(pts) - 2, 5):
-            ax, ay = pts[i]
-            bx, by = pts[i + 1]
-            dx, dy = bx - ax, by - ay
-            dl = max(math.hypot(dx, dy), 1e-6)
-            ux, uy = dx / dl, dy / dl
-            p1 = (ax - ux * 0.42, ay - uy * 0.42)
-            p2 = (ax + ux * 0.42, ay + uy * 0.42)
-            if not (spot_ok(*p1, 0.48, 0.50) and spot_ok(*p2, 0.48, 0.50)):
-                continue
-            if any(math.hypot(ax - cx, ay - cy) < 11.0 for cx, cy in used_chat):
-                continue
-            used_chat.append((ax, ay))
-            h1 = math.atan2(p2[1] - p1[1], p2[0] - p1[0])
-            h2 = math.atan2(p1[1] - p2[1], p1[0] - p2[0])
-            chat_pairs.append(dict(
-                a=[round(p1[0], 2), round(p1[1], 2), round(h1, 3)],
-                b=[round(p2[0], 2), round(p2[1], 2), round(h2, 3)],
-                weight=round(lane["density"], 2),
-            ))
-
-    return dict(
-        lanes=lanes,
-        spots=shop_spots + bus_spots,
-        chats=chat_pairs,
-        trees=trees_out,
-    )
-
-
-def _pack_lane(route: str, pts: list[tuple[float, float, float]]) -> dict:
-    # Simplify gently while keeping smooth pavement curvature.
-    coords = [(p[0], p[1]) for p in pts]
-    dens = float(np.mean([p[2] for p in pts]))
-    simplified = list(LineString(coords).simplify(0.18).coords)
-    return dict(
-        route=route,
-        density=round(dens, 2),
-        points=[[round(x, 2), round(y, 2)] for x, y in simplified],
-    )
-
-
 # ---------------------------------------------------------------------------
 # Main build pipeline
 # ---------------------------------------------------------------------------
@@ -1962,11 +1698,6 @@ def main() -> None:
     vat_gz = gzip.compress(vat_raw, compresslevel=9, mtime=0)
     (ASSETS / "people-vat.bin").write_bytes(vat_gz)
 
-    # 3. Extract world pavement lanes, shop windows, bus stops, chat pairs, and nearby tree trunks.
-    print("Extracting pavement lanes, shop windows, bus stops, and tree obstacles...")
-    places = extract_world_places()
-    print(f"    lanes={len(places['lanes'])} spots={len(places['spots'])} chats={len(places['chats'])} trees={len(places['trees'])}")
-
     people_json = dict(
         version=1,
         walkFrames=WALK_FRAMES,
@@ -1977,7 +1708,6 @@ def main() -> None:
         near=dict(tris=NEAR_TRIS, maxVerts=near_vmax),
         far=dict(tris=FAR_TRIS, maxVerts=far_vmax),
         characters=char_meta,
-        places=places,
     )
     (ASSETS / "people.json").write_text(json.dumps(people_json, separators=(",", ":")))
 

@@ -26,8 +26,8 @@ import sprites
 import town
 import trees
 from frontage import load as load_world
-from ground import CELL, TILE, Layout, Surface, Terrain, add_bridges, polylines, waters
-from kit import Batch
+from ground import CELL, OPEN_SIDED, TILE, Layout, Surface, Terrain, add_bridges, polylines, waters
+from kit import Batch, polygons
 from landmarks import LANDMARKS
 from roads import along
 from routes import lines
@@ -41,7 +41,7 @@ MARGIN = 64.0                 # Metres round a tile that are built with it.
 HERE = Path(__file__).resolve().parent
 # What decides the plan, and what only matters once a tile is built.
 LYING = ("streets", "ground", "tin", "kit")
-PLANNING = ("plan", "streets", "ground", "tin", "plots", "eras", "houses", "modern", "town", "styles", "signs", "sprites", "mass", "kit", "trees")
+PLANNING = ("plan", "streets", "ground", "tin", "plots", "eras", "college", "houses", "modern", "town", "styles", "signs", "sprites", "mass", "kit", "trees")
 
 
 MAPS = ROOT / "data" / "world.json", ROOT / "data" / "terrain.npz"
@@ -79,7 +79,7 @@ class Plan:
     def __init__(self, world, streets, surface, layout, context, fronts, atlases, signs, tiles):
         self.world, self.streets, self.surface, self.layout, self.context, self.fronts = world, streets, surface, layout, context, fronts
         self.atlases, self.signs, self.tiles = atlases, signs, tiles
-        self.plots, self.empty, self.trees, self.trunks, self.found, self.ends = [], [], {}, [], None, None
+        self.plots, self.empty, self.trees, self.trunks, self.crowns, self.found, self.ends = [], [], {}, [], [], None, None
 
     def window(self, i, j):
         """Everything that building one tile needs."""
@@ -89,7 +89,7 @@ class Plan:
         if self.found is None:
             # Where everything is, so that looking for what's near is quick.
             self.found = [shapely.STRtree(s) for s in ([Point(p.at((p.start + p.end) / 2)) for p in self.plots], [Polygon(b["poly"]) for b in self.world["buildings"]], [Point(p["p"]) for p in self.world["points"]],
-                                                       [LineString(r["pts"]) for r in self.world["roads"]], [substring(e.path, e.start, e.end) for e in self.empty], [Point(t[:2]) for t in self.trunks])]
+                                                       [LineString(r["pts"]) for r in self.world["roads"]], [substring(e.path, e.start, e.end) for e in self.empty], [Point(t[:2]) for t in self.trunks], [Point(t[:2]) for t in self.crowns])]
         pick = lambda k, things, shape: [things[n] for n in sorted(self.found[k].query(shape, predicate="intersects"))]
         homes = pick(1, self.world["buildings"], area)
         ids = {b["id"] for b in homes}
@@ -100,7 +100,7 @@ class Plan:
         if self.ends is None:
             self.ends = road_ends(self.layout.streets, unary_union([tile_box(*t) for t in self.tiles]))
         return dict(ends=[e for e in self.ends if tile.contains(Point(e[0]))], tile=(i, j), world=world, surface=self.surface.window(wide.bounds), layout=self.layout.window(area.bounds), triangles=triangles, context=houses.cut(self.context, area.bounds),
-                    fronts=[f for f in self.fronts if f["id"] in ids], plots=pick(0, self.plots, area), empty=pick(4, self.empty, area), trunks=pick(5, self.trunks, tile.buffer(1.5)))
+                    fronts=[f for f in self.fronts if f["id"] in ids], plots=pick(0, self.plots, area), empty=pick(4, self.empty, area), trunks=pick(5, self.trunks, tile.buffer(1.5)), crowns=pick(6, self.crowns, tile.buffer(12)))
 
 
 def _doors(job):
@@ -109,7 +109,7 @@ def _doors(job):
     houses.use(context), use_atlases(atlases)
     houses.DOORS.clear()
     homes = dict(world, buildings=[b for b in world["buildings"] if tile.contains(Polygon(b["poly"]).centroid) and b["id"] not in LANDMARKS and b["id"] not in context["slabs_ids"]])
-    town.buildings(Batch(), homes, surface, {}, context["all_routes"])
+    town.buildings(Batch(), homes, surface, {})
     return [tuple(map(float, d)) for d in houses.DOORS]
 
 
@@ -117,6 +117,22 @@ def use_atlases(atlases):
     for table, values in zip((sprites.CUTOUT, sprites.GLYPHS, sprites.DECAL, signs._REGISTRY), atlases):
         table.clear()
         table.update(values)
+
+
+def part_for_roads(world):
+    """Some streets pass through buildings, under an upper floor. Open the building up there, all the way, so that they can be driven."""
+    through = shapely.STRtree([LineString(r["pts"]) for r in world["roads"] if public(r)])
+    widths = [road_width(r) for r in world["roads"] if public(r)]
+    out = []
+    for b in world["buildings"]:
+        poly = Polygon(b["poly"])
+        hit = [i for i in through.query(poly, predicate="intersects") if through.geometries[i].intersection(poly).length > 2] if poly.is_valid else []
+        if not hit or b["tags"].get("building") in OPEN_SIDED:
+            out.append(b)
+            continue
+        rest = [p for p in polygons(poly.difference(unary_union([through.geometries[i].buffer(widths[i] / 2 + 1.1, cap_style="flat") for i in hit]))) if p.area > 14]
+        out += [b | dict(id=b["id"] if k == 0 else b["id"] * 10 + k, poly=[list(c) for c in p.exterior.coords[:-1]]) for k, p in enumerate(sorted(rest, key=lambda p: -p.area))]
+    world["buildings"] = out
 
 
 def lie(world, area):
@@ -149,6 +165,7 @@ def kept(name, key, work):
 
 def make(jobs):
     world, area = load_world(), box(MAP[0] * TILE, MAP[1] * TILE, MAP[2] * TILE, MAP[3] * TILE)
+    part_for_roads(world)
     roads, terrain, surface, layout = kept("lie", digest(*MAPS, *(HERE / f"{n}.py" for n in LYING), *ROUTES), lambda: lie(world, area))
     fronts = town.fronts(world, surface)
     context = houses.prepare(world, roads, layout.driven, {f["id"] for f in fronts})
@@ -172,10 +189,14 @@ def make(jobs):
     with mp.get_context("spawn").Pool(jobs) as pool:
         doors = [d for found in pool.imap(_doors, errands()) for d in found]
     say(f"{len(doors)} front doors found")
-    whole.plots, whole.empty = plots.plan(world, layout, doors)
+    whole.plots, whole.empty, terrain.cuts = plots.plan(world, layout, doors, surface)
+    if terrain.cuts:
+        whole.surface = surface = Surface.of(terrain, MAP)
+        say(f"{len(terrain.cuts)} parking spaces dug into banks")
     say(f"{len(whole.plots)} plots, {len(layout.drives)} drives and paths")
     inside = lambda p: (p[:, 0] > area.bounds[0]) & (p[:, 1] > area.bounds[1]) & (p[:, 0] < area.bounds[2]) & (p[:, 1] < area.bounds[3])
     whole.trees, whole.trunks = trees.place(world["trees"], layout, lambda p: np.where(inside(p), surface(p), terrain.bare(p)))
+    whole.crowns = [t for kind in whole.trees.values() for t in kind]
     say(f"{len(whole.trunks)} trees")
     return whole
 

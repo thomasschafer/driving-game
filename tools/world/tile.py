@@ -11,11 +11,14 @@ from pathlib import Path
 import numpy as np
 import shapely
 
+from shapely.geometry import Polygon
 from shapely.ops import unary_union
 
+import carparks
 import glb
 import houses
 import pedestrians
+import pitches
 import plots
 import railway
 import roads
@@ -23,16 +26,16 @@ import sidewalls
 import signage
 import suburb
 import town
-from bake import bake, subdivide
+from bake import bake, shade, subdivide
 from furniture import furnish
-from ground import CELL, KERB, SETTS_FROM, SETTS_REACH, TILE, polylines
+from ground import CELL, KERB, OPEN_SIDED, SETTS_FROM, SETTS_REACH, TILE, polylines
 from kit import BLOCK, SIZES, Batch, polygons
 from laying import lay
 from parking import blockers, outline, park
 
 ROOT = Path(__file__).resolve().parents[2]
 KERB_CELL, SCALE = .5, .001
-MOST = 360_000                # Triangles in a tile. The busiest have fewer corners for the light to vary between.
+MOST = 300_000                # Triangles in a tile. The busiest have fewer corners for the light to vary between.
 # Too small or too plain to need extra vertices for the baked light.
 PLAIN = ("plain", "inside", "lamp", "sign", "glass", "shopglass", "metal", "paint", "marking", "lantern", "under", "field", "water", "hedge", "cutout", "decal")
 # Surfaces that are just a colour: their roughness, and what their tint is multiplied by. They're drawn as one, "solid".
@@ -86,11 +89,12 @@ def build(window, atlases, signs, out, rays):
     tile = shapely.box(i * TILE, j * TILE, (i + 1) * TILE, (j + 1) * TILE)
     batch = Batch(tile)
     houses.use(window["context"])
-    looks = town.buildings(batch, world, height, town.shops(batch, world, window["fronts"], signs), layout.everything)
+    looks = town.buildings(batch, world, height, town.shops(batch, world, window["fronts"], signs))
     rails = lay(batch, layout, height, window["triangles"], tile)
     cars, bays = park(batch, layout.town, height)
     gives = roads.junctions(world, layout)
     cars += suburb.parked(batch, world, layout, height, roads.keep_clear(world, layout, gives))
+    cars += carparks.fill(batch, world, layout, height)
     cars += suburb.on_drives(batch, layout, window["plots"], height)
     posts = furnish(batch, layout.town, layout.lanes, layout.walk, layout.solid, height, KERB, unary_union(bays))
     posts += suburb.lights(batch, layout, height, KERB)
@@ -98,6 +102,7 @@ def build(window, atlases, signs, out, rays):
     roads.surface(batch, world, layout, height, gives)
     posts += signage.erect(batch, world, layout, height, gives, posts, cars)
     rails += railway.build(batch, layout, height)
+    rails += pitches.lay_out(batch, layout, height)
     rails += signage.closures(batch, height, window["ends"])
     rails += plots.dress(batch, layout, height, window["plots"], window["empty"])
     plots.riverside(batch, layout, height)
@@ -112,12 +117,15 @@ def build(window, atlases, signs, out, rays):
         points = shapely.points(centres[:, :2])
         near, busy = shapely.distance(points, streets), shapely.distance(points, loop)
         return np.select([busy < 13, near < 10, busy < 40, near < 30], [2.3, 4.0, 6.0, 10.0], 25.0)
+    # Open ground is lit evenly enough to do with fewer.
+    ease = {"grass": 2.2, "asphalt_old": 1.4}
     for coarser in (1, 1.35, 1.8, 2.6, 4, 8):
-        cut = {name: subdivide(part | {"normal": part["normal"].copy()}, lambda c: detail(c) * coarser) if name not in PLAIN else part for name, part in parts.items()}
+        cut = {name: subdivide(part | {"normal": part["normal"].copy()}, lambda c: detail(c) * coarser * ease.get(name, 1)) if name not in PLAIN else part for name, part in parts.items()}
         if sum(len(part["index"]) for part in cut.values()) < MOST:
             break
     parts = cut
     samples = bake(parts, [*batch.parts(batch.around).items(), *blockers(cars).items()], height, rays, seed=(i + 50) * 1000 + j)
+    shade(parts, window["crowns"])
     merge(parts)
     for name, part in parts.items():
         part["uv"] = rounded(part["uv"], 1 / 16384 if name in ("cutout", "decal", "sign") else 1 / 1024 if name == "masonry" else 1 / 512)
@@ -165,7 +173,10 @@ def solid(world, layout, posts, cars, rails, tile):
     found = []
     ring = lambda points: found.extend(zip(points[:-1], points[1:]))
     for b in world["buildings"]:
-        ring([*b["poly"], b["poly"][0]])
+        if b["tags"].get("building") in OPEN_SIDED:
+            posts = posts + [(*p, .14) for p in town.posts_of(Polygon(b["poly"]))]
+        else:
+            ring([*b["poly"], b["poly"][0]])
     for line in rails:
         ring(list(line.simplify(.05).coords))
     for x, y, r in posts:
@@ -178,7 +189,8 @@ def solid(world, layout, posts, cars, rails, tile):
     for path in polylines(banks.simplify(.15)):
         ring(list(path.coords))
     for bridge in layout.flyovers:
-        ring(list(bridge.path.buffer(bridge.width / 2 + .3, cap_style="flat").exterior.coords))
+        for path in polylines(bridge.path.buffer(bridge.width / 2 + .3, cap_style="flat").exterior.difference(layout.lanes.buffer(.4))):
+            ring(list(path.coords))
     if not found:
         return []
     ends = np.round(np.array(found, float).reshape(-1, 4), 2)

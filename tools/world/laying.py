@@ -18,7 +18,7 @@ from shapely.geometry import Point, box
 from shapely.ops import substring, unary_union
 from tin import FOLD, twist
 
-LOOKS = {"woodland": ("grass", (.52, .40, .24)), "crop": ("grass", (1.12, 1.02, .62)), "rough": ("grass", (.98, .92, .66)), "yard": ("asphalt_old", (.92, .92, .93)), "channel": ("concrete", (.66, .64, .60)), "footway": ("asphalt_old", (.80, .79, .78)), "ballast": ("asphalt_old", (1.05, .88, .72)), "gravel": ("asphalt_old", (1.75, 1.42, 1.02)),
+LOOKS = {"court": ("asphalt_old", (.46, .66, .52)), "woodland": ("grass", (.52, .40, .24)), "crop": ("grass", (1.12, 1.02, .62)), "rough": ("grass", (.98, .92, .66)), "yard": ("asphalt_old", (.92, .92, .93)), "channel": ("concrete", (.66, .64, .60)), "footway": ("asphalt_old", (.80, .79, .78)), "ballast": ("asphalt_old", (1.05, .88, .72)), "gravel": ("asphalt_old", (1.75, 1.42, 1.02)),
          "bricks": ("pavers", (.80, .72, .68)), "tarmac": ("asphalt_old", (.55, .55, .56)), "slabs": ("asphalt_old", (1.35, 1.28, 1.15)), "blocks": ("pavers", (.95, .92, .90)), "blocks grey": ("pavers", (.62, .78, .92))}
 
 
@@ -45,7 +45,7 @@ def surfaces(layout):
            (layout.yard.difference(unary_union([d[0] for d in layout.drives])), "yard", 0, 0), (scraps, "tarmac", .008, 0)]
     # What grows on the open ground.
     left = unary_union(polygons(beds))
-    for zone, name in ((layout.woods, "woodland"), (layout.crops, "crop"), (layout.rough, "rough")):
+    for zone, name in ((layout.courts, "court"), (layout.woods, "woodland"), (layout.crops, "crop"), (layout.rough, "rough")):
         part = unary_union(polygons(left.intersection(zone)))
         out.append((part, name, 0, 0))
         left = unary_union(polygons(left.difference(part)))
@@ -84,7 +84,7 @@ class Draped:
         odd = (edges < CELL * 1.5) & (folds[r, c] > FOLD)
         out = [triangles[~odd]]
         for k in np.flatnonzero(odd):
-            n = 2 if folds[r[k], c[k]] < FOLD * 4 else 3
+            n = min(max(int(np.ceil(np.sqrt(folds[r[k], c[k]] / (FOLD * 1.5)))), 2), 5)
             a, b, d = triangles[k]
             grid = {(i, j): a + (b - a) * i / n + (d - a) * j / n for i in range(n + 1) for j in range(n + 1 - i)}
             out.append(np.array([t for i in range(n) for j in range(n - i) for t in ([grid[i, j], grid[i + 1, j], grid[i, j + 1]], *([[grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]]] if i + j < n - 1 else ()))]))

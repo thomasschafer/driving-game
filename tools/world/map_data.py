@@ -3,7 +3,7 @@ from shapely.geometry import LineString, Point, Polygon
 
 from streets import public
 
-KINDS = {"primary": "main", "secondary": "main", "tertiary": "main", "primary_link": "main", "tertiary_link": "main", "unclassified": "street", "residential": "street", "living_street": "street", "service": "lane"}
+KINDS = {"primary": "main", "secondary": "main", "tertiary": "main", "primary_link": "main", "secondary_link": "main", "tertiary_link": "main", "unclassified": "street", "residential": "street", "living_street": "street", "service": "lane"}
 GREEN = {"leisure": ("park", "garden", "pitch", "recreation_ground", "golf_course", "nature_reserve", "common"), "landuse": ("grass", "recreation_ground", "village_green", "cemetery", "meadow", "forest", "farmland"),
          "natural": ("wood", "scrub", "grassland", "heath")}
 

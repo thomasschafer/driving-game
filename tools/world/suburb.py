@@ -6,7 +6,7 @@ import shapely
 from shapely.geometry import LineString, Point, Polygon
 
 from furniture import spin
-from ground import KERB
+from ground import KERB, polylines
 from kit import Frame
 from parking import HOME_PLATES, HOMES, SIZES, Fleet, outline
 from roads import unit
@@ -14,6 +14,7 @@ from streets import WIDTHS, frame_at, seeded
 
 STEEL = (.20, .215, .22)
 # Oncoming traffic needs somewhere to pull in: this many metres of road with nobody parked on either side, and how often.
+ROOM, STEEPEST_PARKED = 2.9, .135
 PASSING_PLACE, PASSING_EVERY = 15.0, 55.0
 
 
@@ -115,10 +116,25 @@ def parked(batch, world, layout, height, clearway):
             at = p + n * side * (width / 2 - wide / 2 + (over if up else -rng.uniform(.06, .24)))
             car = Fleet(rng, HOMES, HOME_PLATES).car(kind, at, heading, height, KERB if up else 0, side * facing, space.plate)
             shape = Polygon(outline(car))
-            # Nobody blocks a drive.
-            if not clearway.intersects(shape) and not len(drives.query(shape.buffer(1.2), predicate="intersects")):
+            # Nobody blocks a drive, another road or the way past.
+            if abs(car["pitch"]) < STEEPEST_PARKED and not clearway.intersects(shape) and not len(drives.query(shape.buffer(1.2), predicate="intersects")) and passable(layout, road, s, shape) and not across(others, tree, line, shape):
                 cars.append(car)
     return cars
+
+
+def passable(layout, road, s, shape):
+    """Whether there's room to drive past something beside a street."""
+    for e in (-2, 0, 2):
+        p, _, n = frame_at(road.line, float(np.clip(s + e, 1, road.line.length - 1)))
+        free = LineString([p - n * 6, p + n * 6]).intersection(layout.lanes).difference(shape)
+        if max((g.length for g in polylines(free) if g.distance(Point(p)) < 2.5), default=0) < ROOM:
+            return False
+    return True
+
+
+def across(others, tree, line, shape):
+    """Whether something is in the way of a road that isn't the one it's beside."""
+    return any(others[i].distance(shape) < 1.6 and not line.buffer(.1).contains(others[i]) for i in tree.query(shape.buffer(1.6), predicate="intersects"))
 
 
 def on_drives(batch, layout, plots, height):
@@ -140,6 +156,7 @@ def on_drives(batch, layout, plots, height):
         at = plot.at(s, length / 2 + rng.uniform(.4, max(.41, stop - length - .3)))
         heading = np.arctan2(inward[1], inward[0]) + (np.pi if rng.random() < .3 else 0) + rng.gauss(0, .02)
         car = Fleet(rng, HOMES, HOME_PLATES).car(kind, at, heading, height, plate=(rng.random(), rng.random()))
-        if layout.solid.distance(Polygon(outline(car))) > .25:
+        # Nobody could leave a car on a steeper slope than this.
+        if max(abs(car["pitch"]), abs(car["roll"])) < STEEPEST_PARKED and layout.solid.distance(shape := Polygon(outline(car))) > .25 and not layout.lanes.intersects(shape):
             cars.append(car)
     return cars

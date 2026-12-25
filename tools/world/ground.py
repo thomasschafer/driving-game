@@ -28,10 +28,11 @@ BRICKS_FROM = 72.0            # Brick covers everything from here to the shopfro
 SETTS_REACH = 9.0             # It covers the road this far either side of the centre line.
 HOLD, BANK = 1.6, 6.0         # A bridge's height carries on this far past its sides, and then gives way to the ground's by here.
 CIRCLE, PASSING = 6.2, 75.0    # The radius of a turning circle, and how often narrow lanes have a passing place.
+OPEN_SIDED = ("roof", "carport")     # Buildings with nothing below the roof but posts.
 ISLAND = 420.0                # Square metres below which ground with road all round it is a traffic island.
 GREEN_USES = ("grass", "recreation_ground", "village_green", "cemetery", "meadow", "churchyard")
 # How far the ground's triangles may stray from the survey, by metres from the middle of the nearest road.
-ALLOWED = ((0, .010), (9, .018), (16, .035), (45, .07), (120, .12))
+ALLOWED = ((0, .010), (8, .018), (14, .05), (45, .09), (120, .15))
 
 
 class Bridge:
@@ -97,9 +98,9 @@ class Terrain:
         z, self.x0, self.y1 = data["z"] / 100.0, float(data["x0"]), float(data["y1"])
         # Fields are smoothed more than what's beside a road, where banks and steps matter.
         gap = self.gap_from([s.line for s in streets])
-        share = np.clip((gap - 18) / 25, 0, 1)
+        share = np.clip((gap - 10) / 18, 0, 1)
         self.z = ndimage.gaussian_filter(z, 1.5) * (1 - share) + ndimage.gaussian_filter(z, 3.5) * share
-        self.bridges, self.flyovers, self.roads, self.waters = [], [], None, []
+        self.bridges, self.flyovers, self.roads, self.waters, self.cuts = [], [], None, [], []
         self.level = np.zeros(z.shape, "f4")
 
     @property
@@ -217,14 +218,26 @@ class Surface:
         gx, gy = np.meshgrid(x, y)
         points = np.column_stack([gx.ravel(), gy.ravel()])
         raw = terrain(points).reshape(rows, cols)
+        # Level ground dug into the banks for people to park on.
+        dug = np.zeros((rows, cols), bool)
+        for shape, level in terrain.cuts:
+            a, b, c, d = shape.bounds
+            c0, r0, c1, r1 = (int(np.floor((a - x[0]) / CELL)), int(np.floor((b - y[0]) / CELL)), int(np.ceil((c - x[0]) / CELL)) + 1, int(np.ceil((d - y[0]) / CELL)) + 1)
+            if c0 < 0 or r0 < 0 or c1 > cols or r1 > rows:
+                continue
+            part = np.s_[r0:r1, c0:c1]
+            inside = shapely.dwithin(shape, shapely.points(gx[part], gy[part]), .75)
+            raw[part] = np.where(inside, level, raw[part])
+            dug[part] |= inside
         gap = np.full((rows, cols), 999.0)
         near, far = terrain.roads.query_nearest(shapely.points(points), all_matches=False, return_distance=True)
         gap.ravel()[near[0]] = far
         shore = terrain.sample(terrain.shore, points, 0).reshape(rows, cols) > 0
         allowed = np.interp(gap, *zip(*ALLOWED))
         allowed = np.where(shore, np.minimum(allowed, .05), allowed)
+        allowed = np.where(ndimage.binary_dilation(dug, iterations=2), .005, allowed)
         tin = Tin(raw, allowed)
-        low = terrain.bare(points).reshape(rows, cols)
+        low = np.where(dug, raw, terrain.bare(points).reshape(rows, cols))
         z = np.round(tin.z * 1000) / 1000
         apart = np.abs(raw - low) > CROWN + .02
         out = cls(float(x[0]), float(y[0]), z, np.where(apart, np.minimum(low, z), z), terrain.sample(terrain.level, points).reshape(rows, cols), tin)
@@ -289,7 +302,7 @@ def rounded(lanes):
     Islands and the gaps between roads stay as they are.
     """
     islands = unary_union([Polygon(r) for g in polygons(lanes) for r in g.interiors if Polygon(r).area < ISLAND]).buffer(-.05)
-    for radius, most in ((6.0, 70.0), (18.0, 7.0)):
+    for radius, most in ((7.5, 100.0), (18.0, 7.0)):
         corners = polygons(lanes.buffer(radius).buffer(-radius).difference(lanes))
         lanes = unary_union([lanes, *(c.buffer(.01) for c in corners if c.area < most and not c.intersects(islands))])
     return lanes
@@ -445,7 +458,7 @@ class Layout:
         self.driven = MultiLineString(list(lines.values()))
         self.everything = MultiLineString([s.line for s in streets])
         homes = [Polygon(b["poly"]) for b in world["buildings"]]
-        self.solid = unary_union([p for p in homes if p.is_valid and p.intersects(area)])
+        self.solid = unary_union([p for p, b in zip(homes, world["buildings"]) if p.is_valid and p.intersects(area) and b["tags"].get("building") not in OPEN_SIDED])
         self.decks = unary_union([b.shape for b in terrain.bridges])
         ways = [r for r in world["roads"] if r["tags"]["highway"] in WIDTHS]
         paths, widths = np.array([LineString(r["pts"]) for r in ways]), np.array([road_width(r) for r in ways])
@@ -457,7 +470,10 @@ class Layout:
         blocks = STRtree([p for p in homes if p.is_valid and p.area > 12])
         roads += turning_places(world, streets, blocks, area) + passing_places(streets, blocks)
         lanes = rounded(unary_union(roads)).buffer(1.2).buffer(-1.2).difference(self.solid.buffer(.9)).buffer(-.9).buffer(1.8).buffer(-.9)
-        self.lanes = lanes = flowing(lanes).difference(self.solid.buffer(.6)).buffer(-1).buffer(1.8).buffer(-.8).simplify(.02).intersection(area)
+        lanes = flowing(lanes).difference(self.solid.buffer(.6)).buffer(-1).buffer(1.8).buffer(-.8)
+        # However close the buildings are, every road that's open to traffic stays wide enough for a car.
+        least = unary_union([path.difference(flown).buffer(min(w / 2, 1.5)) for path, w, r in zip(paths, widths, ways) if public(r) and path.intersects(area)])
+        self.lanes = lanes = lanes.union(least.difference(self.solid.buffer(.12))).simplify(.02).intersection(area)
         beside = unary_union([p for s in streets for p in paved_beside(s)])
         walk = unary_union([lanes.buffer(PAVEMENT).intersection(beside), self.town.buffer(4.6), self.shops(14), self.decks]).difference(lanes).difference(self.solid.buffer(-.4)).intersection(area)
         # Scraps left by a corner aren't worth a kerb.
@@ -469,11 +485,18 @@ class Layout:
         shape = lambda a: Polygon(a["pts"]).buffer(0)
         tagged = lambda **kinds: unary_union([shape(a) for a in world["areas"] if any(a["tags"].get(k) in v for k, v in kinds.items())]).intersection(area)
         self.greens = tagged(landuse=GREEN_USES, leisure=("park", "garden", "pitch", "nature_reserve", "golf_course"), natural=("scrub", "wood", "grassland", "heath"))
-        self.woods = tagged(natural=("wood",), landuse=("forest",))
+        # Woods are wherever trees stand close together away from houses, mapped or not.
+        mapped = tagged(natural=("wood",), landuse=("forest",))
+        crowns = unary_union(shapely.buffer(shapely.points([t[:2] for t in world["trees"] if t[2] > 6]), 5.2, quad_segs=2)).buffer(-3.4).buffer(5).buffer(-2)
+        close = unary_union(shapely.buffer(np.array([p for p in homes if p.is_valid and p.area > 38]), 17, quad_segs=2))
+        thick = [p for p in polygons(crowns.difference(close).intersection(area).buffer(-3).buffer(3)) if p.area > 700]
+        self.woods = unary_union([mapped, *thick]).simplify(.6)
         self.crops = tagged(landuse=("farmland",))
         self.rough = tagged(natural=("scrub", "grassland", "heath"), landuse=("meadow",))
         aisles = [LineString(r["pts"]).buffer(8.5, cap_style="flat") for r in world["roads"] if r["tags"].get("service") == "parking_aisle"]
         self.trade = unary_union([*aisles, tagged(landuse=("retail", "industrial", "commercial"))]).difference(self.greens)
+        self.pitches = [(shape(a), a["tags"].get("sport", "")) for a in world["areas"] if a["tags"].get("leisure") == "pitch" and area.contains(shape(a))]
+        self.courts = unary_union([p for p, sport in self.pitches if sport in ("tennis", "basketball", "netball", "hockey", "field_hockey")])
         self.ramps, self.drives, self.flyovers = [], [], terrain.flyovers
         # Roundabouts, and the islands that divide the traffic.
         self.islands = unary_union([Polygon(r) for g in polygons(lanes) for r in g.interiors if Polygon(r).area < ISLAND])
@@ -486,12 +509,13 @@ class Layout:
         out.lines, out.town, out.driven = self.lines, self.town, self.driven
         out.streets = [s for s in self.streets if s.line.intersects(region)]
         out.everything = MultiLineString([s.line for s in out.streets]).intersection(region) if out.streets else MultiLineString()
-        for name in ("solid", "decks", "lanes", "walk", "water", "ballast", "greens", "woods", "crops", "rough", "trade", "islands"):
+        for name in ("solid", "decks", "lanes", "walk", "water", "ballast", "greens", "woods", "crops", "rough", "trade", "courts", "islands"):
             setattr(out, name, unary_union(polygons(cut(getattr(self, name)))))
         out.rails = [part for r in self.rails for part in getattr(cut(r), "geoms", [cut(r)]) if part.length > .5]
         x0, y0, x1, y1 = bounds
         out.ramps = [r for r in self.ramps if x0 - 5 < r[0][0] < x1 + 5 and y0 - 5 < r[0][1] < y1 + 5]
         out.drives = [d for d in self.drives if d[0].intersects(region)]
+        out.pitches = [p for p in self.pitches if p[0].intersects(region)]
         out.flyovers = [f for f in self.flyovers if f.path.intersects(region)]
         rest = region.difference(unary_union([out.lanes, out.walk, out.decks, out.ballast])).difference(out.solid.buffer(-.4))
         # Strips of ground beside a pavement that are too narrow for grass are paved.
