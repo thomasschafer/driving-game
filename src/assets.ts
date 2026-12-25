@@ -3,11 +3,9 @@ import { type GLTF, GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { describe, report } from './report';
 
-/** Every file's size and a fingerprint of its contents, from vite.config.ts. */
-declare const __ASSETS__: Record<string, readonly [size: number, version: string]>;
-
-/** Parts of the street that load once the player is driving, in this order. */
-export const LATER = ['flambard', 'link', 'wey', 'nightingale', 'farncombe'] as const;
+type AssetList = Readonly<Record<string, readonly [size: number, version: string]>>;
+/** Every file's size and a fingerprint of its contents, from vite.config.ts, which the dev server gives out instead. */
+declare const __ASSETS__: AssetList | undefined;
 
 const AT_ONCE = 5;
 MeshoptDecoder.useWorkers(2);
@@ -20,20 +18,31 @@ export class Assets {
   private readonly queue: (() => void)[] = [];
   private readonly gltfLoader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   private active = 0;
-  private total = 0;
+  /** The files that the loading bar waits for. */
+  private readonly expected = new Set<string>();
+  private shown = 0;
+
+  static async open(base: string, small: boolean, carModel: string, onProgress: (share: number) => void): Promise<Assets> {
+    const list = __ASSETS__ ?? ((await (await fetch(`${import.meta.env.BASE_URL}asset-list.json`)).json()) as AssetList);
+    return new Assets(list, base, small, carModel, onProgress);
+  }
 
   /**
    * @param small use the phone-sized textures
    * @param onProgress called with the share downloaded, 0 to 1
    */
-  constructor(private readonly base: string, private readonly small: boolean, carModel: string, private readonly onProgress: (share: number) => void) {
-    for (const [file, [size]] of Object.entries(__ASSETS__)) {
-      const later = LATER.some((section) => file === `street-${section}.glb`);
+  private constructor(private readonly list: AssetList, private readonly base: string, private readonly small: boolean, carModel: string, private readonly onProgress: (share: number) => void) {
+    this.expect(Object.keys(list).filter((file) => {
       const otherCar = /^ex90.*\.glb$/.test(file) && file !== carModel;
-      const isSmall = file.startsWith('textures/small/');
-      const otherSize = file.endsWith('.webp') && isSmall !== small;
-      if (!later && !otherCar && !otherSize) this.total += size;
-    }
+      const otherSize = file.endsWith('.webp') && file.startsWith('textures/small/') !== small;
+      const tile = /^world\/-?\d+_-?\d+\./.test(file);
+      return !otherCar && !otherSize && !tile;
+    }));
+  }
+
+  /** Have the loading bar wait for these files too. */
+  expect(files: readonly string[]): void {
+    for (const file of files) this.expected.add(file);
   }
 
   async json<T>(file: string): Promise<T> {
@@ -133,7 +142,7 @@ export class Assets {
       timer = window.setTimeout(() => stalled.abort(new Error('the connection stalled')), STALLED_AFTER);
     };
     wait();
-    const known = __ASSETS__[file];
+    const known = this.list[file];
     if (!known) throw new Error('no such file in this build');
     const response = await fetch(`${this.base}/${file}?version=${known[1]}`, { signal: stalled.signal });
     if (response.status === 410) throw new Error('the game has been updated since this page loaded');
@@ -154,8 +163,13 @@ export class Assets {
 
   private progress(file: string, bytes: number): void {
     this.received.set(file, bytes);
-    let sum = 0;
-    for (const n of this.received.values()) sum += n;
-    this.onProgress(Math.min(sum / this.total, 1));
+    let [sum, total] = [0, 0];
+    for (const name of this.expected) {
+      sum += this.received.get(name) ?? 0;
+      total += this.list[name]?.[0] ?? 0;
+    }
+    // It never goes back, though a retry or finding more to wait for would have it do so.
+    this.shown = Math.max(this.shown, Math.min(sum / Math.max(total, 1), 1));
+    this.onProgress(this.shown);
   }
 }

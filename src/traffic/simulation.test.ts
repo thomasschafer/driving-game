@@ -26,12 +26,12 @@ describe('the lanes', () => {
     const wide = { halfLength: Math.max(...shapes.map((s) => (s.front + s.back) / 2)), halfWidth: Math.max(...shapes.map((s) => s.half)) };
     const wrong: string[] = [];
     const p = point();
-    const within = (x: number, y: number) => x > meta.x0 + 3 && y > meta.y0 + 3 && x < meta.x0 + (meta.cols - 2) * meta.cell && y < meta.y0 + (meta.rows - 2) * meta.cell;
     for (const { path, s } of roads.spots) {
       roads.path(path).at(s, p);
       const [c, n] = [Math.cos(p.angle), Math.sin(p.angle)];
       const box = { x: p.x + 1.42 * c, y: p.y + 1.42 * n, heading: p.angle, ...wide };
-      if (!within(box.x, box.y)) continue;
+      // Traffic comes and goes beyond the edge of the world.
+      if (![-4, 4].every((dx) => [-4, 4].every((dy) => ground.has(box.x + dx, box.y + dy)))) continue;
       for (const [x1, y1, x2, y2] of ground.wallsNear(box.x, box.y)) if (crosses(box, x1, y1, x2, y2)) wrong.push(`path ${path} hits something at ${s} m (${box.x.toFixed(1)}, ${box.y.toFixed(1)})`);
       for (const along of [-1, 1]) for (const across of [-1, 1]) {
         const [a, b] = [along * wide.halfLength, across * (wide.halfWidth - 0.4)];

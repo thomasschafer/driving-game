@@ -6,12 +6,14 @@ import type { Player } from '../traffic/simulation';
 import type { Ground } from '../world/ground';
 import { PeopleRenderer } from './render';
 import { seeded } from './random';
+import { Places } from './places';
 import { Crowd } from './simulation';
 import type { PeopleData, Person } from './types';
 
 export interface People {
   readonly root: THREE.Group;
   readonly people: readonly Person[];
+  readonly places: Places;
   update(dt: number, player: Player, camera: THREE.Camera, traffic?: readonly Box[]): void;
   obstaclesNear(x: number, y: number, radius?: number): readonly MovingObstacle[];
   reset(focus: { readonly x: number; readonly y: number }): void;
@@ -24,18 +26,20 @@ export async function loadPeople(
   ground: Ground,
   quality: Quality,
   surroundings: THREE.Texture,
+  places: Places,
   focus: { readonly x: number; readonly y: number },
   deterministic: boolean,
 ): Promise<People> {
   const data = await assets.json<PeopleData>('people.json');
   const renderer = await PeopleRenderer.load(assets, data, quality, surroundings);
   const makeCrowd = (at: { readonly x: number; readonly y: number }) =>
-    new Crowd(data, ground, { count: quality.people, range: quality.peopleRange, random: deterministic ? seeded(42) : Math.random }, at);
+    new Crowd(data, places, ground, { count: quality.people, range: quality.peopleRange, random: deterministic ? seeded(42) : Math.random }, at);
   let crowd = makeCrowd(focus);
   const ahead = new THREE.Vector3();
 
   return {
     root: renderer.root,
+    places,
     get people() {
       return crowd.people;
     },

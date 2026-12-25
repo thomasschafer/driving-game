@@ -32,6 +32,7 @@ export class Input {
   private readonly held = new Set<string>();
   private readonly state: Controls = { throttle: 0, brake: 0, steer: 0, handbrake: false };
   onReset: () => void = () => {};
+  onMap: () => void = () => {};
 
   constructor() {
     window.addEventListener('keydown', (e) => {
@@ -41,6 +42,7 @@ export class Input {
         this.held.add(action);
         e.preventDefault();
       } else if (e.code === 'KeyR' && !e.repeat) this.onReset();
+      else if (e.code === 'KeyM' && !e.repeat) this.onMap();
     });
     window.addEventListener('keyup', (e) => this.held.delete(KEYS[e.code] ?? ''));
     window.addEventListener('blur', () => this.held.clear());

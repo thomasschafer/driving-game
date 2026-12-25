@@ -11,13 +11,14 @@
     <div id="stage"></div>
     <div id="hud" hidden>
       <div class="speed"><span id="speed">0</span><small>mph</small></div>
+      <div id="rate" hidden></div>
     </div>
     <div id="touch" hidden>
       <div id="steer"><div class="track"><div id="knob"></div></div></div>
       <button id="stop" type="button">Brake</button>
       <button id="go" type="button">Go</button>
       <div class="corner">
-        <button id="reset" type="button" aria-label="Back to the start">↺</button>
+        <button id="reset" type="button" aria-label="Back on the road">↺</button>
         <button id="fullscreen" type="button" aria-label="Full screen">⛶</button>
       </div>
     </div>
@@ -28,8 +29,12 @@
         <p id="percent">0%</p>
       </div>
     </div>
-    <canvas id="map" hidden aria-hidden="true"></canvas>
-    <div id="help" hidden>Arrows or WASD to drive · Space for handbrake · R to reset</div>
+    <button id="cog" type="button" aria-label="Settings" hidden>⚙</button>
+    <dialog id="settings" aria-label="Settings"></dialog>
+    <p id="waiting" role="status" hidden></p>
+    <canvas id="map" hidden role="button" aria-label="Open the map"></canvas>
+    <dialog id="atlas" aria-label="Map"></dialog>
+    <div id="help" hidden>Arrows or WASD to drive · Space for handbrake · R to get back on the road · M for the map</div>
     <div id="credits">Map © OpenStreetMap contributors · Terrain © Environment Agency</div>
     <script type="module" src="/src/main.ts"></script>
   </body>

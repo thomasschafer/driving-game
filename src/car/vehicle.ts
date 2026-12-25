@@ -21,7 +21,7 @@ export interface Controls {
 }
 
 export interface WheelState {
-  /** Suspension travel from rest, positive in compression. */
+  /** Suspension travel from rest, positive in compression. It stops at the suspension's droop, where the wheel leaves the ground. */
   travel: number;
   velocity: number;
   load: number;
@@ -141,8 +141,10 @@ export class Vehicle {
     const fy = front.long * sin + front.side * cos + rear.side;
     const torque = s.cgToFront * (front.long * sin + front.side * cos) - cgToRear * rear.side;
 
-    const ax = fx / s.mass - G * slope.along;
-    const ay = fy / s.mass - G * slope.across;
+    // A slope only pulls the car along it through the wheels that are on it.
+    const grounded = this.wheels.filter((w) => w.load > 0).length / this.wheels.length;
+    const ax = fx / s.mass - G * slope.along * grounded;
+    const ay = fy / s.mass - G * slope.across * grounded;
     this.forward += (ax + this.lateral * this.yawRate) * STEP;
     this.lateral += (ay - this.forward * this.yawRate) * STEP;
     this.yawRate += (torque / s.inertia.yaw) * STEP;
@@ -210,8 +212,11 @@ export class Vehicle {
       const across = (side * s.track) / 2;
       const p = this.wheelPosition(i);
       const travel = this.ground.height(p.x, p.y) + unevenness(p.x, p.y, this.cobbled) - (this.z + along * this.pitch + across * this.roll);
-      return { front, along, across, travel };
+      return { front, along, across, travel: Math.max(travel, -s.suspension.droop) };
     });
+    const { droop } = s.suspension;
+    // A wheel at the end of its travel hangs in the air and carries nothing.
+    const hanging = corner.map((c) => c.travel <= -droop);
     let force = -s.mass * G;
     let pitching = s.cgHeight * (1 - s.suspension.antiDive) * s.mass * ax;
     let rolling = s.cgHeight * s.mass * ay;
@@ -222,7 +227,7 @@ export class Vehicle {
       wheel.velocity += (velocity - wheel.velocity) * 0.25;
       wheel.travel = c.travel;
       const bump = c.travel > 0.09 ? (c.travel - 0.09) * 250_000 : 0;
-      wheel.load = Math.max(0, rest(c.front) + s.suspension.spring * c.travel + s.suspension.damper * wheel.velocity
+      wheel.load = hanging[i] ? 0 : Math.max(0, rest(c.front) + s.suspension.spring * c.travel + s.suspension.damper * wheel.velocity
         + s.suspension.antiRoll * (c.travel - opposite.travel) * 0.5 + bump);
       force += wheel.load;
       pitching += wheel.load * c.along;
