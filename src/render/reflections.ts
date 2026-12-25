@@ -20,10 +20,10 @@ const MIRROR = 0.2;
 const SMOOTH = 48;
 /** How many times a guess at where a ray lands is corrected. */
 const GUESSES = 3;
-/** Walking a ray: how many strides, how long the first is in metres, and how much each grows, which reaches about 190 m. */
-const STRIDES = 9;
-const FIRST_STRIDE = 0.35;
-const STRIDE = 2;
+/** Walking a ray: how many strides, how long the first is in metres, and how much each grows, which reaches about 175 m. */
+const STRIDES = 14;
+const FIRST_STRIDE = 0.3;
+const STRIDE = 1.5;
 const CLOSINGS = 3;
 /** Rays towards the road are followed at most this far to begin with, in metres. */
 const REACH = 60;

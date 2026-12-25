@@ -167,7 +167,7 @@ function materials(surroundings: Reflections, walk: boolean, ahead: THREE.Node<'
   const paint = make({ clearcoat: 1 });
   const facing = normalView.dot(positionViewDirection).abs();
   // Metal flakes lie flat in the paint, so it's bright face-on and deepens as it turns away.
-  const metal = mix(vec3(0.003, 0.0055, 0.014), vec3(0.0165, 0.031, 0.071), facing.pow(1.7));
+  const metal = mix(vec3(0.0055, 0.0105, 0.026), vec3(0.0225, 0.045, 0.105), facing.pow(1.5));
   // The tailgate's edge across the roof is thinner than a pixel from most places, so it's drawn and not modelled.
   const seam = thin(positionGeometry.x.add(2.1).add(across.x.div(0.6).pow(3).mul(0.1)), 0.003).mul(across.y.smoothstep(1.6, 1.61)).mul(0.9).oneMinus();
   paint.colorNode = mix(detailed ? metal.mul(sparkle()) : metal, DUST, dirt).mul(seam);
@@ -219,7 +219,7 @@ function materials(surroundings: Reflections, walk: boolean, ahead: THREE.Node<'
   const bright = plain(0xc3c6ca, 0.25, 1);
   const blade = wheel(plain(0xc9ccd0, 0.27, 1));
   // Shared with the part that casts the shadow, whose colour is never seen.
-  const gap = plain(0x020202, 0.95);
+  const gap = make({ color: 0x010101, roughness: 1, specularIntensity: 0 });
   gap.shadowSide = THREE.DoubleSide;
   return {
     paint, gloss, glass: glass(0.36), glass_dark: glass(rearWindow()), lens: glass(0.1, 0x020202),

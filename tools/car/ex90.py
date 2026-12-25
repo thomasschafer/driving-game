@@ -91,16 +91,13 @@ def cabin(x, y, z):
     front = (x - (screen(z) - .20 * (a / .75) ** 2.2)) * .62
     # The window's slope carries on down to a ledge above the tailgate, but not above the tail lamps.
     rear = ((back_glass(blend(z, np.maximum(z, 1.25), (a - .640) / .05)) + .10 * (a / .70) ** 2.4) - x) * .84
-    # The roof itself dips away under the spoiler, because a blend of two surfaces in the same place bulges.
-    dip = .03 * np.clip((-2.20 - x) / .12, 0, 1) ** 2 * np.clip((.56 - a) / .08, 0, 1)
-    f = smax(side, z - crown + dip, .045)
+    f = smax(side, z - crown, .045)
     f = smax(f, front, .03)
     f = smax(f, rear, .02)
     under = crown - .055
-    # The spoiler sinks into the roof towards its front, so that no edge shows where they join.
-    t = np.clip((x + 2.22) / .27, 0, 1)
-    spoiler = smax(smax(z - crown + .02 * t * t * (3 - 2 * t), under - z, .014), smax(-2.40 + .07 * (a / .60) ** 2.5 - x, smax(x + 1.95, a - (cabin_side(1.64) + cabin_plan(x) + .002), .02), .018), .014)
-    return smin(f, spoiler, .008)
+    spoiler = smax(smax(z - crown, under - z, .014), smax(-2.40 + .07 * (a / .60) ** 2.5 - x, smax(x + 1.95, a - (cabin_side(1.64) + cabin_plan(x) + .002), .02), .018), .014)
+    # The top of the spoiler and the roof are one surface. Filleting them there would make it bulge, so only the underside is.
+    return smin(f, spoiler, .008 * np.clip((crown - .015 - z) / .02, 0, 1))
 
 
 def body(x, y, z):
