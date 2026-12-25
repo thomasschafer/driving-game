@@ -53,8 +53,9 @@ def polyline_sdf(points, line, width):
 class Surface:
     """A triangle mesh on f = 0 whose triangles carry a material label."""
 
-    def __init__(self, f, lo, hi, cell, label):
-        self.f = f
+    def __init__(self, f, lo, hi, cell, label, ease=1.5e-3):
+        """`ease` is the distance in metres over which a sudden change of bend is spread, as far as light can tell."""
+        self.f, self.ease = f, ease
         axes = [np.arange(a, b + cell, cell) for a, b in zip(lo, hi)]
         volume = np.stack([f(*np.meshgrid([x], axes[1], axes[2], indexing="ij"))[0] for x in axes[0]]).astype("f4")
         v, t, _, _ = marching_cubes(volume, 0.0, spacing=(cell,) * 3)
@@ -76,7 +77,7 @@ class Surface:
                          self.f(x, y, z + h) - self.f(x, y, z - h)], 1) / (2 * h)
 
     def normals(self, p):
-        g = self.gradient(p)
+        g = self.gradient(p, self.ease)
         return g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-9)
 
     def cut(self, field):
@@ -123,11 +124,13 @@ class Surface:
         self.label = np.concatenate([self.label[keep], self.label[crossed][parent]])
         self.depth = np.concatenate([self.depth[keep], self.depth[crossed][parent]])
 
-    def refine_bends(self, angle, size):
-        """Split triangles until none turns through more than `angle` radians, down to edges of `size`, so that reflections don't zigzag where the shape bends tightly."""
+    def refine_bends(self, angle, size, where):
+        """Split triangles whose middles satisfy `where` until none turns through more than `angle` radians, down to edges of `size`, so that reflections don't zigzag where the shape bends tightly."""
         def bend(p):
-            n = self.normals(p.reshape(-1, 3)).reshape(-1, 3, 3)
-            return np.minimum(np.minimum((n[:, 0] * n[:, 1]).sum(1), (n[:, 1] * n[:, 2]).sum(1)), (n[:, 2] * n[:, 0]).sum(1)) < np.cos(angle)
+            chosen = where(p.mean(1))
+            n = self.normals(p[chosen].reshape(-1, 3)).reshape(-1, 3, 3)
+            chosen[chosen] = np.minimum(np.minimum((n[:, 0] * n[:, 1]).sum(1), (n[:, 1] * n[:, 2]).sum(1)), (n[:, 2] * n[:, 0]).sum(1)) < np.cos(angle)
+            return chosen
 
         self.refine(None, size, True, bend)
 

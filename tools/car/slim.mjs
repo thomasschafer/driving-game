@@ -7,7 +7,7 @@ import { meshopt, prune, weld } from '@gltf-transform/functions';
 import { MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 
 /** How many metres of error going from full light to none counts as. */
-const SHADE_CARE = 0.004;
+const SHADE_CARE = 0.008;
 
 const [input, output, table] = process.argv.slice(2);
 const limits = JSON.parse(table);

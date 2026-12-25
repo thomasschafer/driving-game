@@ -19,7 +19,7 @@ TRACK = 1.675
 
 
 # Error in metres allowed when simplifying, and how much a change of angle counts, as slim.mjs describes.
-FULL_LIMITS = dict(default=(.0004, .010), paint=(.0002, .090), gloss=(.0003, .040), glass=(.0010, .030), glass_dark=(.0010, .030), lens=(.0008, .015), lamp_dark=(.0008, .008),
+FULL_LIMITS = dict(default=(.0004, .010), paint=(.0002, .080), gloss=(.0003, .045), glass=(.0010, .030), glass_dark=(.0010, .030), lens=(.0008, .015), lamp_dark=(.0008, .008),
                    cloth=(.0020, .015), lining=(.010, .005), gap=(.0006, .003), trim=(.006, .005), shadow=(.0025, .001), satin=(.0008, .010))
 LITE_LIMITS = dict(default=(.0010, .008), paint=(.0005, .030), gloss=(.0007, .018), glass=(.0020, .012), glass_dark=(.0020, .012), lamp_dark=(.0020, .005),
                    cloth=(.0060, .010), gap=(.0008, .002), trim=(.010, .004), shadow=(.0025, .001), satin=(.0020, .008), plate_text=(.0005, .001))

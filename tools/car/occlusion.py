@@ -2,6 +2,7 @@
 import numpy as np
 from embreex import rtcore_scene
 from embreex.mesh_construction import TriangleMesh
+from scipy.spatial import cKDTree
 
 import parts as P
 from ex90 import AXLE, WHEEL_Z
@@ -9,6 +10,8 @@ from ex90 import AXLE, WHEEL_Z
 RAYS = 100
 # The share of light that gets in through each kind of glass. Whatever isn't listed is solid.
 THROUGH = {"glass": .75, "glass_dark": .30, "lens": 1.}
+# How far apart to take samples, in metres, and how much a change of one in a normal counts as.
+SPACING, TURN = .007, .02
 # The road that the car itself keeps dark, in metres from the middle.
 SHADED_ROAD = (2.25, .80)
 
@@ -31,8 +34,18 @@ def around(n, count):
     return local[None, :, :1] * t[:, None] + local[None, :, 1:2] * b[:, None] + local[None, :, 2:] * n[:, None]
 
 
-def visible(v, n, solid, panes, lift=.0025):
-    """The share of the light reaching each point that isn't blocked."""
+def visible(v, n, solid, panes):
+    """The share of the light reaching each point that isn't blocked, from samples a little way apart."""
+    where = np.concatenate([v, n * TURN], 1)
+    _, first = np.unique(np.round(where / SPACING).astype("i4"), axis=0, return_index=True)
+    light = sampled(v[first], n[first], solid, panes)
+    gap, near = cKDTree(where[first]).query(where, min(6, len(first)), workers=-1)
+    gap, near = gap.reshape(len(v), -1), near.reshape(len(v), -1)
+    weight = np.exp(-(gap / SPACING) ** 2) + 1e-9
+    return (light[near] * weight).sum(1) / weight.sum(1)
+
+
+def sampled(v, n, solid, panes, lift=.0025):
     out = np.zeros(len(v))
     for start in range(0, len(v), 20000):
         p, m = v[start:start + 20000], n[start:start + 20000]
