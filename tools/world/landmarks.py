@@ -177,33 +177,50 @@ def _outward_tri(batch, mat, pts, outward_hint, tint, uv=None):
     batch.add(mat, v, [n] * 3, uv, [[0, 1, 2]], tint)
 
 
-def _gothic_window(f, u, v0, w, h, lights=2, tracery=False):
+def _glass_polygon(f, points, w=0.0, tint=DARK_GLASS, extra=0.0):
+    """Flat (u, v) glass polygon with UVs normalised to [0, 1] so the glass shader's vertical gradient never extrapolates."""
+    shape = Polygon(points)
+    if shape.exterior.is_ccw is False:
+        points = points[::-1]
+    c = np.asarray(points, float)
+    t = earcut.triangulate_float64(c, np.array([len(c)], "u4")).reshape(-1, 3)
+    a, b, d = c[t[:, 0]], c[t[:, 1]], c[t[:, 2]]
+    back = (b[:, 0] - a[:, 0]) * (d[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (d[:, 0] - a[:, 0]) < 0
+    t[back] = t[back][:, [0, 2, 1]]
+    p = f.at(c[:, 0], c[:, 1], w)
+    lo = c.min(0)
+    span = np.maximum(c.max(0) - lo, 1e-4)
+    uv = (c - lo) / span
+    f.batch.add("glass", p, np.repeat(f.w[None], len(p), 0), uv, t, tint, extra)
+
+
+def _gothic_window(f, u, v0, w, h, lights=2, tracery=False, segs=5):
     """Pointed Gothic church window in pale limestone tracery set slightly proud of the stone wall."""
     r = w / 2
-    spring = v0 + h - r * 1.15
+    spring = v0 + h - min(r * 1.15, h * .45)
     top = v0 + h
     # Pointed two-centred arch curve.
-    pts_l = [(u - r + r * (1 - np.cos(t)), spring + (top - spring) * np.sin(t)) for t in np.linspace(0, np.pi / 2, 6)]
-    pts_r = [(u + r - r * (1 - np.cos(t)), spring + (top - spring) * np.sin(t)) for t in np.linspace(np.pi / 2, 0, 6)][1:]
+    pts_l = [(u - r + r * (1 - np.cos(t)), spring + (top - spring) * np.sin(t)) for t in np.linspace(0, np.pi / 2, segs)]
+    pts_r = [(u + r - r * (1 - np.cos(t)), spring + (top - spring) * np.sin(t)) for t in np.linspace(np.pi / 2, 0, segs)][1:]
     arch = pts_l + pts_r
     # Outer pale stone surround + sill.
     pad = .14
-    out_l = [(u - (r + pad) + (r + pad) * (1 - np.cos(t)), spring + (top - spring + pad * 1.1) * np.sin(t)) for t in np.linspace(0, np.pi / 2, 6)]
-    out_r = [(u + (r + pad) - (r + pad) * (1 - np.cos(t)), spring + (top - spring + pad * 1.1) * np.sin(t)) for t in np.linspace(np.pi / 2, 0, 6)][1:]
+    out_l = [(u - (r + pad) + (r + pad) * (1 - np.cos(t)), spring + (top - spring + pad * 1.1) * np.sin(t)) for t in np.linspace(0, np.pi / 2, segs)]
+    out_r = [(u + (r + pad) - (r + pad) * (1 - np.cos(t)), spring + (top - spring + pad * 1.1) * np.sin(t)) for t in np.linspace(np.pi / 2, 0, segs)][1:]
     f.polygon("ashlar", [(u - r - pad, v0 - .08), (u + r + pad, v0 - .08), *(out_l + out_r)[::-1]], .04, ASHLAR_TRIM)
     f.box("ashlar", u - r - pad - .05, u + r + pad + .05, v0 - .14, v0 - .02, 0, .14, ASHLAR_TRIM, "flrtb")
-    # Dark recessed leaded glass inside the pointed arch (extra=0 disables domestic curtains).
-    f.polygon("glass", [(u - r, v0), (u + r, v0), *arch[::-1]], .072, DARK_GLASS, extra=0.0)
+    # Dark recessed leaded glass inside the pointed arch (normalised UV, extra=0 disables domestic curtains).
+    _glass_polygon(f, [(u - r, v0), (u + r, v0), *arch[::-1]], .072, DARK_GLASS, extra=0.0)
     # Stone mullions and hood transom bar.
     for i in range(1, lights):
         mu = u - r + w * i / lights
         f.box("ashlar", mu - .038, mu + .038, v0, spring + (top - spring) * .62, .076, .112, ASHLAR_TRIM, "flr")
     f.box("ashlar", u - r, u + r, spring - .03, spring + .03, .076, .112, ASHLAR_TRIM, "ftb")
-    if tracery and w >= 2.2:
+    if tracery and w >= 1.8:
         # Decorated Gothic quatrefoil/rose tracery ring in the pointed arch head.
         cy = spring + (top - spring) * .48
         tr = min(r * .42, (top - spring) * .36)
-        ring_a = np.linspace(0, 2 * np.pi, 13)[:-1]
+        ring_a = np.linspace(0, 2 * np.pi, 11)[:-1]
         for a0, a1 in zip(ring_a, np.roll(ring_a, -1)):
             p0 = (u + tr * np.cos(a0), cy + tr * np.sin(a0))
             p1 = (u + tr * np.cos(a1), cy + tr * np.sin(a1))
