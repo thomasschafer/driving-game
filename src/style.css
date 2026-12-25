@@ -29,5 +29,30 @@ body.touch .speed { font-size: 2.6rem; }
 #bar { width: 0; height: 100%; border-radius: 3px; background: #7fa6d9; transition: width 0.15s; }
 #percent { font-variant-numeric: tabular-nums; opacity: 0.8; }
 
-#map { position: fixed; left: 1.6rem; bottom: 2.4rem; width: 150px; height: 150px; pointer-events: none; }
-body.touch #map { left: calc(1rem + env(safe-area-inset-left)); top: calc(4.2rem + env(safe-area-inset-top)); bottom: auto; width: 96px; height: 96px; }
+#map { position: fixed; left: 1.6rem; bottom: 2.4rem; width: 150px; height: 150px; border-radius: 50%; cursor: pointer; }
+body.touch #map { left: calc(1rem + env(safe-area-inset-left)); top: calc(5.2rem + env(safe-area-inset-top)); bottom: auto; width: 96px; height: 96px; }
+
+#cog { position: fixed; right: calc(0.8rem + env(safe-area-inset-right)); top: calc(0.8rem + env(safe-area-inset-top)); width: 48px; height: 48px; border: 1px solid #fff5; border-radius: 1.2rem; background: #0005; color: #fff; font: 1.4rem/1 system-ui, sans-serif; cursor: pointer; }
+body.touch #cog { right: calc(0.8rem + 112px + env(safe-area-inset-right)); }
+#rate { font-size: 0.9rem; opacity: 0.85; font-variant-numeric: tabular-nums; }
+#settings { margin: auto; width: min(26rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 1.5rem); padding: 0; border: 1px solid #fff3; border-radius: 1rem; background: #12161cf2; color: #fff; overflow: auto; }
+#settings::backdrop { background: #0006; }
+#settings .body { padding: 1rem 1.1rem 1.1rem; }
+#settings h2 { font-size: 1.15rem; font-weight: 600; margin-bottom: 0.4rem; }
+#settings label { display: flex; align-items: center; gap: 0.7rem; min-height: 44px; }
+#settings label span { flex: 1; }
+#settings select, #settings button { min-height: 38px; padding: 0 0.8rem; border: 1px solid #fff4; border-radius: 0.6rem; background: #232a34; color: #fff; font: inherit; }
+#settings input[type='range'] { width: 8.5rem; }
+#settings input[type='checkbox'] { width: 22px; height: 22px; }
+#settings output { min-width: 6.4rem; text-align: right; font-variant-numeric: tabular-nums; font-size: 0.85rem; opacity: 0.85; }
+#settings summary { padding: 0.7rem 0; cursor: pointer; }
+#settings .buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.6rem; margin-top: 0.9rem; }
+#settings .main { background: #3f72b8; border-color: #6d9ddb; }
+
+#atlas { inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: #2b323b; color: #fff; overflow: hidden; }
+#atlas canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+#atlas button { min-height: 44px; padding: 0 1.1rem; border: 1px solid #fff4; border-radius: 0.8rem; background: #1b2027e6; color: #fff; font: inherit; }
+#atlas .close { position: absolute; right: calc(0.8rem + env(safe-area-inset-right)); top: calc(0.8rem + env(safe-area-inset-top)); }
+#atlas .bar { position: absolute; left: 50%; bottom: calc(1.6rem + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: 0.9rem; max-width: calc(100vw - 1.6rem); padding: 0.6rem 0.7rem 0.6rem 1.1rem; border-radius: 1rem; background: #12161cf2; border: 1px solid #fff3; }
+#atlas .bar p { min-width: 9rem; }
+#atlas .main { background: #3f72b8; border-color: #6d9ddb; white-space: nowrap; }

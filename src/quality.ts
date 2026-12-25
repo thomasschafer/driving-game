@@ -1,7 +1,6 @@
 /** What to draw, by how powerful the device is likely to be. */
 export interface Quality {
   readonly carModel: string;
-  readonly pixelRatio: number;
   readonly smallTextures: boolean;
   readonly anisotropy: number;
   readonly shadowSize: number;
@@ -27,26 +26,70 @@ export interface Quality {
   readonly peopleDetailRange: number;
 }
 
-const HIGH: Quality = {
-  carModel: 'ex90.glb', pixelRatio: 1.5, smallTextures: false, anisotropy: 8, shadowSize: 2048, shadowCascades: 3, shadowDistance: 170,
-  reflectionSize: 512, reflectionInterval: 1, detailRange: 1, treeRange: 1, woodland: 1, effects: true, traffic: 19,
-  people: 60, peopleNear: 24, peopleRange: 120, peopleDetailRange: 25,
-};
+export const LEVELS = ['low', 'medium', 'high', 'ultra'] as const;
+export type Level = (typeof LEVELS)[number];
 
-const LOW: Quality = {
-  carModel: 'ex90-lite.glb', pixelRatio: 1.5, smallTextures: true, anisotropy: 4, shadowSize: 1024, shadowCascades: 2, shadowDistance: 80,
-  reflectionSize: 128, reflectionInterval: 2, detailRange: 0.6, treeRange: 0.4, woodland: 0.45, effects: false, traffic: 11,
-  people: 25, peopleNear: 7, peopleRange: 115, peopleDetailRange: 22,
-};
+/** Things that can be set apart from each other, each with what it means at some levels. */
+const GROUPS = {
+  car: { low: { carModel: 'ex90-lite.glb' }, high: { carModel: 'ex90.glb' } },
+  textures: { low: { smallTextures: true, anisotropy: 4 }, high: { smallTextures: false, anisotropy: 8 } },
+  shadows: {
+    low: { shadowSize: 1024, shadowCascades: 2, shadowDistance: 80 },
+    medium: { shadowSize: 2048, shadowCascades: 2, shadowDistance: 110 },
+    high: { shadowSize: 2048, shadowCascades: 3, shadowDistance: 170 },
+    ultra: { shadowSize: 4096, shadowCascades: 3, shadowDistance: 220 },
+  },
+  reflections: {
+    low: { reflectionSize: 128, reflectionInterval: 2 },
+    medium: { reflectionSize: 256, reflectionInterval: 2 },
+    high: { reflectionSize: 512, reflectionInterval: 1 },
+    ultra: { reflectionSize: 1024, reflectionInterval: 1 },
+  },
+  scenery: {
+    low: { detailRange: 0.6, treeRange: 0.4, woodland: 0.45, peopleNear: 7, peopleRange: 115, peopleDetailRange: 22 },
+    medium: { detailRange: 0.8, treeRange: 0.65, woodland: 0.7, peopleNear: 12, peopleRange: 118, peopleDetailRange: 23 },
+    high: { detailRange: 1, treeRange: 1, woodland: 1, peopleNear: 24, peopleRange: 120, peopleDetailRange: 25 },
+    ultra: { detailRange: 1.5, treeRange: 1.5, woodland: 1, peopleNear: 40, peopleRange: 150, peopleDetailRange: 40 },
+  },
+  crowds: {
+    low: { traffic: 11, people: 25 },
+    medium: { traffic: 15, people: 40 },
+    high: { traffic: 19, people: 60 },
+  },
+  effects: { low: { effects: false }, high: { effects: true } },
+} as const satisfies Record<string, Partial<Record<Level, Partial<Quality>>>>;
+
+export type Group = keyof typeof GROUPS;
+/** Fails to compile, naming it, if something in Quality isn't in any group. */
+type Missing = Exclude<keyof Quality, { [G in Group]: keyof (typeof GROUPS)[G]['low'] }[Group]>;
+const complete: [Missing] extends [never] ? true : Missing = true;
+void complete;
+
+export const GROUP_NAMES = Object.keys(GROUPS) as Group[];
+export type Levels = Readonly<Record<Group, Level>>;
+
+/** The levels that a group comes in. */
+export function levelsOf(group: Group): Level[] {
+  return LEVELS.filter((level) => Object.hasOwn(GROUPS[group], level));
+}
+
+/** Every group at one level, or at the nearest below it that the group has. */
+export function preset(level: Level): Levels {
+  const nearest = (group: Group) => levelsOf(group).findLast((l) => LEVELS.indexOf(l) <= LEVELS.indexOf(level)) ?? 'low';
+  return Object.fromEntries(GROUP_NAMES.map((group) => [group, nearest(group)])) as Record<Group, Level>;
+}
+
+export function qualityAt(levels: Levels): Quality {
+  const parts = GROUP_NAMES.map((group) => {
+    const part = (GROUPS[group] as Partial<Record<Level, Partial<Quality>>>)[levels[group]];
+    if (!part) throw new Error(`There's no "${levels[group]}" level of ${group}`);
+    return part;
+  });
+  // `complete` checks that between them the groups set everything.
+  return Object.assign({}, ...parts) as Quality;
+}
 
 export const isTouch = matchMedia('(pointer: coarse)').matches;
-
-/** ?quality=high or ?quality=low overrides the guess. */
-export function chooseQuality(params: URLSearchParams): Quality {
-  const asked = params.get('quality');
-  if (asked !== null && asked !== 'high' && asked !== 'low') throw new Error(`Bad ?quality= value: ${asked}`);
-  return (asked ?? (isTouch ? 'low' : 'high')) === 'low' ? LOW : HIGH;
-}
 
 /** Lowers the resolution in steps while frames are arriving too slowly. */
 export class AdaptiveResolution {
@@ -55,6 +98,13 @@ export class AdaptiveResolution {
   private skip = 60;
 
   constructor(private ratio: number, private readonly apply: (ratio: number) => void) {}
+
+  /** Start again from a resolution that the player chose. */
+  restart(ratio: number): void {
+    this.ratio = ratio;
+    this.total = this.frames = 0;
+    this.skip = 60;
+  }
 
   frame(dt: number): void {
     // Shaders compile over the first frames, and after each change.

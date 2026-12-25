@@ -26,10 +26,10 @@ export interface CarSpec {
   readonly rollingResistance: number;
   readonly tyre: { readonly grip: number; readonly stiffness: number; readonly shape: number };
   /**
-   * Per-wheel spring rate (N/m), damping (N s/m), per-axle anti-roll stiffness (N/m), and the share of pitching that the
-   * suspension geometry resists.
+   * Per-wheel spring rate (N/m), damping (N s/m), per-axle anti-roll stiffness (N/m), the share of pitching that the
+   * suspension geometry resists, and how far a wheel can hang below its place at rest (m).
    */
-  readonly suspension: { readonly spring: number; readonly damper: number; readonly antiRoll: number; readonly antiDive: number };
+  readonly suspension: { readonly spring: number; readonly damper: number; readonly antiRoll: number; readonly antiDive: number; readonly droop: number };
 }
 
 export const EX90: CarSpec = {
@@ -54,5 +54,5 @@ export const EX90: CarSpec = {
   dragArea: 0.29 * 2.75,
   rollingResistance: 0.011,
   tyre: { grip: 1.02, stiffness: 11, shape: 1.45 },
-  suspension: { spring: 42_000, damper: 5200, antiRoll: 26_000, antiDive: 0.5 },
+  suspension: { spring: 42_000, damper: 5200, antiRoll: 78_000, antiDive: 0.5, droop: 0.1 },
 };

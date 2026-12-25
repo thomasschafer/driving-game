@@ -45,7 +45,6 @@ from styles import choose
 ASSETS = ROOT / "public" / "assets"
 ORIGIN = (497050.0, 143850.0)
 HEIGHT_CELL, KERB_CELL = 2.0, .5
-WALLS_WITHIN = 60.0
 SUNK = .12                    # How far the pavement may rise above a shop's floor at the uphill end.
 # Too small or too plain to need extra vertices for the baked light.
 PLAIN = ("plain", "inside", "lamp", "sign", "glass", "shopglass", "metal", "paint", "marking", "lantern", "under", "field", "water", "hedge", "cutout", "decal")
@@ -206,7 +205,7 @@ def buildings(batch, world, height, slabs, roads):
 
 def drivable(world, layout, height, posts, cars, rails):
     """What the physics needs: heights, where the pavement is, and everything solid."""
-    x0, y0, x1, y1 = [np.floor(v) for v in layout.everything.buffer(90).bounds]
+    x0, y0, x1, y1 = [np.floor(v) for v in layout.everything.buffer(FAR).bounds]
     cols, rows = int((x1 - x0) / HEIGHT_CELL) + 1, int((y1 - y0) / HEIGHT_CELL) + 1
     gx, gy = np.meshgrid(x0 + np.arange(cols) * HEIGHT_CELL, y0 + np.arange(rows) * HEIGHT_CELL)
     z = height(np.column_stack([gx.ravel(), gy.ravel()]))
@@ -219,8 +218,10 @@ def drivable(world, layout, height, posts, cars, rails):
     solid = []
     ring = lambda points: solid.extend([[*map(lambda v: round(float(v), 2), (*p, *q))] for p, q in zip(points[:-1], points[1:])])
     for b in world["buildings"]:
-        if Polygon(b["poly"]).distance(layout.everything) < WALLS_WITHIN:
+        if Polygon(b["poly"]).distance(layout.everything) < FAR:
             ring([*b["poly"], b["poly"][0]])
+    # Nobody can drive off the edge.
+    ring([(x0 + 2, y0 + 2), (x1 - 2, y0 + 2), (x1 - 2, y1 - 2), (x0 + 2, y1 - 2), (x0 + 2, y0 + 2)])
     for line in rails:
         ring(list(line.simplify(.05).coords))
     for x, y, r in posts:

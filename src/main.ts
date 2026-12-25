@@ -7,7 +7,10 @@ import { CarModel } from './car/model';
 import { EX90 } from './car/spec';
 import { Vehicle } from './car/vehicle';
 import { Input } from './input';
-import { AdaptiveResolution, chooseQuality, isTouch } from './quality';
+import { AdaptiveResolution, isTouch, qualityAt } from './quality';
+import { SettingsPanel } from './panel';
+import { CAMERAS, loadSettings, saveSettings, settingsWork } from './settings';
+import { BigMap } from './bigmap';
 import { Minimap } from './minimap';
 import { BRICK } from './world/materials';
 import { loadPeople } from './people';
@@ -22,6 +25,7 @@ import { Roads } from './traffic/roads';
 import { type Player, Traffic } from './traffic/simulation';
 import { CarModels } from './world/cars';
 import { Ground } from './world/ground';
+import { type Place, RoadMap } from './world/roadmap';
 import { loadParked } from './world/parked';
 import { loadStreet } from './world/street';
 import { loadTrees } from './world/trees';
@@ -34,7 +38,7 @@ function element(id: string): HTMLElement {
   return found;
 }
 
-async function start(): Promise<void> {
+async function play(): Promise<void> {
   if (!navigator.gpu) throw new Error('This game needs WebGPU. Try a recent version of Chrome.');
   const renderer = new THREE.WebGPURenderer({ antialias: false, powerPreference: 'high-performance' });
   renderer.shadowMap.enabled = true;
@@ -44,22 +48,24 @@ async function start(): Promise<void> {
   element('stage').append(renderer.domElement);
 
   const params = new URLSearchParams(location.search);
-  const quality = chooseQuality(params);
-  const assets = new Assets(`${import.meta.env.BASE_URL}assets`, quality.smallTextures, quality.carModel, showProgress);
+  const loaded = loadSettings(params);
+  let { settings } = loaded;
+  const quality = qualityAt(settings.levels);
+  const assets = await Assets.open(`${import.meta.env.BASE_URL}assets`, quality.smallTextures, quality.carModel, showProgress);
   const scene = new THREE.Scene();
   // Summer haze, which also softens the far edge of the map.
   scene.fogNode = fog(vec3(0.62, 0.72, 0.86), densityFogFactor(0.00045));
-  const [sky, ground] = await Promise.all([loadSky(assets), Ground.load(assets)]);
+  const [sky, ground, roadMap] = await Promise.all([loadSky(assets), Ground.load(assets), RoadMap.load(assets)]);
   scene.add(sky.dome);
 
   const reflections = new Reflections(renderer, scene, quality.reflectionSize);
   const loadingCars = CarModels.load(assets, quality, reflections.texture);
-  const spawn = parseSpawn(params.get('at')) ?? alongRoute(params.get('s'), ground.meta.routes[params.get('road') ?? 'town']) ?? ground.meta.spawn;
+  const spawn = parseSpawn(params.get('at') ?? takeResume()) ?? alongRoute(params.get('s'), ground.meta.routes[params.get('road') ?? 'town']) ?? ground.meta.spawn;
   const [street, trees, cars, parked, roads, model, people] = await Promise.all([loadStreet(assets, quality, reflections.texture), loadTrees(assets, quality), loadingCars, loadParked(assets, quality, loadingCars), Roads.load(assets), CarModel.load(assets, quality.carModel, EX90, reflections.texture), loadPeople(assets, ground, quality, reflections.texture, spawn, params.has('still'))]);
   scene.add(street.root, trees.root, parked.root, cars.crowds.root, model.root, people.root);
 
   let vehicle = new Vehicle(EX90, ground, spawn);
-  const chase = new ChaseCamera(vehicle, ground);
+  const chase = new ChaseCamera(vehicle, ground, CAMERAS[settings.camera]);
   // Views that are frozen for comparing leave the traffic out unless they ask for it.
   const traffic = { count: Number(params.get('traffic') ?? (params.has('still') ? 0 : quality.traffic)), shapes: trafficShapes(cars, parked.cars), random: Math.random };
   if (!(traffic.count >= 0 && traffic.count <= quality.traffic)) throw new Error(`?traffic= should be from 0 to ${quality.traffic}`);
@@ -77,26 +83,52 @@ async function start(): Promise<void> {
   const probe = new THREE.Vector3();
   const place = () => probe.set(vehicle.x, vehicle.z + 1.1, -vehicle.y);
 
-  const reset = () => {
-    vehicle = new Vehicle(EX90, ground, spawn);
+  /** Put a new car somewhere, with everything around it to match. */
+  const start = (at: Place) => {
+    vehicle = new Vehicle(EX90, ground, at);
     chase.follow(vehicle);
     others = new Traffic(roads, ground, traffic, playerOf(vehicle));
-    people.reset(spawn);
+    people.reset(at);
     sun.withShadowsHeld(() => reflections.refresh(place(), [model.root]));
   };
   const audio = new CarAudio();
-  if (import.meta.env.DEV) Object.assign(window, { game: { THREE, audio, camera: chase.camera, look: LOOK, brick: BRICK, sunlight: sun.light, scene, model, sun, renderer, people, get vehicle() { return vehicle; }, get traffic() { return others; } } });
-  const asked = Number(params.get('ratio') ?? quality.pixelRatio);
-  if (!(asked > 0)) throw new Error(`Bad ?ratio= value: ${params.get('ratio')}`);
-  let ratio = Math.min(devicePixelRatio, asked);
+  if (import.meta.env.DEV) Object.assign(window, { game: { THREE, audio, chase, camera: chase.camera, look: LOOK, brick: BRICK, sunlight: sun.light, scene, model, sun, renderer, people, get vehicle() { return vehicle; }, get traffic() { return others; } } });
+  const asked = params.get('ratio');
+  let ratio = asked === null ? settings.resolution : Math.min(devicePixelRatio, Number(asked));
+  if (!(ratio > 0)) throw new Error(`Bad ?ratio= value: ${asked}`);
   const adaptive = new AdaptiveResolution(ratio, (lower) => {
     ratio = lower;
     resize();
   });
+  const reset = () => start(roadMap.parkingFor(EX90, ground, vehicle.x, vehicle.y, vehicle.heading));
+  const bigMap = new BigMap(element('atlas') as HTMLDialogElement, roadMap, () => vehicle, (to) => start(roadMap.parkingFor(EX90, ground, to.x, to.y)));
+  const settingsPage = element('settings') as HTMLDialogElement;
+  new SettingsPanel(settings, {
+    live(chosen) {
+      if (chosen.resolution !== settings.resolution || chosen.adaptive !== settings.adaptive) {
+        ratio = chosen.resolution;
+        adaptive.restart(ratio);
+        resize();
+      }
+      settings = chosen;
+      chase.view = CAMERAS[settings.camera];
+      element('rate').hidden = !settings.showSpeed;
+      saveSettings(settings, false);
+    },
+    reload(chosen) {
+      saveSettings(chosen, true);
+      keepResume(vehicle);
+      const plain = new URL(location.href);
+      for (const name of ['quality', 'ratio']) plain.searchParams.delete(name);
+      location.replace(plain);
+    },
+  });
+  element('rate').hidden = !settings.showSpeed;
   const input = new Input();
   const touch = isTouch ? new TouchControls(() => reset()) : undefined;
   document.body.classList.toggle('touch', isTouch);
   input.onReset = reset;
+  input.onMap = () => bigMap.open();
 
   const resize = () => {
     // Some browsers report no size at all for a moment while a phone turns.
@@ -126,6 +158,7 @@ async function start(): Promise<void> {
   element('hud').hidden = false;
   const chart = element('map') as HTMLCanvasElement;
   chart.hidden = false;
+  chart.addEventListener('click', () => bigMap.open());
   const minimap = new Minimap(chart, ground.meta);
   const help = element('help');
   help.hidden = isTouch;
@@ -136,20 +169,47 @@ async function start(): Promise<void> {
   const pinned = import.meta.env.DEV && params.has('eye') ? ([triple('eye'), triple('target'), Number(params.get('fov') ?? 40)] as const) : undefined;
   let last = performance.now();
   report(`ready: ${innerWidth}x${innerHeight} at ratio ${ratio}, shaders ${Math.round(last - preparing)} ms`);
-  setTimeout(() => report(`after 15 s: ${(frames / 15).toFixed(0)} fps, ratio ${ratio.toFixed(2)}`), 15000);
+  // Frames stop while the page is out of sight, so only what's between two frames in sight counts.
+  const times: number[] = [];
+  let hidden = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) hidden++;
+  });
+  const summary = () => {
+    const sorted = [...times].sort((a, b) => a - b);
+    const total = sorted.reduce((sum, t) => sum + t, 0);
+    const at = (share: number) => (sorted[Math.floor(sorted.length * share)] ?? 0) * 1000;
+    return `${(sorted.length / Math.max(total, 1e-3)).toFixed(0)} fps, typical frame ${at(0.5).toFixed(0)} ms, slowest twentieth ${at(0.95).toFixed(0)} ms, resolution ${ratio.toFixed(2)}, hidden ${hidden} times, ${JSON.stringify(settings.levels)}`;
+  };
+  for (const seconds of [15, 60, 300]) setTimeout(() => {
+    report(`after ${seconds} s: ${summary()}`);
+    times.length = 0;
+  }, seconds * 1000);
+  setTimeout(settingsWork, 8000);
+  if (loaded.dropped) report('settings dropped, as the game did not get going with them');
+  let recent = { frames: 0, seconds: 0 };
   let frames = 0;
   const frame = () => {
     const now = performance.now();
     const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
+    if (!document.hidden && dt < 0.1) times.push(dt);
+    recent.frames++;
+    recent.seconds += dt;
+    if (recent.seconds > 0.5) {
+      element('rate').textContent = `${Math.round(recent.frames / recent.seconds)} fps at ${Math.round(innerWidth * ratio)} × ${Math.round(innerHeight * ratio)}`;
+      recent = { frames: 0, seconds: 0 };
+    }
+    const reading = settingsPage.open || bigMap.isOpen;
+    const paused = frozen || reading;
     const keys = input.read(dt);
     const controls = touch?.merge(keys) ?? keys;
-    if (!frozen) adaptive.frame(dt);
+    if (!frozen && settings.adaptive) adaptive.frame(dt);
     const player = playerOf(vehicle);
-    if (dt > 0) others.update(dt, player, { x: chase.camera.position.x, y: -chase.camera.position.z });
-    people.update(frozen ? 0 : dt, player, chase.camera, others.cars);
+    if (dt > 0 && !reading) others.update(dt, player, { x: chase.camera.position.x, y: -chase.camera.position.z });
+    people.update(paused ? 0 : dt, player, chase.camera, others.cars);
     vehicle.obstacles = [...others.cars.filter((c) => Math.hypot(c.x - vehicle.x, c.y - vehicle.y) < 12), ...people.obstaclesNear(vehicle.x, vehicle.y, 12)];
-    if (!frozen) vehicle.update(dt, controls);
+    if (!paused) vehicle.update(dt, controls);
     audio.update(vehicle, controls.throttle, others.cars);
     if (pinned) chase.pin(...pinned);
     else chase.update(frozen ? 0 : dt);
@@ -180,6 +240,27 @@ function playerOf(vehicle: Vehicle): Player {
   const [c, s] = [Math.cos(heading), Math.sin(heading)];
   const middle = spec.cgToFront - spec.wheelbase / 2;
   return { x: x + middle * c, y: y + middle * s, heading, halfLength: spec.length / 2, halfWidth: spec.width / 2, vx: forward * c - lateral * s, vy: forward * s + lateral * c };
+}
+
+const RESUME = 'resume';
+
+/** Remember where the car is, to carry on from there when the page has loaded again. */
+function keepResume({ x, y, heading }: Vehicle): void {
+  try {
+    sessionStorage.setItem(RESUME, [x.toFixed(2), y.toFixed(2), ((heading * 180) / Math.PI).toFixed(1)].join(','));
+  } catch (error) {
+    console.info('Place not kept:', error);
+  }
+}
+
+function takeResume(): string | null {
+  try {
+    const place = sessionStorage.getItem(RESUME);
+    sessionStorage.removeItem(RESUME);
+    return place;
+  } catch {
+    return null;
+  }
 }
 
 /** ?at=x,y,headingInDegrees starts somewhere else, for looking at one spot. */
@@ -244,4 +325,4 @@ function watchGraphics(renderer: THREE.WebGPURenderer): void {
   void device.lost.then((info) => fail(new Error(`The graphics device stopped (${info.reason}) ${info.message}`)));
 }
 
-start().catch(fail);
+play().catch(fail);

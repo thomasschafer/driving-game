@@ -1094,7 +1094,7 @@ MODELS = {
     "plum": (700, 0.114, 50, 0.280),
 }
 TRUNK = {"lime": .021 * 1.25, "oak": .027 * 1.25, "birch": .0165, "conifer": .022, "willow": .028 * 1.25, "plum": .022 * 1.25}
-SOLID_WITHIN = 60.0
+SOLID_WITHIN = 230.0
 SLIM = {"birch": .72, "conifer": .62, "willow": 1.25, "oak": 1.08}
 
 

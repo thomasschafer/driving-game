@@ -7,7 +7,11 @@ import type { Ground } from './world/ground';
 const LANDSCAPE = { distance: 8.6, fov: 34 };
 /** Upright screens show less to the sides, so they stand further back and see more sky and road. */
 const PORTRAIT = { distance: 10.4, fov: 50 };
-const HEIGHT = 1.92;
+/** How high the camera is above the road, and how far ahead of the car it looks. */
+export interface View {
+  readonly height: number;
+  readonly ahead: number;
+}
 
 /** Follows behind the car, swinging out a little in turns and easing back under acceleration. */
 export class ChaseCamera {
@@ -16,7 +20,7 @@ export class ChaseCamera {
   private distance = LANDSCAPE.distance;
   private height: number;
 
-  constructor(private vehicle: Vehicle, private readonly ground: Ground) {
+  constructor(private vehicle: Vehicle, private readonly ground: Ground, public view: View) {
     this.yaw = vehicle.heading;
     this.height = vehicle.z;
     this.camera.layers.enable(DETAIL_LAYER);
@@ -63,9 +67,9 @@ export class ChaseCamera {
     const reach = this.clear(v.x, v.y, this.yaw + Math.PI, this.distance);
     const x = v.x - Math.cos(this.yaw) * reach;
     const y = v.y - Math.sin(this.yaw) * reach;
-    const z = Math.max(this.height + HEIGHT, this.ground.height(x, y) + 0.7);
+    const z = Math.max(this.height + this.view.height, this.ground.height(x, y) + 0.7);
     this.camera.position.set(x, z, -y);
-    this.camera.lookAt(v.x + Math.cos(this.yaw) * 4, this.height + 1.0, -(v.y + Math.sin(this.yaw) * 4));
+    this.camera.lookAt(v.x + Math.cos(this.yaw) * this.view.ahead, this.height + 1.0, -(v.y + Math.sin(this.yaw) * this.view.ahead));
     this.camera.fov = fov + Math.min(v.speed, 40) * 0.2;
     this.camera.updateProjectionMatrix();
   }
