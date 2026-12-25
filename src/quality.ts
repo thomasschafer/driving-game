@@ -14,6 +14,8 @@ export interface Quality {
   readonly detailRange: number;
   /** The same for detailed trees, which cost the most. */
   readonly treeRange: number;
+  /** The share of distant trees that are drawn. */
+  readonly woodland: number;
   readonly effects: boolean;
   /** Moving cars kept going, of which about two thirds are within 250 m. */
   readonly traffic: number;
@@ -21,12 +23,12 @@ export interface Quality {
 
 const HIGH: Quality = {
   carModel: 'ex90.glb', pixelRatio: 1.5, smallTextures: false, anisotropy: 8, shadowSize: 2048, shadowCascades: 3, shadowDistance: 170,
-  reflectionSize: 256, reflectionInterval: 1, detailRange: 1, treeRange: 1, effects: true, traffic: 19,
+  reflectionSize: 256, reflectionInterval: 1, detailRange: 1, treeRange: 1, woodland: 1, effects: true, traffic: 19,
 };
 
 const LOW: Quality = {
   carModel: 'ex90-lite.glb', pixelRatio: 1.5, smallTextures: true, anisotropy: 4, shadowSize: 1024, shadowCascades: 2, shadowDistance: 80,
-  reflectionSize: 128, reflectionInterval: 2, detailRange: 0.6, treeRange: 0.4, effects: false, traffic: 11,
+  reflectionSize: 128, reflectionInterval: 2, detailRange: 0.6, treeRange: 0.4, woodland: 0.45, effects: false, traffic: 11,
 };
 
 export const isTouch = matchMedia('(pointer: coarse)').matches;
