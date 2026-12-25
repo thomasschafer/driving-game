@@ -27,7 +27,7 @@ A photorealistic browser driving game on an M2 Pro MacBook (16 GB) in Chrome. On
 | Traffic lanes | `uv run python tools/world/traffic_data.py [--plot OUT.png]` | `traffic.json` (about a minute). Run it after rebuilding the streets, as the lanes go round the parked cars |
 | Pavement bricks | `uv run python tools/make_pavers.py` | `pavers_*.webp` |
 | People | `uv run python tools/world/people.py` | `people-vat.bin`, `people.json` (run it after rebuilding the streets, as people keep to the pavements); needs CC0 MakeHuman base mesh, targets and rig in `assets-src/mpfb2/` and `makehuman_system_assets_cc0.zip` extracted in `assets-src/makehuman-system-assets/` |
-| Streets, trees, ground, baked light | `uv run python tools/world/build_street.py [--draft]` | `street-*.glb`, `trees.*`, `ground.*`, `kerb.png`, `parked.json`, and `signs`, `cutout`, `decals` and `leaves.webp` (three minutes, or 90 s with `--draft`'s rough light). Run `small_textures.py` afterwards |
+| Streets, trees, ground, baked light | `uv run python tools/world/build_street.py [--draft]` | `street-*.glb`, `trees.*`, `ground.*`, `kerb.png`, `parked.json`, and `signs`, `cutout`, `decals` and `leaves.webp` (about six minutes, or half that with `--draft`'s rough light). Run `small_textures.py` afterwards |
 
 Built assets are committed, so the game runs from a fresh clone without any of this.
 
