@@ -37,7 +37,7 @@ World coordinates are metres east (x) and north (y) of British National Grid 497
 
 ## How it works
 
-- `tools/car/surface.py`: the car body is an implicit surface built from profile curves in `ex90.py`. Lamps, glass and shut lines are 2D outlines cut into the mesh, and normals come from the maths, so reflections stay clean.
+- `tools/car/surface.py`: the car body is an implicit surface built from profile curves in `ex90.py`. Lamps, glass and shut lines are 2D outlines cut into the mesh, and normals come from the maths, so reflections stay clean. `fittings.py` makes the lamps, badges, seats, mirrors and wheels, and `slim.mjs` thins the meshes without making glossy panels ripple.
 - `tools/car/photos.py` solves the camera position of three reference photos, using wheel sizes and left-right symmetry. `overlay.py` draws the model's outline over them, and `trace.py` says which point on the model lies under a pixel. Measure from these rather than by eye: a photo's perspective makes the tail look about 8% too wide. `look.sh OUT.jpg press,rear34 .014` renders check views.
 - `tools/world/facade.py` builds one street front from a `Style`. `styles.py` picks styles: `KNOWN` holds buildings matched to photos by OpenStreetMap id, and the rest are seeded random. Improving realism building by building means adding to `KNOWN`. `interiors.py` has a shop interior per trade, `landmarks.py` the Pepperpot and the parish church, and `mass.py` everything off the High Street.
 - `ground.py` lays out roads, pavements and water, and puts back the bridges that the LIDAR terrain has had removed. `suburb.py` adds street lights and parked cars outside the town.

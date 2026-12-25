@@ -29,7 +29,7 @@ export interface Quality {
 
 const HIGH: Quality = {
   carModel: 'ex90.glb', pixelRatio: 1.5, smallTextures: false, anisotropy: 8, shadowSize: 2048, shadowCascades: 3, shadowDistance: 170,
-  reflectionSize: 256, reflectionInterval: 1, detailRange: 1, treeRange: 1, woodland: 1, effects: true, traffic: 19,
+  reflectionSize: 512, reflectionInterval: 1, detailRange: 1, treeRange: 1, woodland: 1, effects: true, traffic: 19,
   people: 60, peopleNear: 24, peopleRange: 120, peopleDetailRange: 25,
 };
 
