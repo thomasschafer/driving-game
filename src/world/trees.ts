@@ -23,8 +23,8 @@ const DETAILED_TO = 85;
 const ALL_ROUND = 30;
 /** How much further away a detailed tree has to go before it's simplified again, so that none flickers between the two. */
 const SLACK = 6;
-/** Over these last metres before that, each model shows through the other, so that a tree doesn't change shape all at once. */
-const BLEND = 14;
+/** Over this last share of that distance, each model shows through the other, so that a tree doesn't change shape all at once. */
+const BLEND = 0.165;
 /** Metres along each side of the blocks that simple trees are drawn in. */
 const BLOCK = 256;
 /** Simple trees are all drawn to this distance, and fewer and fewer beyond it: from far away a wood is one canopy. */
@@ -518,7 +518,7 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
         writePose(det, tree.detail, tree.at, true, 0, variantOf(tree.kind, tree.at, false));
       }
       const close = wanted && tree.detail !== undefined;
-      const share = close ? Math.min(1, Math.max(0, (reach - gap) / BLEND)) : 0;
+      const share = close ? Math.min(1, Math.max(0, (reach - gap) / (reach * BLEND))) : 0;
       if (tree.detail !== undefined && (share !== tree.share || share === 0)) {
         det.instMeta.setZ(tree.detail, share);
         det.instMeta.needsUpdate = true;
