@@ -109,10 +109,10 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
     const share = photo.div(vec3(0.122, 0.155, 0.032));
     const blades = mix(vec3(share.g), share, 0.5).pow(vec3(1.25));
     const thin = wide.b.mul(1.2).add(clumps.r.mul(0.5)).smoothstep(-0.35, 0.55);
-    const green = mix(vec3(0.046, 0.076, 0.014), vec3(0.098, 0.124, 0.030), thin);
+    const green = mix(vec3(0.046, 0.076, 0.014), vec3(0.090, 0.112, 0.033), thin);
     const dry = mix(green, vec3(0.170, 0.150, 0.070), clumps.b.add(wide.g.mul(0.8)).add(rough.mul(0.35)).smoothstep(0.30, 0.80).mul(0.55));
-    // Under trees there are last year's leaves, with ivy and moss here and there.
-    const litter = mix(vec3(0.105, 0.070, 0.038), vec3(0.030, 0.052, 0.014), clumps.b.add(wide.b.mul(0.7)).smoothstep(-0.05, 0.35));
+    // Under trees there are last year's leaves, with ivy and moss here and there. The tint of such ground is a dark brown already.
+    const litter = mix(vec3(0.165, 0.150, 0.130), vec3(0.060, 0.130, 0.060), clumps.b.add(wide.b.mul(0.7)).smoothstep(-0.05, 0.35));
     const kind = mix(dry, litter, wooded);
     const uneven = mix(float(1), clumps.b.mul(0.7).add(1), rough.max(wooded));
     const flowers = ground.mul(7);
@@ -322,7 +322,7 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   const under = plain(0.95);
   under.colorNode = vec3(0.06, 0.058, 0.055);
   const field = dull(plain(0.95), float(0.05));
-  field.colorNode = mix(vec3(0.050, 0.080, 0.018), vec3(0.098, 0.124, 0.032), noise(ground.mul(0.02)).b.mul(0.7).add(0.5));
+  field.colorNode = mix(vec3(0.048, 0.074, 0.018), vec3(0.090, 0.112, 0.034), noise(ground.mul(0.02)).b.mul(0.7).add(0.5));
   const lantern = plain(0.15);
   const all: Record<string, THREE.MeshStandardNodeMaterial> = { ...Object.fromEntries(loaded), inside, sign, solid, marking, cutout, decal, under, field, lantern, masonry };
   for (const m of Object.values(all)) lit(m);

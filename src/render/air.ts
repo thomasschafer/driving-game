@@ -15,6 +15,6 @@ export const AIR = { thickness: uniform(0.00011) };
  * scatters blue light all round, and much more, nearly white, in the direction of the sun.
  */
 export const air: THREE.Node = fog(
-  mix(vec3(0.50, 0.68, 0.98), vec3(1.5, 1.45, 1.35), towardsSun.pow(3)),
+  mix(vec3(0.44, 0.60, 0.88), vec3(1.15, 1.13, 1.08), towardsSun.pow(3)),
   positionView.length().mul(AIR.thickness).negate().exp().oneMinus(),
 );

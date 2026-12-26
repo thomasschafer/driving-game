@@ -101,7 +101,7 @@ export function createPipeline(renderer: THREE.WebGPURenderer, scene: THREE.Scen
   const occluded = () => {
     const occlusion = ao(depth, scenePass.getTextureNode('normal'), camera);
     occlusion.resolutionScale = 0.5;
-    occlusion.radius.value = 0.45;
+    occlusion.radius.value = 0.9;
     occlusion.thickness.value = 0.6;
     const shade = occlusion.getTextureNode().sample(screenUV).r;
     return vec4(colour.rgb.mul(shade.mul(0.85).add(0.15)), colour.a);

@@ -16,7 +16,7 @@ const SUN_BEARING = (142 * Math.PI) / 180;
 const SUN_BOOST = 1.45;
 
 /** The sky's saturation and brightness, set against photos of the area on clear days. */
-const DEPTH = 1.35;
+const DEPTH = 1.22;
 const BRIGHTNESS = 0.72;
 
 export interface Sky {

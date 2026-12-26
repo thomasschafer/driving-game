@@ -383,9 +383,10 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
     const worldN = vWorldNorm.normalize().add(vec3(tilt.r, tilt.g, tilt.b).mul(isBark.oneMinus().mul(LEAF_TILT))).normalize();
     const depth = vOpenness.mul(0.64).add(0.34);
     const outerWarm = mix(vec3(1.02, 0.94, 0.85), vec3(1.12, 0.96, 0.80), vOpenness);
+    // Simple trees show only the outsides of their crowns, which would leave them paler than detailed ones.
     // Leaves face every way, so some catch the sun and others are nearly black, which a crown's smooth shape doesn't show by itself.
     const crisp = leaf.g.div(0.125).clamp(0.1, 2.4).pow(0.6);
-    const green = leaf.rgb.mul(crisp).mul(0.80).mul(depth).mul(outerWarm);
+    const green = leaf.rgb.mul(crisp).mul(0.80).mul(depth).mul(outerWarm).mul(mix(vec3(1), vec3(0.80, 0.76, 0.70), isSimple));
     const toned = attribute<'vec3'>('instTone', 'vec3');
     material.colorNode = mix(green, trunk, isBark).mul(varying(toned, 'vTreeTone'));
     // Sun filters through a crown, so leaves in its shade keep some, more of it further out. All or nothing would pick out single cards.
