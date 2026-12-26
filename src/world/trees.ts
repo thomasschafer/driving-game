@@ -499,8 +499,6 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
   }));
   const ahead = new THREE.Vector3();
   const reach = DETAILED_TO * quality.treeRange;
-  // Low quality has no temporal smoothing over static screen-space dither, so swap cleanly at reach (hysteresis via SLACK avoids flicker).
-  const blend = quality.effects ? BLEND : 0;
   const whole = WHOLE_TO * quality.woodland;
   let frame = 0;
 
@@ -520,7 +518,7 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
         writePose(det, tree.detail, tree.at, true, 0, variantOf(tree.kind, tree.at, false));
       }
       const close = wanted && tree.detail !== undefined;
-      const share = close ? (blend > 0 ? Math.min(1, Math.max(0, (reach - gap) / blend)) : 1) : 0;
+      const share = close ? Math.min(1, Math.max(0, (reach - gap) / BLEND)) : 0;
       if (tree.detail !== undefined && (share !== tree.share || share === 0)) {
         det.instMeta.setZ(tree.detail, share);
         det.instMeta.needsUpdate = true;
