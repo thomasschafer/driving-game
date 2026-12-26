@@ -94,6 +94,10 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
     return mix(dirty, clean.dot(vec3(0.33)).mul(vec3(0.42, 0.52, 0.26)), damp);
   });
 
+  /** What grows, by the vertex alpha: 1 for mown lawn, a half for rough verges and meadows, and 0 for the floor of a wood. */
+  const rough = tint.a.sub(0.5).abs().mul(2).oneMinus().clamp(0, 1);
+  const wooded = tint.a.mul(2).oneMinus().clamp(0, 1);
+
   /** Grass isn't one green: lush and thin patches metres across, clumps, blades from the photo, dry ends and, up close, daisies and clover. */
   const lawn = Fn(([photo]: [THREE.Node<'vec3'>]) => {
     const wide = noise(ground.mul(0.13)).toVar();
@@ -103,21 +107,29 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
     const blades = mix(vec3(share.g), share, 0.5).pow(vec3(1.25));
     const thin = wide.b.mul(1.2).add(clumps.r.mul(0.5)).smoothstep(-0.35, 0.55);
     const green = mix(vec3(0.046, 0.076, 0.014), vec3(0.098, 0.124, 0.030), thin);
-    const dry = mix(green, vec3(0.170, 0.150, 0.070), clumps.b.add(wide.g.mul(0.8)).smoothstep(0.30, 0.80).mul(0.55));
+    const dry = mix(green, vec3(0.170, 0.150, 0.070), clumps.b.add(wide.g.mul(0.8)).add(rough.mul(0.35)).smoothstep(0.30, 0.80).mul(0.55));
+    // Under trees there are last year's leaves, with ivy and moss here and there.
+    const litter = mix(vec3(0.105, 0.070, 0.038), vec3(0.030, 0.052, 0.014), clumps.b.add(wide.b.mul(0.7)).smoothstep(-0.05, 0.35));
+    const kind = mix(dry, litter, wooded);
+    const uneven = mix(float(1), clumps.b.mul(0.7).add(1), rough.max(wooded));
     const flowers = ground.mul(7);
     const cell = flowers.floor();
     const chance = fract(cell.dot(vec2(127.1, 311.7)).sin().mul(43758.5453));
     const off = flowers.fract().sub(vec2(chance.mul(7).fract(), chance.mul(13).fract()).mul(0.7).add(0.15)).length();
     const size = flowers.fwidth().length();
-    const daisy = off.smoothstep(0.07, size.mul(0.5).add(0.09)).oneMinus().mul(step(0.93, chance.add(wide.r.mul(0.6)).add(clumps.r.mul(0.3)))).mul(size.smoothstep(0.1, 0.45).oneMinus());
-    return mix(dry.mul(blades).mul(clumps.a.mul(0.5).add(clumps.b.mul(0.35)).add(1)), vec3(0.62, 0.62, 0.54), daisy);
+    const daisy = off.smoothstep(0.07, size.mul(0.5).add(0.09)).oneMinus().mul(wooded.oneMinus()).mul(step(0.93, chance.add(wide.r.mul(0.6)).add(clumps.r.mul(0.3)))).mul(size.smoothstep(0.1, 0.45).oneMinus());
+    return mix(kind.mul(uneven).mul(blades).mul(clumps.a.mul(0.5).add(clumps.b.mul(0.35)).add(1)), vec3(0.62, 0.62, 0.54), daisy);
   });
+
+  /** From 0 for a road that's just been laid to 1 for one that's bleached and worn. */
+  const age = tint.r.smoothstep(0.74, 1.24);
 
   /** Carriageway: worn aggregate, patches of different ages, spots of oil, and damp and moss where the sun seldom gets. */
   const carriageway = Fn(([photo]: [THREE.Node<'vec3'>]) => {
     const wide = noise(ground.mul(0.09)).toVar();
     const near = noise(ground.mul(0.8)).toVar();
-    const stones = photo.div(0.225).pow(1.7).mul(0.225);
+    // The older a road is, which its tint says, the more of its binder has worn away and the more its stones show.
+    const stones = photo.div(0.225).pow(mix(float(1.2), float(2), age)).mul(0.225);
     const bleached = wide.b.mul(0.30).add(near.b.mul(0.16)).add(near.a.mul(0.10)).add(1);
     const oil = near.g.smoothstep(0.42, 0.62).mul(wide.r.smoothstep(-0.1, 0.5)).mul(0.35);
     const damp = enclosed.mul(near.b.mul(0.5).add(0.6)).clamp(0, 1).mul(0.30);
@@ -133,7 +145,7 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   });
 
   /** A photographed surface at its real size, with slow brightness drift so repeats don't show. */
-  const scanned = async (name: string, options: { bump?: number; rough?: number; drift?: number; gain?: number; glare?: number; finish?: (photo: THREE.Node<'vec3'>) => THREE.Node<'vec3'> } = {}) => {
+  const scanned = async (name: string, options: { bump?: number; rough?: THREE.Node<'float'>; drift?: number; gain?: number; glare?: number; finish?: (photo: THREE.Node<'vec3'>) => THREE.Node<'vec3'> } = {}) => {
     const surface = surfaces[name];
     if (!surface) throw new Error(`No texture called "${name}"`);
     const [colour, normal, surfaceMap] = await Promise.all([load(`${name}_c`, true), load(`${name}_n`, false), load(`${name}_r`, false)]);
@@ -147,7 +159,7 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
     normal.repeat.set(1 / surface.size[0], 1 / surface.size[1]);
     m.normalScale.setScalar(options.bump ?? 1);
     const arm = texture(surfaceMap, at);
-    m.roughnessNode = arm.g.mul(options.rough ?? 1).clamp(0.05, 1);
+    m.roughnessNode = arm.g.mul(options.rough ?? float(1)).clamp(0.05, 1);
     m.aoNode = arm.r;
     m.metalness = 0;
     return dull(m, float(options.glare ?? 0.45));
@@ -251,7 +263,7 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
 
   const names = ['setts', 'pavers', 'paving', 'asphalt', 'asphalt_old', 'grass'];
   const options: Record<string, Parameters<typeof scanned>[1]> = {
-    asphalt: { drift: 0.1, gain: 0.24, finish: carriageway }, asphalt_old: { drift: 0.2, gain: 1.45, finish: footway }, paving: { drift: 0.18, gain: 0.72 }, setts: { drift: 0.2, gain: 1.5, bump: 1.2 },
+    asphalt: { drift: 0.1, gain: 0.24, finish: carriageway, rough: mix(float(0.82), float(1), age) }, asphalt_old: { drift: 0.2, gain: 1.45, finish: footway }, paving: { drift: 0.18, gain: 0.72 }, setts: { drift: 0.2, gain: 1.5, bump: 1.2 },
     pavers: { drift: 0.16, gain: 1.1 }, grass: { drift: 0.2, gain: 1, finish: lawn, glare: 0.12 },
   };
   const loaded = await Promise.all(names.map(async (n) => [n, await scanned(n, options[n])] as const));
@@ -287,8 +299,11 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   marks.wrapS = marks.wrapT = THREE.ClampToEdgeWrapping;
   const decal = new THREE.MeshStandardNodeMaterial({ roughness: 0.8, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   const mark = texture(marks, uv());
-  decal.colorNode = mark.rgb.mul(tint.rgb);
+  decal.colorNode = mark.rgb.mul(tint.rgb).mul(noise(ground.mul(2.5)).a.mul(0.5).add(1));
   decal.opacityNode = mark.a.mul(tint.a);
+  // Bitumen, which is the darkest of them, shines.
+  decal.roughnessNode = mark.g.smoothstep(0.002, 0.02).mul(0.35).add(0.5);
+  dull(decal, float(0.45));
 
   const under = plain(0.95);
   under.colorNode = vec3(0.06, 0.058, 0.055);

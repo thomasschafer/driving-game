@@ -41,7 +41,7 @@ const shutter = Fn(([image, velocity]: [THREE.TextureNode, THREE.TextureNode]) =
 });
 
 /** Uniforms, so that they can be tuned while the game runs (`game.look`). */
-export const LOOK = { saturation: uniform(0.98), exposure: uniform(0.9), fill: uniform(0.7) };
+export const LOOK = { saturation: uniform(0.98), exposure: uniform(0.9), fill: uniform(0.45) };
 
 /** How steep the middle of the film's curve is, how hard its shoulder is, the brightest light it can tell from white, and what mid-grey prints as. */
 const FILM = { contrast: 1.42, shoulder: 0.97, white: 9, middle: 0.18, print: 0.185 };
