@@ -345,26 +345,26 @@ def crack(seed, w=504, h=96, forks=3):
             slope = slope * .7 + rng.gauss(0, .5)
             slope -= (y / (h * k) - .5) * .7
             nx, ny = x + 7 * k, float(np.clip(y + slope * 4 * k, 10 * k, (h - 10) * k))
-            r = wide * rng.uniform(.8, 1.25)
+            r = wide * rng.uniform(.6, 1.35)
             d.line((x, y, nx, ny), fill=255, width=int(r * 2)), d.ellipse((nx - r, ny - r, nx + r, ny + r), fill=255)
-            if rng.random() < .03 * forks and wide > 4:
-                run(nx, ny, min(end, nx + rng.uniform(40, 110) * k), wide * .55)
+            if rng.random() < .035 * forks and wide > 2.4:
+                run(nx, ny, min(end, nx + rng.uniform(40, 130) * k), wide * rng.uniform(.3, .6))
             x, y = nx, ny
-    run(0, h * k * .5, w * k, 5.5)
+    run(0, h * k * .5, w * k, 3.6)
     a = np.asarray(image.resize((w, h), Image.LANCZOS)).astype("f4") / 255
     fade = np.minimum(1, np.minimum(np.arange(w), np.arange(w)[::-1]) / 30)
-    return soft((13, 13, 14), a * fade * (.72 + .25 * speckle((h, w), seed, 6)))
+    return soft((13, 13, 14), a * fade * (.35 + .65 * speckle((h, w), seed, 6, 20)))
 
 
 def patch(seed, tone, strength, size=(256, 256)):
-    """A rectangle of newer surfacing with a sealed joint round it."""
+    """A rectangle of newer surfacing, saw-cut square, with bitumen round it that has worn away in places."""
     w, h = size
     y, x = np.mgrid[0:h, 0:w]
-    wobble = (speckle((h, w), seed, 9) - .5) * 5
+    wobble = (speckle((h, w), seed, 9) - .5) * 2.2
     edge = np.minimum(np.minimum(x, w - 1 - x), np.minimum(y, h - 1 - y)) + wobble - 5
-    inside, joint = np.clip(edge / 2, 0, 1), np.exp(-((edge - 4) / 3.2) ** 2)
-    grain = speckle((h, w), seed + 1, 1, 14)[..., None]
-    rgb = np.array(tone, "f4") * (.75 + .5 * grain) * (1 - joint[..., None] * .75)
+    inside, joint = np.clip(edge / 1.5, 0, 1), np.exp(-((edge - 3) / 2.0) ** 2) * np.clip(speckle((h, w), seed + 2, 7) * 1.7 - .25, 0, 1)
+    grain, stones = speckle((h, w), seed + 1, 1, 14)[..., None], np.random.default_rng(seed + 3).random((h, w, 1))
+    rgb = np.array(tone, "f4") * (.70 + .5 * grain + .5 * stones ** 5) * (1 - joint[..., None] * .75)
     return soft(rgb, inside * np.maximum(strength * (.85 + .3 * grain[..., 0]), joint * .9))
 
 
@@ -454,13 +454,28 @@ def decals(path):
     for i in range(4):
         sheet.put(f"crack{i}", crack(i + 3, forks=1 + i % 3))
     sheet.put("patch dark", patch(1, (30, 30, 32), .74)), sheet.put("patch grey", patch(2, (74, 73, 72), .50)), sheet.put("trench", patch(3, (36, 36, 38), .66, (384, 96)))
-    # Tyres polish and darken two bands of each lane.
+    def litter(shape, count, seed):
+        """Grit and scraps of leaf, more of them towards the kerb: how much each hides, and its colour."""
+        rng = np.random.default_rng(seed)
+        cover, colour = np.zeros(shape, "f4"), np.zeros((*shape, 3), "f4") + (58, 50, 40)
+        for _ in range(count):
+            r, c = shape[0] - 1 - int(min(rng.exponential(shape[0] * .16), shape[0] - 1)), rng.integers(shape[1])
+            tall, wide = rng.integers(1, 3), rng.integers(1, 4)
+            at = slice(max(r - tall, 0), r + 1), slice(c, c + wide)
+            cover[at] = rng.uniform(.5, .95)
+            colour[at] = np.array([(150, 142, 128), (112, 88, 56), (84, 66, 40), (94, 98, 50)][rng.choice(4, p=[.45, .25, .2, .1])]) * rng.uniform(.75, 1.15)
+        return cover, colour
+
+    # Tyres polish and darken two bands of each lane, in streaks along the road.
     y, x = np.mgrid[0:128, 0:192]
     across = np.exp(-((y - 63.5) / 27) ** 2) * np.clip(np.minimum(y, 127 - y) / 18, 0, 1)
-    sheet.put("track", soft((24, 24, 26), across * (.40 + .14 * speckle((128, 192), 8, 2, 16))))
-    # Dust and grit washed against the kerb: v = 0 is the kerb.
+    streaks = np.broadcast_to(speckle((128, 1), 21, 1.5, 5), (128, 192))
+    sheet.put("track", soft((26, 25, 25), across * (.20 + .22 * streaks + .12 * speckle((128, 192), 8, 2, 16))))
+    # Dust and grit washed against the kerb, which is along the top edge.
     fall = np.exp(-(127 - y) / 34.0) * np.clip(y / 40, 0, 1)
-    sheet.put("grime", soft((58, 50, 40), fall * (.30 + .55 * speckle((128, 192), 9, 2, 10))))
+    bits, colours = litter((128, 192), 420, 5)
+    dust = fall * (.25 + .6 * speckle((128, 192), 9, 2, 10))
+    sheet.put("grime", soft(colours, np.maximum(dust, bits * np.clip(y / 30, 0, 1))).transpose(Image.FLIP_TOP_BOTTOM))
     sheet.put("grate", grate()), sheet.put("cover round", cover(192, False)), sheet.put("cover square", cover(192, True))
     r = np.hypot((x[:, :128] - 63.5) / 64, (y[:, :128] - 63.5) / 64)
     sheet.put("stain", soft((16, 15, 15), np.clip(1 - r, 0, 1) ** 1.3 * (.2 + .9 * speckle((128, 128), 12, 5, 12)) * .8))

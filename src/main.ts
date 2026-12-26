@@ -1,5 +1,4 @@
 import * as THREE from 'three/webgpu';
-import { densityFogFactor, fog, vec3 } from 'three/tsl';
 import { Assets } from './assets';
 import { CarAudio } from './audio';
 import { ChaseCamera } from './camera';
@@ -15,6 +14,7 @@ import { Minimap } from './minimap';
 import { BRICK } from './world/materials';
 import { loadPeople } from './people';
 import { Places } from './people/places';
+import { AIR, air } from './render/air';
 import { createPipeline, LOOK } from './render/pipeline';
 import { Reflections } from './render/reflections';
 import { loadSky } from './render/sky';
@@ -54,8 +54,7 @@ async function play(): Promise<void> {
   const quality = qualityAt(settings.levels);
   const assets = await Assets.open(`${import.meta.env.BASE_URL}assets`, quality.smallTextures, quality.carModel, showProgress);
   const scene = new THREE.Scene();
-  // Summer haze, which also softens the far edge of the map.
-  scene.fogNode = fog(vec3(0.62, 0.72, 0.86), densityFogFactor(0.00045));
+  scene.fogNode = air;
   const [sky, ground, roadMap] = await Promise.all([loadSky(assets), World.meta(assets), RoadMap.load(assets)]);
   scene.add(sky.dome);
 
@@ -124,7 +123,7 @@ async function play(): Promise<void> {
     }
   };
   const bigMap = new BigMap(element('atlas') as HTMLDialogElement, roadMap, () => vehicle, (to) => void travel(to, to.road.name ?? 'the road', () => roadMap.parkingFor(EX90, ground, to.x, to.y)).catch(fail));
-  if (import.meta.env.DEV) Object.assign(window, { game: { THREE, audio, chase, camera: chase.camera, look: LOOK, brick: BRICK, sunlight: sun.light, scene, model, sun, renderer, people, bigMap, goTo: async (at: Place) => { await travel(at, 'it', () => at); await world.complete(at.x, at.y, quality); }, pin: (view: typeof pinned) => (pinned = view), get vehicle() { return vehicle; }, get traffic() { return others; } } });
+  if (import.meta.env.DEV) Object.assign(window, { game: { THREE, audio, chase, camera: chase.camera, look: LOOK, air: AIR, brick: BRICK, sunlight: sun.light, scene, model, sun, renderer, people, bigMap, goTo: async (at: Place) => { await travel(at, 'it', () => at); await world.complete(at.x, at.y, quality); }, pin: (view: typeof pinned) => (pinned = view), get vehicle() { return vehicle; }, get traffic() { return others; } } });
   const settingsPage = element('settings') as HTMLDialogElement;
   new SettingsPanel(settings, {
     live(chosen) {

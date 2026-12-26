@@ -40,19 +40,31 @@ const shutter = Fn(([image, velocity]: [THREE.TextureNode, THREE.TextureNode]) =
   return sum.rgb.div(sum.a);
 });
 
-/**
- * Uniforms, so that they can be tuned while the game runs (`game.look`). `toe` is how far shadows are spared the added
- * contrast: at 0, brick in shade prints almost black.
- */
-export const LOOK = { contrast: uniform(0.5), toe: uniform(1), saturation: uniform(1.04), exposure: uniform(0.92) };
+/** Uniforms, so that they can be tuned while the game runs (`game.look`). */
+export const LOOK = { saturation: uniform(0.98), exposure: uniform(0.9), fill: uniform(0.45) };
 
-/** AgX keeps highlights natural but prints flat, so add the contrast and colour a camera would. */
-const grade = Fn(([colour]: [THREE.Node<'vec3'>]) => {
-  const strength = LOOK.contrast.mul(mix(vec3(1), colour.smoothstep(0, 0.45), LOOK.toe));
-  const curved = mix(colour, colour.mul(colour).mul(colour.mul(-2).add(3)), strength);
-  const grey = curved.dot(vec3(0.2126, 0.7152, 0.0722));
-  return mix(vec3(grey), curved, LOOK.saturation).clamp(0, 1);
-});
+/** How steep the middle of the film's curve is, how hard its shoulder is, the brightest light it can tell from white, and what mid-grey prints as. */
+const FILM = { contrast: 1.42, shoulder: 0.97, white: 9, middle: 0.18, print: 0.185 };
+/** How bright a shadow can be, on the way to the tone curve, before it's no longer lifted. */
+const SHADOW = 0.07;
+/** Channels mix a little on film and sensors alike, so bright colours pale towards white instead of turning neon. */
+const CROSSTALK = 0.05;
+
+/** Tone mapping by the kind of curve that cameras use for their own prints, on each channel, which deepens colours as it adds contrast. */
+const develop = (() => {
+  const { contrast: a, shoulder: d, white, middle, print } = FILM;
+  const [m, w, md, wd] = [middle ** a, white ** a, middle ** (a * d), white ** (a * d)];
+  const b = (w * print - m) / ((wd - md) * print);
+  const c = (wd * m - w * md * print) / ((wd - md) * print);
+  return Fn(([seen]: [THREE.Node<'vec3'>]) => {
+    // Cameras lift the shadows of a sunny picture, or half of it would be black.
+    const lift = seen.dot(vec3(0.2126, 0.7152, 0.0722)).div(-SHADOW).exp().mul(LOOK.fill).add(1);
+    const light = seen.mul(lift).toVar();
+    const grey = light.dot(vec3(0.2126, 0.7152, 0.0722));
+    const mixed = mix(mix(light, vec3(grey), CROSSTALK), vec3(grey), LOOK.saturation.oneMinus()).max(1e-5);
+    return mixed.pow(a).div(mixed.pow(a * d).mul(b).add(c)).clamp(0, 1);
+  });
+})();
 
 const EXPOSURE = 1.75;
 /** `typical` is the brightness of the shaded High Street, which EXPOSURE suits. Strength 1 would even everything out. */
@@ -89,7 +101,7 @@ export function createPipeline(renderer: THREE.WebGPURenderer, scene: THREE.Scen
   const occluded = () => {
     const occlusion = ao(depth, scenePass.getTextureNode('normal'), camera);
     occlusion.resolutionScale = 0.5;
-    occlusion.radius.value = 0.45;
+    occlusion.radius.value = 0.9;
     occlusion.thickness.value = 0.6;
     const shade = occlusion.getTextureNode().sample(screenUV).r;
     return vec4(colour.rgb.mul(shade.mul(0.85).add(0.15)), colour.a);
@@ -106,8 +118,8 @@ export function createPipeline(renderer: THREE.WebGPURenderer, scene: THREE.Scen
   const exposure = uniform(EXPOSURE);
   const corner = screenUV.sub(0.5).length();
   const vignette = float(1).sub(corner.pow(2.4).mul(0.42));
-  const print = renderOutput(vec4(image.mul(exposure).mul(LOOK.exposure).mul(vignette), 1), THREE.AgXToneMapping, THREE.SRGBColorSpace).rgb;
-  pipeline.outputNode = vec4(grade(print), 1);
+  const print = develop(image.mul(exposure).mul(LOOK.exposure).mul(vignette));
+  pipeline.outputNode = renderOutput(vec4(print, 1), THREE.NoToneMapping, THREE.SRGBColorSpace);
   // A tiny copy of the picture, read back now and then to judge how bright it is.
   const target = new THREE.RenderTarget(METER.width, METER.height, { type: THREE.HalfFloatType, depthBuffer: false });
   const sampler = new THREE.NodeMaterial();

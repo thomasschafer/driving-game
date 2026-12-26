@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { Break, clearcoatRoughness, cubeTexture, float, Fn, If, int, Loop, mix, mrt, output, pmremTexture, positionView, positionWorld, uniform, uniformArray, vec3, vec4 } from 'three/tsl';
+import { Break, clearcoatRoughness, cubeTexture, Discard, float, Fn, If, int, Loop, mix, mrt, output, pmremTexture, positionView, positionWorld, uniform, uniformArray, vec3, vec4 } from 'three/tsl';
 
 type Vec3 = THREE.Node<'vec3'>;
 type Float = THREE.Node<'float'>;
@@ -41,8 +41,18 @@ function keepsAlpha(material: THREE.Material): void {
   material.needsUpdate = true;
 }
 
+/** Where a material keeps a node that says which of its pixels reflections leave out, as things thinner than a pixel of the cube map break up into dashes. */
+export const UNSEEN = 'unseenInReflections';
+
+/** The brightest thing that reflections hold. A window that catches the sun is thousands of times brighter, and would light up the whole street once blurred. */
+const BRIGHTEST = 8;
+
 /** A surface's colour with its nearness, which is one over its distance in metres, or with its own opacity if it's see-through, as blending needs that. */
-const withNearness = Fn((_: unknown, builder: THREE.NodeBuilder) => (builder.material?.transparent ? output : vec4(output.rgb, positionView.length().reciprocal())));
+const withNearness = Fn((_: unknown, builder: THREE.NodeBuilder) => {
+  const unseen = builder.material?.userData[UNSEEN] as THREE.Node<'bool'> | undefined;
+  if (unseen) Discard(unseen);
+  return builder.material?.transparent ? output : vec4(output.rgb.min(BRIGHTEST), positionView.length().reciprocal());
+});
 
 /**
  * Live reflections: a cube map of the street around the car, redrawn one face per frame. Its alpha holds how near

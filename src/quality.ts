@@ -8,6 +8,8 @@ export interface Quality {
   readonly shadowSize: number;
   readonly shadowCascades: number;
   readonly shadowDistance: number;
+  /** Whether shadows soften with distance from what casts them. */
+  readonly softShadows: boolean;
   readonly reflectionSize: number;
   /** Whether to follow the car's reflected rays step by step, which keeps things close by from looking torn. */
   readonly reflectionWalk: boolean;
@@ -40,10 +42,10 @@ const GROUPS = {
   car: { low: { carModel: 'ex90-lite.glb', carDetail: false }, high: { carModel: 'ex90.glb', carDetail: true } },
   textures: { low: { smallTextures: true, anisotropy: 4 }, high: { smallTextures: false, anisotropy: 8 } },
   shadows: {
-    low: { shadowSize: 1024, shadowCascades: 2, shadowDistance: 80 },
-    medium: { shadowSize: 2048, shadowCascades: 2, shadowDistance: 110 },
-    high: { shadowSize: 2048, shadowCascades: 3, shadowDistance: 170 },
-    ultra: { shadowSize: 4096, shadowCascades: 3, shadowDistance: 220 },
+    low: { shadowSize: 1024, shadowCascades: 2, shadowDistance: 80, softShadows: false },
+    medium: { shadowSize: 2048, shadowCascades: 2, shadowDistance: 110, softShadows: false },
+    high: { shadowSize: 2048, shadowCascades: 3, shadowDistance: 170, softShadows: true },
+    ultra: { shadowSize: 4096, shadowCascades: 3, shadowDistance: 220, softShadows: true },
   },
   reflections: {
     low: { reflectionSize: 128, reflectionWalk: false, reflectionInterval: 2 },
@@ -54,7 +56,7 @@ const GROUPS = {
   scenery: {
     low: { detailRange: 0.6, treeRange: 0.4, woodland: 0.45, streetRange: 260, peopleNear: 7, peopleRange: 115, peopleDetailRange: 22 },
     medium: { detailRange: 0.8, treeRange: 0.65, woodland: 0.7, streetRange: 320, peopleNear: 12, peopleRange: 118, peopleDetailRange: 23 },
-    high: { detailRange: 1, treeRange: 1, woodland: 1, streetRange: 400, peopleNear: 24, peopleRange: 120, peopleDetailRange: 25 },
+    high: { detailRange: 1, treeRange: 1.3, woodland: 1, streetRange: 400, peopleNear: 24, peopleRange: 120, peopleDetailRange: 25 },
     ultra: { detailRange: 1.5, treeRange: 1.5, woodland: 1.6, streetRange: 600, peopleNear: 40, peopleRange: 150, peopleDetailRange: 40 },
   },
   crowds: {
