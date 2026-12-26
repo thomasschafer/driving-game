@@ -3,6 +3,7 @@ import { attribute, cameraPosition, cameraViewMatrix, float, Fn, fract, mix, mx_
 import type { Assets } from '../assets';
 import type { Quality } from '../quality';
 import { towardsSun } from '../render/air';
+import { UNSEEN } from '../render/reflections';
 import { noise } from '../render/noise';
 import { leafNormal } from '../render/geometry';
 import { clearOfCamera } from './trees';
@@ -10,6 +11,8 @@ import { clearOfCamera } from './trees';
 /** As in tools/world/bake.py. */
 const BAKE_SCALE = 5;
 const WEATHER_HEIGHT = 12;
+/** A camera set for sunshine shows the shade bluer than eyes do, and one that's left to choose for itself meets it half way, as here. */
+const WHITE_BALANCE = vec3(1.06, 1, 0.88);
 /** Baked irradiance on open ground under the whole sky, to judge how enclosed a spot is. */
 const OPEN_SKY = 1.5;
 
@@ -53,7 +56,7 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   const tint = attribute<'vec4'>('color', 'vec4');
   const light = attribute<'vec4'>('color_1', 'vec4');
   const above = light.a.mul(WEATHER_HEIGHT);
-  const baked = light.rgb.pow(2).mul(BAKE_SCALE);
+  const baked = light.rgb.pow(2).mul(BAKE_SCALE).mul(WHITE_BALANCE);
   const openness = baked.dot(vec3(0.2126, 0.7152, 0.0722)).div(OPEN_SKY).clamp(0.02, 1);
   const reflected = pmremTexture(surroundings);
 
@@ -225,6 +228,9 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   solid.roughnessNode = tint.a;
   const wood = noise(upright.mul(3));
   solid.colorNode = tint.rgb.mul(wood.r.mul(0.08).add(wood.a.mul(tint.a.mul(0.3))).add(0.97));
+
+  // Overhead wires are the only thin dark metal whose normals all point straight up.
+  solid.userData[UNSEEN] = tint.b.greaterThan(tint.r).and(tint.b.lessThan(0.03)).and(normalWorldGeometry.y.greaterThan(0.99));
 
   const stack = async (suffix: string, colour: boolean, size: number) => {
     const map = await assets.stack(MASONRY.map((name) => (`textures/${name}_${suffix}`)), size);

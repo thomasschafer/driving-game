@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js';
 import { SHADOW_LAYER } from './layers';
+import { penumbra } from './penumbra';
 import type { Quality } from '../quality';
 import type { Sky } from './sky';
 
@@ -24,6 +25,7 @@ export function createSun(scene: THREE.Scene, sky: Sky, quality: Quality, camera
   light.shadow.bias = -0.0004;
   light.shadow.normalBias = 0.025;
   light.shadow.radius = 2;
+  if (quality.softShadows) light.shadow.filterNode = penumbra as unknown as typeof light.shadow.filterNode;
   light.shadow.camera.layers.enable(SHADOW_LAYER);
   scene.add(light, light.target);
 

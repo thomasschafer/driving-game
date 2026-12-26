@@ -8,6 +8,8 @@ export interface Quality {
   readonly shadowSize: number;
   readonly shadowCascades: number;
   readonly shadowDistance: number;
+  /** Whether shadows soften with distance from what casts them. */
+  readonly softShadows: boolean;
   readonly reflectionSize: number;
   /** Whether to follow the car's reflected rays step by step, which keeps things close by from looking torn. */
   readonly reflectionWalk: boolean;
@@ -40,10 +42,10 @@ const GROUPS = {
   car: { low: { carModel: 'ex90-lite.glb', carDetail: false }, high: { carModel: 'ex90.glb', carDetail: true } },
   textures: { low: { smallTextures: true, anisotropy: 4 }, high: { smallTextures: false, anisotropy: 8 } },
   shadows: {
-    low: { shadowSize: 1024, shadowCascades: 2, shadowDistance: 80 },
-    medium: { shadowSize: 2048, shadowCascades: 2, shadowDistance: 110 },
-    high: { shadowSize: 2048, shadowCascades: 3, shadowDistance: 170 },
-    ultra: { shadowSize: 4096, shadowCascades: 3, shadowDistance: 220 },
+    low: { shadowSize: 1024, shadowCascades: 2, shadowDistance: 80, softShadows: false },
+    medium: { shadowSize: 2048, shadowCascades: 2, shadowDistance: 110, softShadows: false },
+    high: { shadowSize: 2048, shadowCascades: 3, shadowDistance: 170, softShadows: true },
+    ultra: { shadowSize: 4096, shadowCascades: 3, shadowDistance: 220, softShadows: true },
   },
   reflections: {
     low: { reflectionSize: 128, reflectionWalk: false, reflectionInterval: 2 },

@@ -37,6 +37,10 @@ const RECOUNT = 20;
 const ALPHA_TEST = 0.44;
 /** Cells across each axis of leaves.webp (4 x 4 grid of power-of-two tiles). */
 const ATLAS_GRID = 4;
+/** Where a point is as the sun sees it, in metres across its light. */
+const ACROSS_SUN = (at: THREE.Node<'vec3'>) => vec2(at.dot(vec3(-0.788, 0, 0.615)), at.dot(vec3(0.456, -0.670, 0.585)));
+/** The level that noise has to stay below for leaves to stop the sun. Lower lets more through. */
+const GAPS = 0.24;
 /** How far leaves turn from the way that their part of the crown faces, which is what makes a crown glitter instead of looking moulded. */
 const LEAF_TILT = 1.5;
 /** The share of the sun that reaches the outermost leaves through others. */
@@ -401,6 +405,9 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
       return worldPos;
     })();
     material.castShadowPositionNode = worldPos;
+    // Sunlight finds ways between the leaves. The gaps are the same all the way through a crown, or other leaves would fill them.
+    const flecks = noise(ACROSS_SUN(positionWorld).mul(1.1));
+    material.maskShadowNode = isBark.greaterThan(0.5).or(flecks.b.lessThan(GAPS));
     return material;
   };
 
