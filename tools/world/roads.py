@@ -520,4 +520,5 @@ def tactiles(wear, world, layout):
         for i, (middle, d, n, half) in enumerate(layout.ramps):
             if np.hypot(*(middle - at)) < 7 and i not in laid:
                 laid.add(i)
-                wear.lay("tactile", middle + n * .75, d, half * 2, .8, lift=.012, up=layout.pavement)
+                wide = min(half, 1.6)
+                wear.lay("tactile", middle + d * np.clip((at - middle) @ d, wide - half, half - wide) + n * .75, d, wide * 2, .8, lift=.012, up=layout.pavement)

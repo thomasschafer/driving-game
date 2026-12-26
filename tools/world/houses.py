@@ -315,7 +315,7 @@ def _classify_archetype(ctx, bid, poly, b, tags, street_name, cluster):
         return "station"
     if college.belongs(bid, poly) and area > 60:
         return "college"
-    if area > 230 and amenity != "place_of_worship" and btype not in ("industrial", "warehouse", "retail", "commercial", "office", "church", "apartments") and not shop and b.get("pitched", 0) > .42 and rg_h - ev_h > 2.2:
+    if poly.distance(ctx["driven"]) > 40 and area > 230 and amenity != "place_of_worship" and btype not in ("industrial", "warehouse", "retail", "commercial", "office", "church", "apartments") and not shop and b.get("pitched", 0) > .42 and rg_h - ev_h > 2.2:
         # Big old houses, and schools from before the war.
         return "grand"
     if btype == "garages" or (area < 24.0 and rg_h < 4.0 and not shop and not amenity):

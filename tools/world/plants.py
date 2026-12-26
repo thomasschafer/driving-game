@@ -49,7 +49,7 @@ def tuft(batch, sprite, at, z, wide, tall, rng, tint=(.74, .74, .70), cards=1, t
 
 # What hedges are of: box or hawthorn, dark yew and laurel, yellower privet, beech, and copper beech.
 HEDGES = (((1, 1, .95), .34), ((.72, .84, .74), .26), ((1.14, 1.12, .72), .20), ((.96, 1.08, .80), .16), ((1.10, .62, .56), .04))
-ROUNDED = .75                 # Metres over which a hedge rounds off at each end.
+ROUNDED = .42                 # Metres over which a hedge rounds off at each end.
 
 
 def thinned(points, ground, stray=.05):
@@ -72,10 +72,10 @@ def capped(points, ground, reach):
     """Extra points near both ends of a line, and how full the hedge is at each point: 1 along its length, less towards its ends."""
     along = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))])
     reach = min(reach, along[-1] * .4)
-    near = reach * np.array([0, .06, .22, .5, 1])
+    near = reach * np.array([0, .12, .4, 1])
     stops = np.unique(np.concatenate([near, along[(along > reach * 1.2) & (along < along[-1] - reach * 1.2)], along[-1] - near]))
     gap = np.clip(np.minimum(stops, along[-1] - stops) / max(reach, 1e-6), 0, 1)
-    return np.column_stack([np.interp(stops, along, points[:, k]) for k in (0, 1)]), np.interp(stops, along, ground), np.maximum(np.sqrt(1 - (1 - gap) ** 2), .22)
+    return np.column_stack([np.interp(stops, along, points[:, k]) for k in (0, 1)]), np.interp(stops, along, ground), .6 + .4 * np.sqrt(1 - (1 - gap) ** 2)
 
 
 def hedge(batch, points, ground, tall, rng, deep=.36, sprite="hedge", tone=1.0):
@@ -96,7 +96,7 @@ def hedge(batch, points, ground, tall, rng, deep=.36, sprite="hedge", tone=1.0):
         outline = [outline[k] for k in (0, 2, 3, 5, 6, 8)]
     rows = []
     for i, p in enumerate(points):
-        w, h = deep * (1 + .10 * wave[i]) * size[i], tall * (1 + .035 * wave[i] + swell[i]) * (.55 + .45 * size[i])
+        w, h = deep * (1 + .10 * wave[i]) * size[i], tall * (1 + .035 * wave[i] + swell[i]) * (.7 + .3 * size[i])
         rows.append([[*(p + n[i] * u * w * (1 + rng.gauss(0, .03))), ground[i] + (v * h if v > 0 else v)] for u, v in outline])
     rows, m = np.array(rows), len(outline)
     # Rounded normals make the flat faces read as one soft mass.
@@ -126,16 +126,16 @@ def hedge(batch, points, ground, tall, rng, deep=.36, sprite="hedge", tone=1.0):
             u, v = (rng.uniform(-.8, .8), .97) if top else (side * .98, rng.uniform(.45, .85))
             full = size[i] * (1 - t) + size[i + 1] * t
             p = points[i] * (1 - t) + points[i + 1] * t + (n[i] * u * deep * full)
-            z = ground[i] * (1 - t) + ground[i + 1] * t + v * tall * (.55 + .45 * full)
+            z = ground[i] * (1 - t) + ground[i + 1] * t + v * tall * (.7 + .3 * full)
             out = np.array([*(n[i] * (u * .5 if top else side)), 1.0 if top else .3])
-            leafy(batch, sprite, [*p, z], out, rng.uniform(.26, .42), rng, shade * 1.05 * leaf)
+            leafy(batch, sprite, [*p, z], out, rng.uniform(.18, .28), rng, shade * 1.05 * leaf)
 
 
 def bramble(batch, at, z, wide, tall, rng):
-    """A mound of brambles or a leafy sapling: a few big sprays, dark inside and lighter on top."""
+    """A mound of brambles or a leafy sapling: sprays of leaves, dark inside and lighter on top."""
     shade = rng.uniform(.52, .82)
-    for k in range(int(4 + 1.9 * (wide + tall))):
+    for k in range(int(6 + 2.9 * (wide + tall))):
         a, h = k * 2.4 + rng.uniform(-.4, .4), rng.uniform(.18, .72)
-        reach = wide * rng.uniform(.12, .42)
+        reach = wide * rng.uniform(.12, .48)
         out = bearing(a) * .9 + UP * h
-        leafy(batch, "shrub" if rng.random() < .7 else "hedge", [at[0] + np.cos(a) * reach, at[1] + np.sin(a) * reach, z + tall * h], out, min(max(wide, tall) * .7, 1.2) * rng.uniform(.75, 1.1), rng, np.array([shade * .92, shade, shade * .74]) * (.72 + .45 * h))
+        leafy(batch, "shrub" if rng.random() < .7 else "hedge", [at[0] + np.cos(a) * reach, at[1] + np.sin(a) * reach, z + tall * h], out, min(max(wide, tall) * .6, .72) * rng.uniform(.75, 1.1), rng, np.array([shade * .92, shade, shade * .74]) * (.72 + .45 * h))

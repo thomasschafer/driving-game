@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 TILE, CELL = 256.0, 2.0       # The side of a tile, and of a cell of the ground that the car drives on.
 KERB = .085
+STONE = .17                   # How far back from the road the pavement stays level with a dropped kerb.
 DROPPED = .02                 # Kerb height at driveways and crossings.
 CROWN = .045                  # How much higher the middle of a road is than its edges.
 SETTS_FROM = 205.0            # Block paving starts where the High Street does.
@@ -336,6 +337,26 @@ def flowing(lanes, spread=3.5, step=.5):
     return unary_union([Polygon(smooth(g.exterior), [smooth(r) for r in g.interiors]).buffer(0) for g in polygons(lanes)])
 
 
+def ragged(lanes, kerbed, most=.11, step=.6):
+    """Roads without kerbs crumble and get grown over, so their edges wander by up to `most` metres. `kerbed` is where there are kerbs."""
+    near = STRtree(kerbed)
+    def wander(ring):
+        if ring.length < 12:
+            return ring
+        points = shapely.get_coordinates(shapely.segmentize(ring, step))[:-1]
+        close = near.query_nearest(shapely.points(points), max_distance=2.5, all_matches=False, return_distance=True)
+        share = np.ones(len(points))
+        share[close[0][0]] = np.clip((close[1] - .8) / 1.7, 0, 1)
+        if not share.any():
+            return ring
+        ahead = np.roll(points, -1, 0) - np.roll(points, 1, 0)
+        out = np.column_stack([ahead[:, 1], -ahead[:, 0]]) / np.maximum(np.linalg.norm(ahead, axis=1), 1e-6)[:, None]
+        x, y = points.T
+        rough = .45 * np.sin(x * .9 + y * .7) + .35 * np.sin(x * .7 - y * 1.7 + 1.7) + .20 * np.sin(x * 2.4 + y * 2.1)
+        return Polygon(points + out * (rough * most * share)[:, None]).exterior
+    return unary_union([Polygon(wander(g.exterior), [wander(r) for r in g.interiors]).buffer(0) for g in polygons(lanes)])
+
+
 def add_bridges(world, streets, terrain):
     """
     Decks for the roads that cross rivers and railways. A road over another road isn't one, as the ground can only be at one
@@ -473,8 +494,10 @@ class Layout:
         lanes = flowing(lanes).difference(self.solid.buffer(.6)).buffer(-1).buffer(1.8).buffer(-.8)
         # However close the buildings are, every road that's open to traffic stays wide enough for a car.
         least = unary_union([path.difference(flown).buffer(min(w / 2, 1.5)) for path, w, r in zip(paths, widths, ways) if public(r) and path.intersects(area)])
-        self.lanes = lanes = lanes.union(least.difference(self.solid.buffer(.12))).simplify(.02).intersection(area)
-        beside = unary_union([p for s in streets for p in paved_beside(s)])
+        strips = [p for s in streets for p in paved_beside(s)]
+        lanes = ragged(lanes.union(least.difference(self.solid.buffer(.12))).simplify(.02), [*strips, self.town.buffer(16), *(b.shape for b in terrain.bridges)])
+        self.lanes = lanes = lanes.intersection(area)
+        beside = unary_union(strips)
         walk = unary_union([lanes.buffer(PAVEMENT).intersection(beside), self.town.buffer(4.6), self.shops(14), self.decks]).difference(lanes).difference(self.solid.buffer(-.4)).intersection(area)
         # Scraps left by a corner aren't worth a kerb.
         self.walk = unary_union([p for p in polygons(walk) if p.area > 6])
@@ -536,7 +559,7 @@ class Layout:
 
     def add_ramp(self, at, half, edges):
         """Drop the kerb nearest to a point, for `half` metres either way along it. `edges` is a tree of the kerbs."""
-        i = edges.query_nearest(Point(at), max_distance=2.5, all_matches=False)
+        i = edges.query_nearest(Point(at), max_distance=3.4, all_matches=False)
         if not len(i):
             return
         path = edges.geometries[i[0]]
@@ -551,9 +574,22 @@ class Layout:
         middle = np.array(path.interpolate(s).coords[0])
         cell = tuple((middle // 16).astype(int))
         near = [r for i in (-1, 0, 1) for j in (-1, 0, 1) for r in self.ramp_cells.get((cell[0] + i, cell[1] + j), ())]
-        if all(np.hypot(*(middle - r[0])) > half + r[3] + 1.6 for r in near):
-            self.ramps.append((middle, d, n, half))
-            self.ramp_cells.setdefault(cell, []).append(self.ramps[-1])
+        close = [r for r in near if np.hypot(*(middle - r[0])) < half + r[3] + 4]
+        # Where drives are close together the kerb stays down from one to the next, if it's straight.
+        ends = np.array([p for m, e, _, h in [(middle, d, n, half), *close] for p in (m - e * h, m + e * h)])
+        along, out = (ends - middle) @ d, (ends - middle) @ n
+        lo, hi = along.min(), along.max()
+        if close and np.abs(out).max() < .07 and hi - lo < 15:
+            for r in close:
+                self.ramps = [other for other in self.ramps if other is not r]
+                cells = self.ramp_cells[tuple((r[0] // 16).astype(int))]
+                cells[:] = [other for other in cells if other is not r]
+            middle, half = middle + d * (lo + hi) / 2, (hi - lo) / 2
+            cell = tuple((middle // 16).astype(int))
+        elif any(np.hypot(*(middle - r[0])) < half + r[3] + 1.9 for r in close):
+            return
+        self.ramps.append((middle, d, n, half))
+        self.ramp_cells.setdefault(cell, []).append(self.ramps[-1])
 
     ramp_cells = None
 
@@ -575,13 +611,13 @@ class Layout:
         middle, d, n, half = (np.array([r[k] for r in self.ramps]) for k in range(4))
         reach = p[:, None] - middle
         along, out = np.abs((reach * d).sum(2)), (reach * n).sum(2)
-        drop = (np.clip((half + .75 - along) / .75, 0, 1) * np.clip(1.1 - out, 0, 1) * (out > -.8)).max(1)
+        drop = (np.clip((half + .9 - along) / .9, 0, 1) * np.clip((1.1 - out) / (1.1 - STONE), 0, 1) * (out > -.8)).max(1)
         return KERB - drop * (KERB - DROPPED)
 
     def slopes(self):
         """The pieces of pavement that slope down to dropped kerbs."""
-        return [Polygon([middle + d * a + n * -.3, middle + d * b + n * -.3, middle + d * b + n * 1.1, middle + d * a + n * 1.1])
-                for middle, d, n, half in self.ramps for a, b in ((-half - .75, -half), (-half, half), (half, half + .75))]
+        return [Polygon([middle + d * a + n * lo, middle + d * b + n * lo, middle + d * b + n * hi, middle + d * a + n * hi])
+                for middle, d, n, half in self.ramps for a, b in ((-half - .9, -half), (-half, half), (half, half + .9)) for lo, hi in ((-.3, STONE), (STONE, 1.1))]
 
     def beds(self):
         """The gardens round the drives, and the scraps between drives and pavements that are too small to be planted."""
