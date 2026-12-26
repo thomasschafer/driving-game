@@ -20,6 +20,7 @@ const DEPTH = 1.22;
 const BRIGHTNESS = 0.72;
 
 export interface Sky {
+  /** Keep it centred on the camera, or its far side goes out of sight a couple of kilometres from the middle of the map. */
   readonly dome: THREE.Mesh;
   readonly sunDirection: THREE.Vector3;
   readonly sunColour: THREE.Color;

@@ -261,17 +261,20 @@ describe('traffic', () => {
 
   it('runs buses strictly on bus-safe main roads and gives realistic speeds and variety', () => {
     const player: Player = { x: 400, y: 483, heading: 0, halfLength: 2.52, halfWidth: 0.98, vx: 0, vy: 0 };
-    const traffic = new Traffic(roads, ground, { count: 25, shapes, random: seeded(99) }, player);
     let sawBus = false;
     let sawVan = false;
-    for (let t = 0; t < 180; t += DT) {
-      traffic.update(DT, player, player);
-      for (const car of traffic.cars) {
-        if (car.isBus) {
-          sawBus = true;
-          expect(car.path.bus, `bus ${car.id} entered non-bus path ${car.path.id}`).toBe(true);
+    // Few vehicles are buses, so it takes several streams of traffic to be sure of meeting one.
+    for (const seed of [99, 100, 101, 102]) {
+      const traffic = new Traffic(roads, ground, { count: 25, shapes, random: seeded(seed) }, player);
+      for (let t = 0; t < 180; t += DT) {
+        traffic.update(DT, player, player);
+        for (const car of traffic.cars) {
+          if (car.isBus) {
+            sawBus = true;
+            expect(car.path.bus, `bus ${car.id} entered non-bus path ${car.path.id}`).toBe(true);
+          }
+          if (car.shape.kind === 'van') sawVan = true;
         }
-        if (car.shape.kind === 'van') sawVan = true;
       }
     }
     expect(sawBus).toBe(true);

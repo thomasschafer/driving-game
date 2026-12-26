@@ -242,6 +242,7 @@ async function play(): Promise<void> {
     model.update(vehicle, controls.brake > 0.02 && !vehicle.reversing);
     fleet.update(others, chase.camera.position, dt);
     sun.update();
+    sky.dome.position.copy(chase.camera.position);
     trees.update(chase.camera);
     for (const part of [street, parked]) part.update(chase.camera.position);
     pipeline.render();
