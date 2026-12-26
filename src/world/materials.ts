@@ -1,12 +1,12 @@
 import * as THREE from 'three/webgpu';
-import { attribute, cameraPosition, cameraViewMatrix, float, Fn, fract, mix, mx_noise_float, normalMap, normalView, normalWorldGeometry, pmremTexture, positionViewDirection, positionWorld, specularColor, specularColorBlended, specularF90, step, texture, time, uniform, uv, vec2, vec3 } from 'three/tsl';
+import { attribute, cameraPosition, cameraViewMatrix, float, Fn, fract, mix, mx_noise_float, normalMap, normalView, normalWorldGeometry, pmremTexture, positionViewDirection, positionWorld, specularColor, specularColorBlended, specularF90, step, texture, time, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
 import type { Assets } from '../assets';
 import type { Quality } from '../quality';
 import { towardsSun } from '../render/air';
 import { UNSEEN } from '../render/reflections';
 import { noise } from '../render/noise';
 import { leafNormal } from '../render/geometry';
-import { clearOfCamera } from './trees';
+import { clearOfCamera, leafAtlas } from './trees';
 
 /** As in tools/world/bake.py. */
 const BAKE_SCALE = 5;
@@ -290,12 +290,20 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   const cutouts = await load('cutout', true);
   cutouts.wrapS = cutouts.wrapT = THREE.ClampToEdgeWrapping;
   const cutout = new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide, alphaTest: 0.42 });
-  const sprite = texture(cutouts, uv());
+  // The first two sprites of the atlas, of hedge and shrub, are drawn from a photographed birch bough in the leaf atlas instead, whose leaves are small.
+  const [spriteWide, spriteTall] = [392 / 2048, 384 / 2048];
+  const which = uv().x.div(spriteWide).floor();
+  const leafy = step(which, 1.5).mul(step(uv().y.oneMinus(), spriteTall));
+  const inSprite = vec2(uv().x.sub(which.mul(spriteWide)).div(384 / 2048), uv().y.sub(1 - spriteTall).div(spriteTall));
+  const bough = texture(await leafAtlas(assets, quality), vec2(mix(inSprite.x, inSprite.x.oneMinus(), which), inSprite.y).add(vec2(3, 1)).div(4));
+  const turned = noise(inSprite.mul(11)).toVar();
+  const sprite = mix(texture(cutouts, uv()), vec4(bough.rgb.mul(bough.g.div(0.13).clamp(0.1, 2.4).pow(0.7)), bough.a), leafy);
   // Painted plants are paler and bluer than real ones.
-  const painted = sprite.rgb.mul(tint.rgb).mul(mix(vec3(1), vec3(0.86, 0.76, 0.52), tint.a));
+  dull(cutout, mix(float(1), float(0.08), tint.a));
+  const painted = sprite.rgb.mul(tint.rgb).mul(mix(vec3(1), vec3(0.80, 0.70, 0.46), tint.a));
   cutout.colorNode = painted;
   cutout.opacityNode = sprite.a.mul(mix(1, clearOfCamera, tint.a));
-  cutout.normalNode = leafNormal;
+  cutout.normalNode = leafNormal.add(turned.rgb.mul(leafy.mul(1.6))).normalize();
   cutout.roughnessNode = mix(0.4, 0.75, tint.a);
   const backlit = towardsSun.pow(2);
   cutout.emissiveNode = painted.mul(backlit.mul(0.3).add(0.02)).mul(tint.a);

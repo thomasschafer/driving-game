@@ -290,17 +290,24 @@ function variantOf(kind: Kind, [x, y]: Placement, farShared: boolean): number {
   return farShared && kind === 'oak' ? 2 + shape : shape;
 }
 
+let atlas: Promise<THREE.DataTexture> | undefined;
+
+/** The leaf atlas, which everything leafy shares. */
+export function leafAtlas(assets: Assets, quality: Quality): Promise<THREE.DataTexture> {
+  atlas ??= assets.texture('textures/leaves', true).then((map) => coverageMipmaps(map, Math.min(4, quality.anisotropy)));
+  return atlas;
+}
+
 /** Every tree the LIDAR found: detailed ones near the route, simple ones beyond. */
 export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees> {
-  const [{ scene }, places, rawLeafMap, barkMap] = await Promise.all([
+  const [{ scene }, places, leafMap, barkMap] = await Promise.all([
     assets.model('trees.glb'),
     assets.json<Plan>('world/trees.json'),
-    assets.texture('textures/leaves', true),
+    leafAtlas(assets, quality),
     assets.texture('textures/bark_c', true),
   ]);
   barkMap.wrapS = barkMap.wrapT = THREE.RepeatWrapping;
   barkMap.anisotropy = quality.anisotropy;
-  const leafMap = coverageMipmaps(rawLeafMap, Math.min(4, quality.anisotropy));
 
   /** Build the shared bark + leaf material for 1, 2, or 4 crown-shape variants per draw call. */
   const makeMaterial = (variants: 1 | 2 | 4): THREE.MeshStandardNodeMaterial => {
