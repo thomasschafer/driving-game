@@ -1,9 +1,10 @@
 import * as THREE from 'three/webgpu';
-import { attribute, cameraPosition, cameraViewMatrix, float, Fn, fract, mix, mx_noise_float, normalMap, normalView, normalWorldGeometry, pmremTexture, positionViewDirection, positionWorld, specularColor, specularColorBlended, specularF90, step, texture, time, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
+import { attribute, cameraPosition, cameraViewMatrix, float, Fn, fract, mix, mx_noise_float, normalMap, normalView, normalWorldGeometry, pmremTexture, positionViewDirection, positionWorld, step, texture, time, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
 import type { Assets } from '../assets';
 import type { Quality } from '../quality';
 import { towardsSun } from '../render/air';
 import { UNSEEN } from '../render/reflections';
+import { dull } from '../render/dull';
 import { noise } from '../render/noise';
 import { leafNormal } from '../render/geometry';
 import { clearOfCamera, leafAtlas } from './trees';
@@ -60,20 +61,6 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
   const openness = baked.dot(vec3(0.2126, 0.7152, 0.0722)).div(OPEN_SKY).clamp(0.02, 1);
   const reflected = pmremTexture(surroundings);
 
-  /**
-   * How much a surface shines towards a low sun or sky, as a share of what a smooth one would. Rough ones are full of
-   * their own shadows, and without this all of them would turn white against the sun.
-   */
-  const dull = <M extends THREE.MeshStandardNodeMaterial>(m: M, glare: THREE.Node<'float'>): M => {
-    m.setupSpecular = () => {
-      const straight = vec3(glare.mul(2).min(1).mul(0.04));
-      specularColor.assign(straight);
-      specularColorBlended.assign(straight);
-      specularF90.assign(glare);
-    };
-    return m;
-  };
-
   /** Light a material from the bake, with reflections of the street around the player. */
   const lit = <M extends THREE.MeshStandardNodeMaterial>(m: M, enclosed = true): M => {
     m.lightMapNode = baked;
@@ -112,7 +99,7 @@ export async function streetMaterials(assets: Assets, quality: Quality, surround
     const green = mix(vec3(0.046, 0.076, 0.014), vec3(0.090, 0.112, 0.033), thin);
     const dry = mix(green, vec3(0.170, 0.150, 0.070), clumps.b.add(wide.g.mul(0.8)).add(rough.mul(0.35)).smoothstep(0.30, 0.80).mul(0.55));
     // Under trees there are last year's leaves, with ivy and moss here and there. The tint of such ground is a dark brown already.
-    const litter = mix(vec3(0.165, 0.150, 0.130), vec3(0.060, 0.130, 0.060), clumps.b.add(wide.b.mul(0.7)).smoothstep(-0.05, 0.35));
+    const litter = mix(vec3(0.165, 0.150, 0.130), vec3(0.070, 0.125, 0.045), clumps.b.add(wide.b.mul(0.7)).smoothstep(-0.05, 0.35));
     const kind = mix(dry, litter, wooded);
     const uneven = mix(float(1), clumps.b.mul(0.7).add(1), rough.max(wooded));
     const flowers = ground.mul(7);

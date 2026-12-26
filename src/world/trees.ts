@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { attribute, cameraPosition, cameraViewMatrix, cos, float, Fn, fract, frameId, mix, mx_noise_float, normalGeometry, positionGeometry, positionPrevious, positionViewDirection, positionWorld, screenCoordinate, sin, step, texture, time, uv, varying, vec2, vec3 } from 'three/tsl';
 import { towardsSun } from '../render/air';
+import { dull } from '../render/dull';
 import { noise } from '../render/noise';
 import { dequantised } from '../render/geometry';
 import type { Assets } from '../assets';
@@ -416,7 +417,7 @@ export async function loadTrees(assets: Assets, quality: Quality): Promise<Trees
     // Sunlight finds ways between the leaves. The gaps are the same all the way through a crown, or other leaves would fill them.
     const flecks = noise(ACROSS_SUN(positionWorld).mul(1.1));
     material.maskShadowNode = isBark.greaterThan(0.5).or(flecks.b.lessThan(GAPS));
-    return material;
+    return dull(material, float(0.12));
   };
 
   const materials = { 1: makeMaterial(1), 2: makeMaterial(2), 4: makeMaterial(4) };

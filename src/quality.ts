@@ -56,7 +56,7 @@ const GROUPS = {
   scenery: {
     low: { detailRange: 0.6, treeRange: 0.4, woodland: 0.45, streetRange: 260, peopleNear: 7, peopleRange: 115, peopleDetailRange: 22 },
     medium: { detailRange: 0.8, treeRange: 0.65, woodland: 0.7, streetRange: 320, peopleNear: 12, peopleRange: 118, peopleDetailRange: 23 },
-    high: { detailRange: 1, treeRange: 1, woodland: 1, streetRange: 400, peopleNear: 24, peopleRange: 120, peopleDetailRange: 25 },
+    high: { detailRange: 1, treeRange: 1.3, woodland: 1, streetRange: 400, peopleNear: 24, peopleRange: 120, peopleDetailRange: 25 },
     ultra: { detailRange: 1.5, treeRange: 1.5, woodland: 1.6, streetRange: 600, peopleNear: 40, peopleRange: 150, peopleDetailRange: 40 },
   },
   crowds: {

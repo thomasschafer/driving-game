@@ -19,7 +19,7 @@ A photorealistic browser driving game on an M2 Pro MacBook (16 GB) in Chrome. It
 | Raw data | `uv run python tools/fetch_data.py` | `data/osm`, `data/lidar` (ignored) |
 | World description | `uv run python tools/extract_world.py` | `data/world.json`, `data/terrain.npz` (ignored) |
 | Reference photos | `python3 tools/fetch_refs.py [ex90] [highstreet]` | `refs/` (ignored; slow, as Wikimedia rate-limits) |
-| Textures | `uv run python tools/fetch_textures.py` | `public/assets/textures` |
+| Textures | `uv run python tools/fetch_textures.py` | `public/assets/textures`, from Poly Haven and, for grass, ambientCG's `Grass004` (both CC0; `textures.json` has each one's source) |
 | Phone-sized textures | `uv run python tools/small_textures.py` | `public/assets/textures/small`; run after changing any texture, the signs or the sky |
 | Sky | `.venv-bpy/bin/python tools/build_sky.py` | `sky.webp`, `sky.json`; needs `assets-src/hdri/sky8k.hdr`, the 8k .hdr of Poly Haven's kloofendal_48d_partly_cloudy_puresky |
 | Car | `uv run python tools/car/build_car.py .010 --glb` | `ex90.glb`, `ex90-lite.glb` (about seven minutes) |
@@ -28,6 +28,7 @@ A photorealistic browser driving game on an M2 Pro MacBook (16 GB) in Chrome. It
 | Pavement bricks | `uv run python tools/make_pavers.py` | `pavers_*.webp` |
 | People | `uv run python tools/world/people.py` | `people-vat.bin`, `people.json`; needs CC0 MakeHuman base mesh, targets and rig in `assets-src/mpfb2/` and `makehuman_system_assets_cc0.zip` extracted in `assets-src/makehuman-system-assets/` |
 | The world | `uv run python tools/build_world.py [--draft] [--near "Busbridge Lane"] [--tiles 0,-1]` | `world/`: a model, heights and facts for each 256 m tile, and `world.json`, `map.json`, `trees.json` and `far.glb`, which they share; also the atlases `signs`, `cutout` and `decals.webp` (run `small_textures.py` afterwards). All of both towns takes about 15 minutes in draft light and three quarters of an hour in final light. It skips what hasn't changed, and `--minutes 18` stops it starting more after that long, for taking turns with others |
+| Hedge texture | `uv run python tools/world/trees.py --hedge` | `hedge_*.webp`, from the same leaf photos as the trees |
 | Tree models and leaves | `uv run python tools/world/trees.py --build` | `trees.glb` and `leaves.webp`, from CC0 ambientCG leaf photo sets (`LeafSet016`, `LeafSet019`, `LeafSet022`, `LeafSet023`, `LeafSet024`, CC0 1.0 Universal per `https://docs.ambientcg.com/license/`) extracted in `assets-src/leaf-sets/` |
 
 The game runs from a fresh clone without any of this: `npm run assets` downloads the built files that `assets.lock` names from the GitHub release called `assets`. After building something worth keeping, run `node tools/assets.mjs save` and commit `assets.lock`. `tools/worktree.sh BRANCH` makes a worktree that's ready to run and build in, with its own copy of them.
@@ -55,6 +56,11 @@ World coordinates are metres east (x) and north (y) of British National Grid 497
 - `tools/frontage.py` lists the buildings along the High Street with their real widths. Eaves and ridge heights come from LIDAR in `town.py`.
 - `tools/world/bake.py` traces sky light and bounced sunlight to every vertex (`COLOR_1`). Direct sun is live, with cascaded shadows. The sun's bearing is set in both `bake.py` and `src/render/sky.ts` and must match.
 - `src/render/reflections.ts` redraws one face of a cube map each frame, for the car's paint and all street glass. Shadows are held during that pass, and the main view must render first, because the cascades follow whichever camera draws first. Its alpha holds one over the distance, so `near` can follow each ray that the player's car reflects to where it lands. It reads that from a small, smooth copy: exact distances jump at the edges of things, which tears reflections there. `src/render/lacquer.ts` draws the sun's own reflection as a sharp disc. Anything see-through has to leave alpha alone, which `refresh` arranges for every material in the scene by then.
+- `src/render/pipeline.ts` develops the picture as a camera would: a light meter sets the exposure, shadows are lifted, and one curve on each colour channel adds contrast and saturation together. It's matched to photos of the area in `refs/streets` (`game.look` tunes it live). `air.ts` is the haze, and which way the sun is for everything that glows against it.
+- `src/render/noise.ts` is one small texture of random patterns, made on loading, that surfaces take their stains, wear and patchiness from. Use it instead of `mx_noise_float`, which costs far more and shimmers in the distance.
+- Sunlight reaches the ground through trees because `maskShadowNode` in `trees.ts` leaves gaps in their shadows. The gaps follow the sun's direction, so they line up through all the leaves of a crown. `penumbra.ts` softens shadows with distance from what casts them.
+- The atlas `cutout` has hedge and shrub sprites first, in that order, and `materials.ts` draws those from the leaf atlas instead. Moving them means changing it there too.
+- The vertex alpha of `grass` says what grows there: 1 for mown lawn, 0.5 for rough verge and meadow, and 0 for the floor of a wood. A road's tint, from 0.74 to 1.24, says how worn it is.
 - `src/car/model.ts` lays the shade under the car and its lamps' light on a `RoadSheet`, which takes the ground's height at each of its points so that it goes over kerbs.
 - `src/car/vehicle.ts` is the physics, tested against published figures in `vehicle.test.ts`.
 
