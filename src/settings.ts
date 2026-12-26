@@ -19,9 +19,9 @@ const TRYING = 'settings-trying';
 const [NEXT, STARTED] = ['next', 'started'];
 export const [LOWEST, HIGHEST] = [0.5, 4];
 
-/** A phone starts low and anything else high. */
+/** A phone starts low, but with sharper shadows and picture than that, as a recent one can manage both. Anything else starts high. */
 export function defaults(): Settings {
-  return { levels: preset(isTouch ? 'low' : 'high'), resolution: Math.min(devicePixelRatio, 1.5), adaptive: true, camera: 'normal', showSpeed: false };
+  return { levels: isTouch ? { ...preset('low'), shadows: 'medium' } : preset('high'), resolution: Math.min(devicePixelRatio, isTouch ? 2 : 1.5), adaptive: true, camera: 'normal', showSpeed: false };
 }
 
 /** Whatever of the saved settings still makes sense, as they may be from an older version of the game. */

@@ -122,7 +122,7 @@ export class AdaptiveResolution {
     if (++this.frames < 90) return;
     const mean = this.total / this.frames;
     this.total = this.frames = 0;
-    if (mean < 1 / 42 || this.ratio <= 0.6) return;
+    if (mean < 1 / 48 || this.ratio <= 0.6) return;
     this.ratio = Math.max(0.6, this.ratio * 0.82);
     this.skip = 30;
     this.apply(this.ratio);

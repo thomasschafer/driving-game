@@ -17,6 +17,7 @@ from shapely.ops import unary_union
 import carparks
 import glb
 import houses
+import landmarks_area
 import pedestrians
 import pitches
 import plots
@@ -106,6 +107,7 @@ def build(window, atlases, signs, out, rays):
     rails += signage.closures(batch, height, window["ends"])
     rails += plots.dress(batch, layout, height, window["plots"], window["empty"])
     plots.riverside(batch, layout, height)
+    rails += landmarks_area.river_features(batch, layout, height, tile)
     trunks = window["trunks"]
     walls = solid(world, layout, posts + trunks, cars, rails, tile)
     people = pedestrians.place(world, layout, walls, trunks, tile, window["context"]["eff_tags"])

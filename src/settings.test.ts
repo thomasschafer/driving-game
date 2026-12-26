@@ -15,7 +15,7 @@ describe('settings', () => {
   });
 
   it('starts a phone low', () => {
-    expect(m.defaults().levels).toEqual(m.preset('low'));
+    expect(m.defaults()).toMatchObject({ levels: { ...m.preset('low'), shadows: 'medium' }, resolution: 2, adaptive: true });
   });
 
   it('ignores saved settings that make no sense, one by one', () => {

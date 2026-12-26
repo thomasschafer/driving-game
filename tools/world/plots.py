@@ -560,17 +560,25 @@ def verges(fence, layout, gardens, empty, here):
         rng = fence.rng = seeded("verge", *np.round(plot.at((a + b) / 2), 1).tolist())
         wild = any(g.distance(Point(plot.at((a + b) / 2, 3))) < 2 for g in getattr(layout.greens, "geoms", [layout.greens]))
         s = a + .3
+        # Fields have a gateway here and there, and long hedges a gap for one.
+        gate_at = a + (b - a) * rng.uniform(.25, .75) if b - a > 34 and rng.random() < .75 else None
         while s < b - 1:
+            if gate_at is not None and s >= gate_at:
+                field_gate(fence, plot, s + .3, s + 4.2, rng)
+                s, gate_at = s + 4.5, None
+                continue
             length = rng.uniform(9, 26)
             if b - s - length < 5:
                 length = b - s
+            if gate_at is not None:
+                length = min(length, max(gate_at - s, 1.2))
             kind = rng.choices(("post and rail", "hedge", "open", "boards"), (.5, .3, .2, 0) if wild else (.12, .62, .14, .12))[0]
             if kind == "hedge" and length < 3:
                 kind = "open"
             if kind == "hedge":
                 fence.hedge(plot, s, s + length, rng.uniform(1.3, 2.1) if not wild else rng.uniform(1.0, 1.5))
             elif kind != "open":
-                fence.build(plot, s, s + length, kind, "brick_old")
+                fence.build(plot, s, s + length, kind, "stone" if rng.random() < .8 else "brick_old")
             # Rough growth at the foot of whatever's there.
             for k in np.arange(s, s + length, .6):
                 at = plot.at(k, rng.uniform(.05, .55) if kind != "hedge" else -.08)
@@ -615,6 +623,25 @@ def undergrowth(batch, layout, hard, here):
                 bramble(batch, at, here(at) - .1, tall * .5, tall, rng)
             else:
                 tuft(batch, rng.choice(("parsley", "grass", "parsley")), at, here(at), rng.uniform(.7, 1.1), rng.uniform(.5, .9), rng, (.50, .58, .40), cards=2)
+
+
+def field_gate(fence, plot, a, b, rng):
+    """A five-barred gate between two posts, of galvanised tube or of oak, with the ground in front of it churned up."""
+    p, q = plot.at(a), plot.at(b)
+    z, w = fence.ground([p, q]), float(np.linalg.norm(q - p))
+    steel = rng.random() < .55
+    material, tint = ("metal", (.46, .48, .49)) if steel else ("wood", (.27, .22, .155))
+    for at, foot in ((p, z[0]), (q, z[1])):
+        spin(fence.batch, "wood", at, float(foot), [(.10, -.2), (.10, 1.35), (0, 1.40)], (.20, .155, .105), 7)
+    for x, y, lo, hi in ((p, q, z[0], z[1]), (q, p, z[1], z[0])):
+        f = Frame(fence.batch, x, y - x, float(lo))
+        f.u = np.array([*(y - x), hi - lo]) / w
+        for v in (.18, .36, .56, .80, 1.10):
+            f.rect(material, .12, w - .12, v, v + (.045 if steel else .085), .03, tint)
+        for u in (.14, w / 2, w - .2):
+            f.rect(material, u, u + .07, .16, 1.16, .04, tint)
+        f.quad(material, [(.2, .18, .035), (.32, .18, .035), (w - .2, 1.12, .035), (w - .32, 1.12, .035)], tint)
+    fence.walls.append(LineString([p, q]))
 
 
 def lawns(batch, layout, hard, here):
